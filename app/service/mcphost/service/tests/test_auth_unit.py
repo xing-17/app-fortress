@@ -92,12 +92,6 @@ class TestBearerAuth:
         assert _res.status_code == 401
         assert _res.json() == {"error": "unauthorized"}
 
-    def test_a_revoked_token_gets_401(self, web, user_auth):
-        _state = user_auth._state
-        _token = user_auth._mac(_state.masterkey, _state.entries["gone"])
-        _res = web.post("/", json=_INITIALIZE, headers={**_HEADERS, "Authorization": f"Bearer {_token}"})
-        assert _res.status_code == 401
-
     def test_the_node_token_is_not_a_user_token(self, web, node_auth):
         _res = web.post("/", json=_INITIALIZE, headers={**_HEADERS, **_bearer(node_auth, "mcphost")})
         assert _res.status_code == 401

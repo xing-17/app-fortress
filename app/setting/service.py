@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -14,6 +13,9 @@ from app.setting._log import LogSetting
 
 # No wildcard, scheme or path: a Host header is a name with an optional port
 _HOST_PATTERN = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?\Z")
+
+# A bearer token is compared as is, so it has to be too long to guess
+_MIN_TOKEN_LENGTH = 32
 
 # Snapshots live in memory, this keeps a mistyped interval from eating it
 _MAX_SNAPSHOTS = 10_000
@@ -165,15 +167,14 @@ class DRASetting(IAbstractSetting):
 
 class TokenSetting(IAbstractSetting):
     """
-    One access token entry, the token itself is derived from the master key and never stored
+    One access token entry, a random secret the caller sends as a bearer token
 
     Attributes:
     ----------
-        name (str): Token name, lowercase letters, digits and '-', used to derive the token
+        name (str): Token name, lowercase letters, digits and '-', the caller name in the logs
+        token (SecretStr): The secret, at least 32 characters (`fortress auth new`), held as SecretStr
+            so repr and export never show it
         description (str): What the token is for
-        version (int): Bump to invalidate the current token and derive a new one
-        expires (date | None): Last valid day (UTC), None means never expires
-        revoked (bool): Revoked tokens are always rejected
         delegate (bool): May act for another caller named in the `X-Fortress-Caller` header,
             only for a host service that has already authenticated that caller
 
@@ -184,49 +185,62 @@ class TokenSetting(IAbstractSetting):
         description="Token name",
         pattern=r"^[a-z0-9][a-z0-9-]{0,31}$",
     )
+    token: SecretStr = Field(
+        ...,
+        description="The secret",
+    )
     description: str = Field(
         default="",
         description="[Optional] What the token is for",
-    )
-    version: int = Field(
-        default=1,
-        description="[Optional] Bump to rotate the token",
-        ge=1,
-    )
-    expires: date | None = Field(
-        default=None,
-        description="[Optional] Last valid day (UTC)",
-    )
-    revoked: bool = Field(
-        default=False,
-        description="[Optional] Whether the token is revoked",
     )
     delegate: bool = Field(
         default=False,
         description="[Optional] Whether the token may act for a caller named in X-Fortress-Caller",
     )
 
+    @field_validator("token")
+    @classmethod
+    def _validate_token(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value()) < _MIN_TOKEN_LENGTH:
+            raise ValueError(f"token must be at least {_MIN_TOKEN_LENGTH} characters, create one with `fortress auth new`")
+        return value
+
 
 class AuthSetting(IAbstractSetting):
     """
-    Node auth setting, bearer tokens derived from one master key
+    Bearer token auth
+
+    `tokens` is a list of entries, or a mapping where a name is followed by its secret or by
+    `{token, description, delegate}`.
 
     Attributes:
     ----------
-        masterfile (str): Master key file, relative paths are resolved against the settings directory
         tokens (list[TokenSetting]): Token entries, names must be unique
 
     """
 
-    masterfile: str = Field(
-        default="../local/.auth/password.key",
-        description="[Optional] Master key file",
-        min_length=1,
-    )
     tokens: list[TokenSetting] = Field(
         default_factory=list,
         description="[Optional] Token entries",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_masterfile(cls, data):
+        if isinstance(data, dict) and "masterfile" in data:
+            raise ValueError("auth: masterfile is gone, give each token its own secret (`fortress auth new`)")
+        return data
+
+    @field_validator("tokens", mode="before")
+    @classmethod
+    def _expand_tokens(cls, value):
+        if not isinstance(value, dict):
+            return value
+        _entries: list[dict] = []
+        for _name, _item in value.items():
+            _body: dict = _item if isinstance(_item, dict) else {"token": _item}
+            _entries.append({"name": _name, **_body})
+        return _entries
 
     @model_validator(mode="after")
     def _validate_tokens(self):
@@ -284,7 +298,7 @@ class NodeEndpointSetting(IAbstractSetting):
     ----------
         name (str): Node name, matches SystemSetting.node of that node
         endpoint (str): Base URL of the node service
-        token (SecretStr | None): Bearer token of this host on the node (`fortress auth show <name>`),
+        token (SecretStr | None): Bearer token of this host on the node (the secret of its entry in the node's `auth`),
             held as SecretStr so repr and export never show it
         headers (dict[str, SecretStr]): Extra request headers, for a node behind Cloudflare Access
             (`CF-Access-Client-Id`, `CF-Access-Client-Secret`), held as SecretStr like the token
@@ -491,8 +505,8 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
         description="[Optional] Host names clients reach this host by through a tunnel or proxy",
     )
     auth: AuthSetting = Field(
-        default_factory=lambda: AuthSetting(masterfile="../local/.auth/mcphost.key"),
-        description="[Optional] Bearer tokens of the users, its master key must not be the node's",
+        default_factory=AuthSetting,
+        description="[Optional] Bearer tokens of the users",
     )
     access: AccessSetting | None = Field(
         default=None,
@@ -555,8 +569,8 @@ class WebHostServiceSetting(AbstractHostServiceSetting):
         description="[Optional] Host names browsers reach this host by through a tunnel or proxy",
     )
     auth: AuthSetting = Field(
-        default_factory=lambda: AuthSetting(masterfile="../local/.auth/webhost.key"),
-        description="[Optional] Bearer tokens of the people, its master key must not be the node's",
+        default_factory=AuthSetting,
+        description="[Optional] Bearer tokens of the people",
     )
     access: AccessSetting | None = Field(
         default=None,

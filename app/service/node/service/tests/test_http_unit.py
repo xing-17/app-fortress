@@ -29,7 +29,7 @@ from app.service.node.service.http import create_app
 from app.service.node.service.service import NodeService
 from app.setting.service import AuthSetting, NodeServiceSetting
 
-_KEY = "k" * 64
+_KEY = "k" * 32
 
 
 @pytest.fixture(autouse=True)
@@ -69,16 +69,11 @@ def service(log, source):
 
 
 @pytest.fixture
-def auth(tmp_path):
-    _key = tmp_path / "password.key"
-    _key.write_text(_KEY + "\n", encoding="utf-8")
-    _key.chmod(0o600)
+def auth():
     _setting = AuthSetting(
-        masterfile=str(_key),
         tokens=[
-            {"name": "alice"},
-            {"name": "gone", "revoked": True},
-            {"name": "host", "delegate": True},
+            {"name": "alice", "token": _KEY},
+            {"name": "host", "token": "h" * 32, "delegate": True},
         ],
     )
     return TokenAuth(_setting)
@@ -130,13 +125,6 @@ class TestAuth:
         assert _res.status_code == 401
         assert _res.json() == {"error": "unauthorized"}
         assert _res.headers["www-authenticate"] == "Bearer"
-
-    def test_revoked_token_looks_like_any_other(self, client, auth, log):
-        _state = auth._state
-        _token = auth._mac(_state.masterkey, _state.entries["gone"])
-        _res = client.get("/internal/sources", headers={"Authorization": f"Bearer {_token}"})
-        assert _res.status_code == 401
-        assert _res.json() == {"error": "unauthorized"}
 
     def test_reason_goes_to_the_log_only(self, client, log):
         client.get("/internal/sources", headers={"Authorization": "Bearer " + "0" * 64})

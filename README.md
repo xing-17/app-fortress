@@ -110,49 +110,42 @@ Notes:
 **`settings/services.yaml`** (optional; needed for authentication or the hosts): one block per service: `machine` / `node` / `mcphost` / `webhost`.
 
 ```yaml
+access:                                   # Cloudflare Access team and people, shared by the hosts
+  team_domain: <team>.cloudflareaccess.com
+  users: {xingxing: you@example.com}
 node:
   enabled: true
   host: 127.0.0.1
   port: 8800
   auth:
-    masterfile: ../local/.auth/node.key   # relative to the settings directory
-    tokens:
-      - name: mcphost
-        version: 1
-        expires: 2027-10-22
-        delegate: true
+    tokens:                               # `fortress auth new` makes a secret
+      mcphost: {token: &node_mcphost <secret>, delegate: true}
+      webhost: &node_webhost <secret>
 mcphost:
   enabled: true
   port: 8801
-  auth: { masterfile: ../local/.auth/mcphost.key, tokens: [...] }
+  audience: <AUD of its Access application>
+  auth: { tokens: { codex: <secret> } }
   nodes:
-    - name: snt
-      endpoint: http://127.0.0.1:8800
-      token: <token issued by the node>
+    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_mcphost}
 webhost:
   enabled: true
   port: 8803
-  auth: { masterfile: ../local/.auth/webhost.key, tokens: [...] }
+  audience: <AUD of its own Access application>
+  auth: { tokens: { me: <secret> } }
   nodes:
-    - name: snt
-      endpoint: http://127.0.0.1:8800
-      token: <token issued by the node>
+    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_webhost}
 ```
 
-### 4. Initialise tokens
+### 4. Create tokens
 
-A token is derived by HMAC from the master key, the entry name and its version; the server stores nothing (see [docs/auth/auth(token).md](docs/auth/auth(token).md)).
+A token is a random secret written in `services.yaml`, the server compares it as is (see [docs/auth/auth(token).md](docs/auth/auth(token).md)).
 
 ```bash
-fortress auth init --service node        # create local/.auth/node.key (never overwrites)
-fortress auth init --service mcphost
-fortress auth init --service webhost
-
-fortress auth list --service node           # show token states
-fortress auth show mcphost --service node   # print a token, put it into nodes[].token of mcphost/webhost
+fortress auth new     # print a random secret, put it into tokens
 ```
 
-Rotate: bump the entry's `version`. Revoke: `revoked: true`. Invalidate everything: replace the master key file.
+Rotate: replace the secret and restart. Revoke: remove the entry and restart. `services.yaml` holds secrets and is gitignored.
 
 ## Usage
 

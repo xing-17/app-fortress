@@ -52,7 +52,7 @@ class HttpNodeClient(NodeClient):
         endpoint (str):
             Base URL of the node, e.g. http://127.0.0.1:8800
         token (str | SecretStr):
-            Bearer token, `fortress auth show <name>` on the node
+            Bearer token, the secret of this host's entry in the node's `auth`
         timeout_seconds (float):
             Timeout of one request, keep it above `dra.timeout_seconds` of the node so a slow
             query is answered by the node (408) and not cut off here

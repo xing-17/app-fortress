@@ -110,49 +110,42 @@ sources:
 **`settings/services.yaml`**（可选，只跑 Node 以外的服务或要鉴权时需要）：按服务分块 `machine` / `node` / `mcphost` / `webhost`。
 
 ```yaml
+access:                                   # Cloudflare Access 的团队与允许的人，各 host 共用
+  team_domain: <team>.cloudflareaccess.com
+  users: {xingxing: you@example.com}
 node:
   enabled: true
   host: 127.0.0.1
   port: 8800
   auth:
-    masterfile: ../local/.auth/node.key   # 相对 settings 目录
-    tokens:
-      - name: mcphost
-        version: 1
-        expires: 2027-10-22
-        delegate: true
+    tokens:                               # `fortress auth new` 生成密钥
+      mcphost: {token: &node_mcphost <密钥>, delegate: true}
+      webhost: &node_webhost <密钥>
 mcphost:
   enabled: true
   port: 8801
-  auth: { masterfile: ../local/.auth/mcphost.key, tokens: [...] }
+  audience: <该 Access 应用的 AUD>
+  auth: { tokens: { codex: <密钥> } }
   nodes:
-    - name: snt
-      endpoint: http://127.0.0.1:8800
-      token: <node 签发的令牌>
+    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_mcphost}
 webhost:
   enabled: true
   port: 8803
-  auth: { masterfile: ../local/.auth/webhost.key, tokens: [...] }
+  audience: <另一个 Access 应用的 AUD>
+  auth: { tokens: { me: <密钥> } }
   nodes:
-    - name: snt
-      endpoint: http://127.0.0.1:8800
-      token: <node 签发的令牌>
+    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_webhost}
 ```
 
-### 4. 初始化令牌
+### 4. 生成令牌
 
-令牌由主密钥 + 条目名 + 版本通过 HMAC 推导，服务端不存储（详见 [docs/auth/auth(token).md](docs/auth/auth(token).md)）。
+令牌就是 `services.yaml` 里的一串随机密钥，服务端直接比对（详见 [docs/auth/auth(token).md](docs/auth/auth(token).md)）。
 
 ```bash
-fortress auth init --service node        # 生成 local/.auth/node.key（已存在则不覆盖）
-fortress auth init --service mcphost
-fortress auth init --service webhost
-
-fortress auth list --service node        # 查看令牌状态
-fortress auth show mcphost --service node   # 取出令牌，填入 mcphost/webhost 的 nodes[].token
+fortress auth new     # 打印一串随机密钥，写进 tokens
 ```
 
-轮换：条目 `version` +1；吊销：`revoked: true`；全部作废：换主密钥文件。
+轮换：换掉密钥并重启；吊销：删除条目并重启。`services.yaml` 含密钥，已被 `.gitignore` 排除。
 
 ## 使用
 

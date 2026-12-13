@@ -22,7 +22,7 @@ fortress 有两种调用者，对应两种凭证：
 
 | 调用者 | 能力 | 凭证 | 入口 |
 |---|---|---|---|
-| 本机客户端（Codex、VS Code） | 能发自定义 `Authorization` 头 | 静态 Bearer 令牌（由主密钥派生） | `http://127.0.0.1:8801/mcp`，不经 Cloudflare |
+| 本机客户端（Codex、VS Code） | 能发自定义 `Authorization` 头 | 静态 Bearer 令牌（`services.yaml` 里的随机密钥） | `http://127.0.0.1:8801/mcp`，不经 Cloudflare |
 | ChatGPT（网页与手机） | 只支持 OAuth，不能发静态 Bearer | Cloudflare Access 的 OAuth，mcphost 验证 Access 签名的身份断言 | `https://www.fortressfront.app/mcp` |
 
 ChatGPT 的连接器是账号级配置，请求由 OpenAI 的服务器发出，所以入口必须能从公网到达；公网只暴露 mcphost，node 始终只监听 `127.0.0.1`。
@@ -75,70 +75,49 @@ Codex / VS Code ─────> mcphost 127.0.0.1:8801
 WWW-Authenticate: Bearer
 ```
 
-真正的原因（`missing`、`malformed`、`mismatch`、`revoked`、`expired`、`delegation denied`、`access assertion <异常类名>`、`access identity not allowed` 等）只写入日志 `auth rejected`（带 `reason`、`path`、`client`），不返回给调用者。
+真正的原因（`missing`、`malformed`、`mismatch`、`delegation denied`、`access assertion <异常类名>`、`access identity not allowed` 等）只写入日志 `auth rejected`（带 `reason`、`path`、`client`），不返回给调用者。
 
 mcphost 的 `public_paths` 为空，所有路径都需要认证；node 只有 `/health` 公开。
 
 ## 4. 生命周期
 
-### 4.1 首次部署
+### 4.1 签发
 
 ```bash
-# 每个服务一把主密钥（node 一把，mcphost 一把），权限 600，已存在则不覆盖
-fortress auth init                    # node：local/.auth/node.key
-fortress auth init --service mcphost  # mcphost：local/.auth/mcphost.key
+fortress auth new     # 打印一串随机密钥，至少 32 字符
 ```
 
-主密钥至少 32 字符，POSIX 下必须是 `chmod 600`，否则服务拒绝启动。
-
-### 4.2 签发
-
-在 `settings/services.yaml` 里加条目，令牌本身不存储，由主密钥和条目名、版本推导：
+在 `settings/services.yaml` 里写条目。node 上给 host 用的密钥，同时填进 host 的 `nodes[].token`，用 YAML 锚点只写一次：
 
 ```yaml
 node:
   auth:
-    masterfile: ../local/.auth/node.key
     tokens:
-      - name: mcphost          # node 上给 mcphost 用的服务令牌
-        version: 1
-        expires: 2027-10-22    # 最后有效日（UTC）
-        delegate: true         # 可以替别人（调用者）发请求
+      mcphost: {token: &node_mcphost <密钥>, delegate: true}   # delegate：可以替别人（调用者）发请求
+      webhost: &node_webhost <密钥>
 mcphost:
   auth:
-    masterfile: ../local/.auth/mcphost.key
     tokens:
-      - { name: codex, description: Codex connector, version: 1, expires: 2027-10-22 }
+      codex: <密钥>                                  # 给 Codex 的用户令牌
+  nodes:
+    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_mcphost}
 ```
 
-取出令牌并分发：
+### 4.2 运行
 
-```bash
-fortress auth show mcphost                   # node 上的 mcphost 令牌
-fortress auth show codex --service mcphost   # 给 Codex 的用户令牌
-```
+令牌在启动时读入，**改动后需要重启**对应的服务。
 
-node 的 `mcphost` 令牌填进 `mcphost.nodes[].token`（这一项改完需要重启 mcphost）。
-
-### 4.3 运行与热加载
-
-- node 与 mcphost 启动时用 `TokenAuth(reload=…, watch=[services.yaml])`。主密钥文件或 `services.yaml` 变化后（最多每 1 秒检查一次），`auth` 部分自动重载，**吊销、轮换、新增令牌无需重启**。
-- 重载失败（YAML 写错、密钥文件有问题）会保留旧状态并记录 `auth reload failed, rollback to previous state`：写错不会锁死所有人，但也不会吊销任何东西，改完要看日志确认 `auth reloaded`。
-- 不会热加载（需要重启）：`mcphost.access`（团队域名、AUD、白名单邮箱）、`public_hosts`、`nodes[].token`、监听地址与端口。
-
-### 4.4 轮换、吊销、过期
+### 4.3 轮换与吊销
 
 | 操作 | 做法 | 效果 |
 |---|---|---|
-| 轮换单个令牌 | 把该条目 `version` 加 1，再 `fortress auth show` 取新令牌 | 旧令牌立即失效 |
-| 吊销 | `revoked: true`，或删除条目 | 立即失效 |
-| 过期 | `expires: <日期>`，当天仍有效，次日起失效 | 自动失效 |
-| 更换主密钥 | 换掉 `*.key` 文件 | 该服务下所有令牌全部失效，需要重新分发（node 主密钥更换后，mcphost 里的 `nodes[].token` 也要更新并重启） |
+| 轮换单个令牌 | 换掉条目的密钥，重启 | 旧令牌立即失效 |
+| 吊销 | 删除条目，重启 | 立即失效 |
 | 删除 ChatGPT 访问 | 在 Cloudflare Access 策略里删除邮箱；同时删顶层 `access.users` 中的条目并重启 | 两层都拒绝 |
 
-`fortress auth list [--service mcphost]` 查看各条目的状态（`active`、`revoked`、`expired`）与过期日。
+令牌不会过期。
 
-### 4.5 一次完整请求（ChatGPT）
+### 4.4 一次完整请求（ChatGPT）
 
 1. ChatGPT 通过 Cloudflare 完成 OAuth（见 [access(oauth).md](access(oauth).md)），带着 Cloudflare 签发的访问令牌请求 `/mcp`。
 2. Cloudflare 校验通过后把签名过的身份断言放进 `Cf-Access-Jwt-Assertion`，经隧道转给 mcphost。
@@ -152,8 +131,7 @@ node 的 `mcphost` 令牌填进 `mcphost.nodes[].token`（这一项改完需要�
 ### 5.1 本机客户端
 
 ```bash
-TOKEN=$(fortress auth show codex --service mcphost)
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8801/mcp
+curl -H "Authorization: Bearer <codex 的密钥>" http://127.0.0.1:8801/mcp
 ```
 
 在 Codex、VS Code 的 MCP 配置里，URL 为 `http://127.0.0.1:8801/mcp`，请求头为 `Authorization: Bearer <令牌>`。
@@ -172,20 +150,11 @@ fortress mcphost start   # 启动 mcphost，启动时会检查 node 是否在线
 ### 5.4 在代码里使用
 
 ```python
-from pathlib import Path
 from app.service._common import TokenAuth
 from app.service._common.http import BearerAuthMiddleware
 
-# 首次：创建主密钥（已存在返回 None）
-TokenAuth.generate_master_file(setting, base_dir=Path("settings"))
-
-auth = TokenAuth(
-    setting,  # AuthSetting
-    base_dir=Path("settings"),  # masterfile 相对路径的基准
-    reload=load_auth_setting,  # 可选，开启热加载
-    watch=[Path("settings/services.yaml")],
-)
-token = auth.token("codex")  # 派生令牌（只有 active 条目可以）
+auth = TokenAuth(setting)  # AuthSetting
+token = auth.token("codex")  # 条目的密钥
 principal = auth.verify(token)  # 返回 Principal，失败抛 AuthError
 
 app = BearerAuthMiddleware(asgi_app, auth=auth, log=log)
@@ -204,14 +173,14 @@ mcphost 里 `McpHostService` 在 `setting.access` 存在时自动构造 `AccessA
 | 公网 401 且响应里有 OAuth 发现信息 | 请求在 Cloudflare 就被拦了：未登录或策略不通过 | Cloudflare Access 日志 |
 | 公网 401 `{"error":"unauthorized"}` | mcphost 拒绝：断言无效、邮箱不在白名单、或令牌错误 | mcphost 日志 `auth rejected` 的 `reason` |
 | 421 或 403 | Host 或 Origin 不在 `public_hosts` | 检查 `public_hosts` 与隧道的 Public Hostname |
-| mcphost 启动报 "node rejected the token" | `mcphost.nodes[].token` 与 node 当前令牌不匹配（主密钥、版本、过期、吊销变过） | `fortress auth show mcphost` 取新值 |
+| mcphost 启动报 "node rejected the token" | `mcphost.nodes[].token` 与 node 上 `mcphost` 条目的密钥不一致 | 两处改成同一个值（用 YAML 锚点），重启 |
 | 改了 `services.yaml` 没生效 | 重载失败，保留旧状态 | 日志 `auth reload failed` |
-| 启动报 masterfile 权限错误 | 不是 600 | `chmod 600 local/.auth/*.key` |
+| 启动报 `token must be at least 32 characters` | 条目的密钥太短 | `fortress auth new` 生成新的 |
 | 断言验证报 `access keys unavailable` | 本机取不到 Cloudflare 公钥（失败即关闭，请求被拒） | 本机网络、团队域名 |
 
 ## 7. 安全要点
 
-- 令牌不存储：泄露的只有主密钥文件和 `services.yaml` 里的 `nodes[].token`，两者都不应进版本控制。
+- 令牌明文写在 `services.yaml` 里（已被 `.gitignore` 排除），不要提交。
 - 令牌比较用 `hmac.compare_digest`，且遍历所有条目不提前返回，没有计时差异。
 - 断言只接受 RS256，拒绝 `none` 与 HS256；`exp`、`iat`、`iss`、`aud` 缺一不可。
 - Access 身份与服务令牌不能互相冒充：Access 身份不能用 `X-Fortress-Caller`，被委托的主体不再继承 `delegate`。

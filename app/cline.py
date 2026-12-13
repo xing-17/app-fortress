@@ -2,22 +2,19 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from app.service._common.auth import TokenAuth
-    from app.setting.service import AuthSetting, McpHostServiceSetting, NodeServiceSetting, WebHostServiceSetting
+    from app.setting.service import McpHostServiceSetting, NodeServiceSetting, WebHostServiceSetting
 
 
-def _load_node_setting(args: argparse.Namespace) -> tuple[NodeServiceSetting, Path]:
+def _load_node_setting(args: argparse.Namespace) -> NodeServiceSetting:
     # Imported here so `--help` does not load the resource layer
     from app.resource._global.setting import GlobalSetting
 
     GlobalSetting.load(args.setting_path)
-    _node_setting = GlobalSetting.get_services().node
-    _setting_path = GlobalSetting.get_setting_path()
-    return _node_setting, _setting_path
+    _res: NodeServiceSetting = GlobalSetting.get_services().node
+    return _res
 
 
 def _load_mcphost_setting(args: argparse.Namespace) -> McpHostServiceSetting:
@@ -36,60 +33,15 @@ def _load_webhost_setting(args: argparse.Namespace) -> WebHostServiceSetting:
     return _res
 
 
-def _load_auth_setting(args: argparse.Namespace) -> tuple[AuthSetting, Path]:
-    from app.resource._global.setting import GlobalSetting
-
-    GlobalSetting.load(args.setting_path)
-    _services = GlobalSetting.get_services()
-    _setting_path = GlobalSetting.get_setting_path()
-    if args.service == "mcphost":
-        return _services.mcphost.auth, _setting_path
-    if args.service == "webhost":
-        return _services.webhost.auth, _setting_path
-    return _services.node.auth, _setting_path
-
-
 # --------------------------------------------------
 # fortress auth
 # --------------------------------------------------
 
 
-def _auth_init(args: argparse.Namespace) -> int:
-    from app.service._common.auth import TokenAuth
+def _auth_new(args: argparse.Namespace) -> int:
+    import secrets
 
-    _auth_setting, _base_dir = _load_auth_setting(args)
-    _created = TokenAuth.generate_master_file(_auth_setting, _base_dir)
-    if _created is None:
-        print("masterfile already exists, not overwritten", file=sys.stderr)
-        return 1
-    else:
-        print(f"created {_created}")
-        return 0
-
-
-def _auth_list(args: argparse.Namespace) -> int:
-    from app.service._common.auth import TokenAuth
-
-    _auth_setting, _base_dir = _load_auth_setting(args)
-    _auth = TokenAuth(_auth_setting, base_dir=_base_dir)
-    for _t in _auth_setting.tokens:
-        print(f"Token '{_t.name}'")
-        print(f" - state: {_auth.state(_t.name)}")
-        print(f" - expires: {_t.expires or '-'}")
-        print(f" - description: {_t.description}")
-    return 0
-
-
-def _auth_show(args: argparse.Namespace) -> int:
-    from app.service._common.auth import TokenAuth
-
-    _auth_setting, _base_dir = _load_auth_setting(args)
-    _auth = TokenAuth(_auth_setting, base_dir=_base_dir)
-    try:
-        print(_auth.token(args.name))
-    except ValueError as e:
-        print(str(e), file=sys.stderr)
-        return 1
+    print(secrets.token_hex(32))
     return 0
 
 
@@ -98,49 +50,17 @@ def _auth_show(args: argparse.Namespace) -> int:
 # --------------------------------------------------
 
 
-def _build_auth(
-    service: str,
-    setting: AuthSetting,
-    base_dir: Path,
-) -> TokenAuth:
-    # Only the auth part of services.yaml follows the file
-    # the rest needs a restart
-    from app.resource._global.setting import GlobalSetting
-    from app.service._common.auth import TokenAuth
-    from app.setting.service import ServicesSetting
-
-    _file = GlobalSetting.services_setting_path
-    if _file is None:
-        return TokenAuth(setting, base_dir=base_dir)
-
-    def _reload() -> AuthSetting:
-        _services = ServicesSetting.from_yaml(path=_file)
-        if service == "mcphost":
-            _res: AuthSetting = _services.mcphost.auth
-        elif service == "webhost":
-            _res: AuthSetting = _services.webhost.auth
-        else:
-            _res: AuthSetting = _services.node.auth
-        return _res
-
-    return TokenAuth(
-        setting,
-        base_dir=base_dir,
-        reload=_reload,
-        watch=[_file],
-    )
-
-
 def _node_start(args: argparse.Namespace) -> int:
     # Imported here so `fortress auth` works
     # without the node extra (uvicorn, duckdb)
     from app.resource._global.setting import GlobalSetting
+    from app.service._common.auth import TokenAuth
     from app.service.machine.service.service import MachineService
     from app.service.node.service.http import serve
     from app.service.node.service.service import NodeService
 
-    _setting, _base_dir = _load_node_setting(args)
-    _auth = _build_auth("node", _setting.auth, _base_dir)
+    _setting = _load_node_setting(args)
+    _auth = TokenAuth(_setting.auth)
     _machine = MachineService(GlobalSetting.get_services().machine)
     serve(
         service=NodeService(
@@ -162,12 +82,13 @@ def _node_start(args: argparse.Namespace) -> int:
 
 def _mcphost_start(args: argparse.Namespace) -> int:
     # Imported here so the other commands work without the mcphost extra (mcp, httpx)
+    from app.service._common.auth import TokenAuth
     from app.service.mcphost.service.http import serve
     from app.service.mcphost.service.service import McpHostService
 
     _setting = _load_mcphost_setting(args)
     try:
-        _auth = _build_auth("mcphost", _setting.auth, _auth_base_dir())
+        _auth = TokenAuth(_setting.auth)
         _service = McpHostService(_setting, node=args.node, auth=_auth)
         serve(
             service=_service,
@@ -181,12 +102,6 @@ def _mcphost_start(args: argparse.Namespace) -> int:
     return 0
 
 
-def _auth_base_dir() -> Path:
-    from app.resource._global.setting import GlobalSetting
-
-    return GlobalSetting.get_setting_path()
-
-
 # --------------------------------------------------
 # fortress webhost
 # --------------------------------------------------
@@ -194,12 +109,13 @@ def _auth_base_dir() -> Path:
 
 def _webhost_start(args: argparse.Namespace) -> int:
     # Imported here so the other commands work without the webhost extra (jinja2, httpx)
+    from app.service._common.auth import TokenAuth
     from app.service.webhost.service.http import serve
     from app.service.webhost.service.service import WebHostService
 
     _setting = _load_webhost_setting(args)
     try:
-        _auth = _build_auth("webhost", _setting.auth, _auth_base_dir())
+        _auth = TokenAuth(_setting.auth)
         _service = WebHostService(_setting, auth=_auth)
         serve(
             service=_service,
@@ -246,7 +162,7 @@ def _up(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
 
-    _node_setting, _ = _load_node_setting(args)
+    _node_setting = _load_node_setting(args)
     _procs.append(subprocess.Popen([*_base, "node", "start", *_common]))
     if not _wait_port(_node_setting.host, _node_setting.port):
         _stop()
@@ -287,40 +203,19 @@ def _build_cline() -> argparse.ArgumentParser:
     )
 
     # Auth group
-    _service_arg = argparse.ArgumentParser(add_help=False)
-    _service_arg.add_argument(
-        "--service",
-        choices=["node", "mcphost", "webhost"],
-        default="node",
-        help="whose tokens, the node's (services), the MCP host's or the web host's (users), default node",
-    )
     _auth = _groups.add_parser(
         "auth",
-        help="manage the tokens of the node or the MCP host",
+        help="create tokens",
     )
     _auth_cmds = _auth.add_subparsers(
         dest="command",
         required=True,
     )
-    _init = _auth_cmds.add_parser(
-        "init",
-        parents=[_common, _service_arg],
-        help="create the master key file",
+    _new = _auth_cmds.add_parser(
+        "new",
+        help="print a random token, put it in the `tokens` of services.yaml",
     )
-    _init.set_defaults(handler=_auth_init)
-    _list = _auth_cmds.add_parser(
-        "list",
-        parents=[_common, _service_arg],
-        help="list the tokens and their state",
-    )
-    _list.set_defaults(handler=_auth_list)
-    _show = _auth_cmds.add_parser(
-        "show",
-        parents=[_common, _service_arg],
-        help="print the token of an entry",
-    )
-    _show.add_argument("name")
-    _show.set_defaults(handler=_auth_show)
+    _new.set_defaults(handler=_auth_new)
 
     # Node group
     _node = _groups.add_parser(

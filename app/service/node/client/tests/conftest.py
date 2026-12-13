@@ -20,7 +20,7 @@ from app.service.node.service.http import create_app
 from app.service.node.service.service import NodeService
 from app.setting.service import AuthSetting, NodeServiceSetting
 
-_KEY = "k" * 64
+_KEY = "k" * 32
 
 
 @pytest.fixture(autouse=True)
@@ -60,11 +60,8 @@ def service(log, source):
 
 
 @pytest.fixture
-def auth(tmp_path):
-    _key = tmp_path / "password.key"
-    _key.write_text(_KEY + "\n", encoding="utf-8")
-    _key.chmod(0o600)
-    return TokenAuth(AuthSetting(masterfile=str(_key), tokens=[{"name": "alice"}]))
+def auth():
+    return TokenAuth(AuthSetting(tokens=[{"name": "alice", "token": _KEY}]))
 
 
 @pytest.fixture

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
-
 import pytest
 from pydantic import ValidationError
 
@@ -151,47 +149,57 @@ class TestDRASetting:
             DRASetting(**{field: value})
 
 
+_SECRET = "s" * 32
+
+
 class TestAuthSetting:
     def test_defaults(self):
-        _a = NodeServiceSetting().auth
-        assert _a.masterfile == "../local/.auth/password.key"
-        assert _a.tokens == []
+        assert NodeServiceSetting().auth.tokens == []
 
-    def test_from_yaml(self, tmp_path):
+    def test_from_yaml_mapping(self, tmp_path):
         _path = tmp_path / "services.yaml"
         _path.write_text(
-            "node:\n  auth:\n    masterfile: ../k\n    tokens:\n"
-            "      - name: chatgpt\n        version: 2\n        expires: 2027-10-22\n",
+            f"node:\n  auth:\n    tokens:\n      mcphost: {{token: {_SECRET}, delegate: true}}\n"
+            f"      webhost: {_SECRET}x\n",
             encoding="utf-8",
         )
-        _a = ServicesSetting.from_yaml(_path).node.auth
-        assert _a.masterfile == "../k"
-        assert (_a.tokens[0].name, _a.tokens[0].version) == ("chatgpt", 2)
-        assert _a.tokens[0].expires == date(2027, 10, 22)
-        assert _a.tokens[0].revoked is False
+        _t = ServicesSetting.from_yaml(_path).node.auth.tokens
+        assert [(x.name, x.delegate) for x in _t] == [("mcphost", True), ("webhost", False)]
+        assert _t[1].token.get_secret_value() == _SECRET + "x"
+
+    def test_from_yaml_list(self):
+        _a = AuthSetting(tokens=[{"name": "a", "token": _SECRET, "description": "d"}])
+        assert (_a.tokens[0].name, _a.tokens[0].description) == ("a", "d")
 
     def test_token_defaults(self):
-        _t = TokenSetting(name="a")
-        assert (_t.description, _t.version, _t.expires, _t.revoked) == ("", 1, None, False)
+        _t = TokenSetting(name="a", token=_SECRET)
+        assert (_t.description, _t.delegate) == ("", False)
+
+    def test_secret_is_hidden(self):
+        _t = TokenSetting(name="a", token=_SECRET)
+        assert _SECRET not in repr(_t)
+        assert _SECRET not in str(_t.export())
 
     @pytest.mark.parametrize("name", ["", "A", "a_b", "-a", "a b", "a.b", "a" * 33, "a\n"])
     def test_invalid_token_name_raises(self, name):
         with pytest.raises(ValidationError):
-            TokenSetting(name=name)
+            TokenSetting(name=name, token=_SECRET)
 
-    def test_invalid_version_raises(self):
+    def test_short_secret_raises(self):
+        with pytest.raises(ValidationError, match="at least 32"):
+            TokenSetting(name="a", token="short")
+
+    def test_secret_is_required(self):
         with pytest.raises(ValidationError):
-            TokenSetting(name="a", version=0)
+            TokenSetting(name="a")
 
     def test_duplicate_token_names_raise(self):
         with pytest.raises(ValidationError, match="duplicate"):
-            AuthSetting(tokens=[{"name": "a"}, {"name": "a", "version": 2}])
+            AuthSetting(tokens=[{"name": "a", "token": _SECRET}, {"name": "a", "token": _SECRET + "x"}])
 
-    def test_export_roundtrip(self):
-        _s = ServicesSetting.from_dict(
-            {"node": {"auth": {"tokens": [{"name": "a", "expires": "2027-10-22", "revoked": True}]}}}
-        )
-        assert ServicesSetting.from_dict(_s.export()) == _s
+    def test_old_masterfile_is_rejected(self):
+        with pytest.raises(ValidationError, match="masterfile is gone"):
+            AuthSetting(masterfile="../k")
 
 
 class TestPublicHosts:

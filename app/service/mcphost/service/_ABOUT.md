@@ -57,7 +57,7 @@ AI client ──► HTTP (streamable MCP)
 | **User token** (one per device) | The AI client | The host, `BearerAuthMiddleware` with `setting.auth` |
 | **Host token** | The host | The node, its own auth |
 
-The two master keys must differ: a user token is never accepted by the node. The authenticated `Principal` is stored on the request scope; `_caller_of(ctx)` reads its name for each tool call (`None` for an in-process transport without an HTTP request).
+A user token must not be the same string as a host token, so a user token is never accepted by the node. The authenticated `Principal` is stored on the request scope; `_caller_of(ctx)` reads its name for each tool call (`None` for an in-process transport without an HTTP request).
 
 ## Network architecture
 
@@ -151,9 +151,9 @@ mcphost:
     - www.fortressfront.app
 ```
 
-- **A new public name**, e.g. `mcp.fortressfront.app`: add a Public Hostname in the tunnel pointing to `http://127.0.0.1:8801`, **and** add the name to `public_hosts`, then restart `mcphost` (`public_hosts` is not hot-reloaded, only `auth` is).
-- **A new device or AI app**: add an entry under `mcphost.auth.tokens`, then `fortress auth show <name> --service mcphost` prints the token. It is derived from the master key, never stored.
-- **Revoke**: set `revoked: true` for the token, effective within a second without restart.
+- **A new public name**, e.g. `mcp.fortressfront.app`: add a Public Hostname in the tunnel pointing to `http://127.0.0.1:8801`, **and** add the name to `public_hosts`, then restart `mcphost` (`public_hosts` is only read at start).
+- **A new device or AI app**: run `fortress auth new`, add the secret under `mcphost.auth.tokens` and restart `mcphost`.
+- **Revoke**: remove the entry and restart `mcphost`.
 
 ### What the status codes mean
 
@@ -161,7 +161,7 @@ mcphost:
 |---|---|
 | DNS error ("could not resolve host") | The name has no DNS record, i.e. no Public Hostname for it in the tunnel |
 | 502 / 530 from Cloudflare | The tunnel is down or `mcphost` is not running on the port the tunnel points to |
-| 401 `{"error":"unauthorized"}` | The request reached `mcphost`; token missing, wrong, expired or revoked. This is the healthy answer to a request without a token |
+| 401 `{"error":"unauthorized"}` | The request reached `mcphost`; token missing or wrong. This is the healthy answer to a request without a token |
 | 421 `Invalid Host header` | The request reached `mcphost`, but the name is not in `public_hosts` |
 | 403 `Invalid Origin header` | A browser-style `Origin` is not loopback or `https://<public host>` |
 | 200 with `serverInfo` | All layers passed |
@@ -169,9 +169,9 @@ mcphost:
 ### Current state and what is still missing
 
 - Done: tunnel, HTTPS, `public_hosts`, user tokens, host token, loopback-only services.
-- **Not done, do before real use**: Cloudflare rate limiting and the path/IP rules; a memory ceiling for the process (`MemoryMax`, DuckDB's own limit does not cover everything); read-only cloud credentials scoped to the dataset prefixes (the real backstop if a token leaks); expiry and rotation of user tokens.
+- **Not done, do before real use**: Cloudflare rate limiting and the path/IP rules; a memory ceiling for the process (`MemoryMax`, DuckDB's own limit does not cover everything); read-only cloud credentials scoped to the dataset prefixes (the real backstop if a token leaks); user tokens never expire, rotate them by hand.
 - A leaked user token lets its holder read **all** datasets of the node until it is revoked; there is no per-dataset access list.
-- Never commit the tunnel token, the master key files (`local/.auth/*.key`) or `services.yaml` with host tokens in it.
+- Never commit the tunnel token, or `services.yaml` (it holds the tokens).
 
 ## Tools
 

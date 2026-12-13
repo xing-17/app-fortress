@@ -176,10 +176,8 @@ class TestVerify:
 
 
 def _app(access: AccessAuth | None, tmp_path) -> tuple[TestClient, TokenAuth, MagicMock]:
-    _key = tmp_path / "t.key"
-    _key.write_text("t" * 64 + "\n", encoding="utf-8")
-    _key.chmod(0o600)
-    _auth = TokenAuth(AuthSetting(masterfile=str(_key), tokens=[{"name": "phone"}, {"name": "host", "delegate": True}]))
+    _tokens = [{"name": "phone", "token": "p" * 32}, {"name": "host", "token": "h" * 32, "delegate": True}]
+    _auth = TokenAuth(AuthSetting(tokens=_tokens))
     _log = MagicMock(spec=LogStream)
 
     async def _who(request):

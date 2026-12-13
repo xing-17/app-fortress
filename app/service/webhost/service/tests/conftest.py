@@ -50,11 +50,8 @@ def fake():
 
 
 @pytest.fixture
-def auth(tmp_path):
-    _key = tmp_path / "web.key"
-    _key.write_text("w" * 64 + "\n", encoding="utf-8")
-    _key.chmod(0o600)
-    return TokenAuth(AuthSetting(masterfile=str(_key), tokens=[{"name": "me"}, {"name": "gone", "revoked": True}]))
+def auth():
+    return TokenAuth(AuthSetting(tokens=[{"name": "me", "token": "w" * 32}]))
 
 
 def make_setting(**extra) -> WebHostServiceSetting:

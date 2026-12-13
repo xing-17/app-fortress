@@ -58,20 +58,13 @@ def node_service(log, source):
 
 
 @pytest.fixture
-def node_auth(tmp_path):
-    _key = tmp_path / "password.key"
-    _key.write_text("k" * 64 + "\n", encoding="utf-8")
-    _key.chmod(0o600)
-    return TokenAuth(AuthSetting(masterfile=str(_key), tokens=[{"name": "mcphost"}]))
+def node_auth():
+    return TokenAuth(AuthSetting(tokens=[{"name": "mcphost", "token": "k" * 32}]))
 
 
 @pytest.fixture
-def user_auth(tmp_path):
-    _key = tmp_path / "users.key"
-    _key.write_text("u" * 64 + "\n", encoding="utf-8")
-    _key.chmod(0o600)
-    _tokens = [{"name": "phone"}, {"name": "gone", "revoked": True}]
-    return TokenAuth(AuthSetting(masterfile=str(_key), tokens=_tokens))
+def user_auth():
+    return TokenAuth(AuthSetting(tokens=[{"name": "phone", "token": "u" * 32}]))
 
 
 @pytest.fixture(params=["local", "http"])

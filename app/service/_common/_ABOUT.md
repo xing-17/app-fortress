@@ -5,7 +5,7 @@ Shared building blocks for every fortress service.
 | File | Content |
 |---|---|
 | `_service.py` | `BaseService`, the lifecycle base class |
-| `auth.py` | `TokenAuth`, `Principal`, `AuthError`: stateless bearer token auth |
+| `auth.py` | `TokenAuth`, `Principal`, `AuthError`: bearer token auth |
 | `access.py` | `AccessAuth`: verifies the identity assertion signed by Cloudflare Access |
 | `http.py` | `BearerAuthMiddleware`, `JsonResponse` for ASGI services |
 
@@ -44,34 +44,23 @@ Two ways to prove who the caller is, both end in the same `Principal`:
 
 | Name | Role |
 |---|---|
-| `AuthSetting` / `TokenSetting` (`app/setting/service.py`) | Bearer config: `masterfile` and the token entries (`name`, `description`, `version`, `expires`, `revoked`, `delegate`) |
+| `AuthSetting` / `TokenSetting` (`app/setting/service.py`) | Bearer config: the token entries (`name`, `token`, `description`, `delegate`) |
 | `AccessSetting` / `AccessUserSetting` (`app/setting/service.py`) | Access config: `team_domain`, `audience`, `users` (`email` -> `name`) |
-| `TokenAuth` | Derives tokens (`token`), verifies them (`verify`), reports status (`state`), creates the key file (`generate_master_file`) |
+| `TokenAuth` | Returns the secret of an entry (`token`), verifies a bearer token (`verify`) |
 | `AccessAuth` | Verifies an Access assertion (`verify`) and maps its email to a `Principal` |
 | `Principal` | Immutable caller identity: `name`, `description`, `delegate` |
 | `AuthError` | Raised on rejection, the message is always `invalid token`, the real cause is in `.reason` |
-| `TokenAuthState` | Immutable snapshot (setting, master key, entries, file stamps), swapped as a whole on reload |
 | `BearerAuthMiddleware` (`http.py`) | ASGI middleware, puts the principal in `request.state.principal` |
 
 ### Bearer tokens
 
-Nothing is stored, a token is derived from one master key and the entry name:
+A token is the secret of an entry in `services.yaml`, a random string of at least 32 characters (`fortress auth new`). `tokens` is a list of entries, or a mapping `name: secret` / `name: {token, description, delegate}`.
 
-```
-token = hex( HMAC-SHA256(masterkey, "fortress-token-v1:<name>:<version>") )   # 64 chars
-```
-
-- Rotate: bump the entry's `version`.
-- Kill: set `revoked: true` or remove the entry.
-- Expire: set `expires` (last valid day, UTC).
-- `verify` compares against every entry with `hmac.compare_digest` and does not return early.
-- Master key file: at least 32 chars, and on POSIX it must be `chmod 600`. `generate_master_file` creates it with `O_EXCL` and mode `0600`, and never overwrites.
-
-### Hot reload
-
-Pass `reload` (a callable returning a fresh `AuthSetting`) and optionally `watch` files. At most once per `reload_interval` (default 1s) the master key file and the watched files are stat-ed. On a change the setting and key are rebuilt, so revoke and rotation need no restart. If the reload fails, the previous state stays in force and the error is logged, so watch the log.
-
-Only `TokenAuth` reloads. `AccessAuth` reads its setting once, a change of `access` needs a restart.
+- Rotate: replace the secret and restart.
+- Kill: remove the entry and restart.
+- `verify` hashes the request token and every secret with SHA-256 (one length, so the length of a secret does not leak), compares each with `hmac.compare_digest` and does not return early.
+- A host's secret for a node is written once with a YAML anchor: `&node_mcphost` on the node's entry, `*node_mcphost` in `nodes[].token`.
+- The old `masterfile` key is rejected with an error, so an old file is not silently read as "no tokens".
 
 ### Delegation
 
@@ -104,7 +93,7 @@ then X-Fortress-Caller                   -> delegation rules, or pass the princi
 ```
 
 - `AccessAuth.verify` fetches keys over the network, so it runs in a thread pool.
-- A rejected caller always sees `401 {"error": "unauthorized"}` with `WWW-Authenticate: Bearer`. The real reason (`missing`, `malformed`, `mismatch`, `revoked`, `expired`, `delegation denied`, `malformed caller`, `access keys unavailable`, `access assertion <ErrorClass>`, `access identity missing`, `access identity not allowed`) goes only to the `auth rejected` audit log entry, with `path` and `client`.
+- A rejected caller always sees `401 {"error": "unauthorized"}` with `WWW-Authenticate: Bearer`. The real reason (`missing`, `malformed`, `mismatch`, `delegation denied`, `malformed caller`, `access keys unavailable`, `access assertion <ErrorClass>`, `access identity missing`, `access identity not allowed`) goes only to the `auth rejected` audit log entry, with `path` and `client`.
 - `access` is imported only for type checking, a service that does not use it does not need PyJWT (`pyjwt[crypto]` is a dependency of mcphost).
 
 ### Usage
@@ -112,29 +101,13 @@ then X-Fortress-Caller                   -> delegation rules, or pass the princi
 Bearer tokens:
 
 ```python
-from pathlib import Path
-
 from app.service._common import AuthError, Principal, TokenAuth
 from app.service._common.http import BearerAuthMiddleware
-from app.setting.service import AuthSetting, TokenSetting
+from app.setting.service import AuthSetting
 
-setting = AuthSetting(
-    masterfile="../local/.auth/password.key",
-    tokens=[TokenSetting(name="analyst", description="BI tool")],
-)
+auth = TokenAuth(AuthSetting(tokens={"analyst": "<at least 32 characters>"}))
 
-# first deployment: create the key file (returns None if it exists)
-TokenAuth.generate_master_file(setting, base_dir=Path("settings"))
-
-auth = TokenAuth(
-    setting,
-    base_dir=Path("settings"),
-    reload=load_auth_setting,  # optional, enables hot reload
-    watch=[Path("settings/services.yaml")],
-)
-
-token = auth.token("analyst")  # hand this to the client
-principal = auth.verify(token)  # Principal, or raises AuthError
+principal = auth.verify("<token>")  # Principal, or raises AuthError
 
 app = BearerAuthMiddleware(asgi_app, auth=auth, log=log)
 ```
@@ -162,12 +135,10 @@ Client call:
 curl -H "Authorization: Bearer <token>" http://127.0.0.1:<port>/...
 ```
 
-CLI for the token side (`--service node|mcphost`, default `node`):
+CLI for the token side:
 
 ```bash
-fortress auth init          # create the master key file
-fortress auth list          # state and expiry of each entry
-fortress auth show <name>   # print a token
+fortress auth new   # print a random secret, put it in `tokens`
 ```
 
 ### Tests
@@ -176,4 +147,4 @@ fortress auth show <name>   # print a token
 pytest app/service/_common/tests
 ```
 
-`test_auth_unit.py` covers the tokens, the master key file, hot reload and the middleware. `test_access_unit.py` covers the assertion checks and the middleware priority rules.
+`test_auth_unit.py` covers the tokens and the CLI. `test_access_unit.py` covers the assertion checks and the middleware priority rules.
