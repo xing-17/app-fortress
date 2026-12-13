@@ -46,7 +46,8 @@ Mapping order (the known errors are `CALLER_ERRORS` in `node/service/errors.py`,
 - **No business logic.** Transport and translation only. Validation and authorization belong to the node.
 - **Time window.** `since` / `until` are epoch seconds or a datetime. A naive datetime is sent as UTC, not in the node's zone.
 - **Path safety.** Source and dataset names are percent-encoded, `/` included, so a name is always one path segment.
-- **Secrets.** The token never appears in logs or `__repr__` (only the endpoint). An empty token raises `ValueError`; so does `from_setting` when the endpoint has no token.
+- **Extra headers.** `headers` (from `NodeEndpointSetting.headers`) go on every request, for a node behind Cloudflare Access (`CF-Access-Client-Id`, `CF-Access-Client-Secret`). `Authorization` is always the node token, a header of that name is overwritten.
+- **Secrets.** The token and the extra headers never appear in logs or `__repr__` (only the endpoint). An empty token raises `ValueError`; so does `from_setting` when the endpoint has no token.
 - **Timeout.** `timeout_seconds` (default 60) must stay above the node's `dra.timeout_seconds`, so a slow query is answered by the node (408) and not cut off by the client.
 - **Health is special.** `health()` accepts 503 as a valid answer, since it carries the state of a node that is not running. It must not require a healthy node.
 - **Lifecycle.** `HttpNodeClient` closes the `httpx.Client` only if it created it; an injected one belongs to the caller. `LocalNodeClient` never owns the `NodeService`, `close` does nothing.

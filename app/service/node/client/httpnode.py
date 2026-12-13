@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -11,17 +12,12 @@ from app.internal.util.clock import IClock
 from app.service.node.client.node import NodeClient
 from app.service.node.dra import (
     DRABusyError,
-    DRAQueryError,
     DRAQueryTimeoutError,
-    DRARejectedError,
 )
 from app.service.node.dra.result import DRADataResult
 from app.service.node.service.errors import (
+    CALLER_ERRORS,
     NodeBadRequestError,
-    NodeBusyError,
-    NodeDatasetNotFoundError,
-    NodeRunNotFoundError,
-    NodeSourceNotFoundError,
     NodeUnauthorizedError,
     NodeUnavailableError,
     NodeUnknownError,
@@ -29,24 +25,13 @@ from app.service.node.service.errors import (
 from app.setting.service import NodeEndpointSetting
 
 # Errors the node names in its response body, anything else is mapped by status
-_NAMED_ERRORS: dict[str, type[Exception]] = {
-    _type.__name__: _type
-    for _type in (
-        NodeSourceNotFoundError,
-        NodeDatasetNotFoundError,
-        NodeRunNotFoundError,
-        NodeBusyError,
-        NodeBadRequestError,
-        DRARejectedError,
-        DRAQueryError,
-        DRAQueryTimeoutError,
-        DRABusyError,
-    )
-}
+_NAMED_ERRORS: dict[str, type[Exception]] = {_type.__name__: _type for _type in CALLER_ERRORS}
 
 _STATUS_ERRORS: dict[int, type[Exception]] = {
     400: NodeBadRequestError,
     401: NodeUnauthorizedError,
+    # A gateway in front of the node (Cloudflare Access) refuses with 403
+    403: NodeUnauthorizedError,
     408: DRAQueryTimeoutError,
     413: NodeBadRequestError,
     503: DRABusyError,
@@ -71,6 +56,8 @@ class HttpNodeClient(NodeClient):
         timeout_seconds (float):
             Timeout of one request, keep it above `dra.timeout_seconds` of the node so a slow
             query is answered by the node (408) and not cut off here
+        headers (Mapping[str, str | SecretStr] | None):
+            Extra headers of every request, for a node behind Cloudflare Access
         client (httpx.Client | None):
             Ready-made HTTP client, for tests, the caller closes it
 
@@ -86,6 +73,7 @@ class HttpNodeClient(NodeClient):
         endpoint: str,
         token: str | SecretStr,
         timeout_seconds: float = 60.0,
+        headers: Mapping[str, str | SecretStr] | None = None,
         client: httpx.Client | None = None,
     ) -> None:
         if isinstance(token, SecretStr):
@@ -96,7 +84,10 @@ class HttpNodeClient(NodeClient):
             raise ValueError("token must not be empty")
 
         self._endpoint: str = endpoint.rstrip("/")
-        self._headers: dict[str, str] = {"Authorization": f"Bearer {_token}"}
+        self._headers: dict[str, str] = {
+            **{k: v.get_secret_value() if isinstance(v, SecretStr) else v for k, v in (headers or {}).items()},
+            "Authorization": f"Bearer {_token}",
+        }
         self._owns_client: bool = client is None
         self._client: httpx.Client = client or httpx.Client(
             base_url=self._endpoint,
@@ -115,6 +106,7 @@ class HttpNodeClient(NodeClient):
             endpoint=setting.endpoint,
             token=setting.token,
             timeout_seconds=timeout_seconds,
+            headers=setting.headers,
         )
 
     def __repr__(self) -> str:
@@ -204,7 +196,7 @@ class HttpNodeClient(NodeClient):
 
         _type = _STATUS_ERRORS.get(response.status_code, NodeUnknownError)
         if _type is NodeUnauthorizedError:
-            raise NodeUnauthorizedError(f"node {self._endpoint} rejected the token")
+            raise NodeUnauthorizedError(f"node {self._endpoint} rejected the credentials")
         raise _type(f"node {self._endpoint} answered {response.status_code}")
 
     def _call(
@@ -240,6 +232,20 @@ class HttpNodeClient(NodeClient):
         _seg_source: str = self._segment(source)
         _seg_dataset: str = self._segment(dataset)
         return f"/internal/datasets/{_seg_source}/{_seg_dataset}"
+
+    def _windowed(
+        self,
+        kind: str,
+        source: str,
+        dataset: str,
+        since: datetime | float | None,
+        until: datetime | float | None,
+    ) -> list[dict[str, Any]]:
+        return self._call(
+            method="GET",
+            path=f"{self._dataset_path(source, dataset)}/{kind}",
+            params=self._window(since, until),
+        )
 
     def list_sources(self) -> list[dict[str, Any]]:
         return self._call("GET", "/internal/sources")
@@ -305,12 +311,7 @@ class HttpNodeClient(NodeClient):
         since: datetime | float | None = None,
         until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
-        _dataset_path: str = self._dataset_path(source, dataset)
-        return self._call(
-            method="GET",
-            path=f"{_dataset_path}/assetfiles",
-            params=self._window(since, until),
-        )
+        return self._windowed("assetfiles", source, dataset, since, until)
 
     def list_metadatas(
         self,
@@ -319,12 +320,7 @@ class HttpNodeClient(NodeClient):
         since: datetime | float | None = None,
         until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
-        _dataset_path: str = self._dataset_path(source, dataset)
-        return self._call(
-            method="GET",
-            path=f"{_dataset_path}/metadatas",
-            params=self._window(since, until),
-        )
+        return self._windowed("metadatas", source, dataset, since, until)
 
     def list_qualities(
         self,
@@ -333,12 +329,7 @@ class HttpNodeClient(NodeClient):
         since: datetime | float | None = None,
         until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
-        _dataset_path: str = self._dataset_path(source, dataset)
-        return self._call(
-            method="GET",
-            path=f"{_dataset_path}/qualities",
-            params=self._window(since, until),
-        )
+        return self._windowed("qualities", source, dataset, since, until)
 
     def list_definitions(
         self,
@@ -347,12 +338,7 @@ class HttpNodeClient(NodeClient):
         since: datetime | float | None = None,
         until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
-        _dataset_path: str = self._dataset_path(source, dataset)
-        return self._call(
-            method="GET",
-            path=f"{_dataset_path}/definitions",
-            params=self._window(since, until),
-        )
+        return self._windowed("definitions", source, dataset, since, until)
 
     def list_runs(
         self,

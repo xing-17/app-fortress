@@ -286,6 +286,8 @@ class NodeEndpointSetting(IAbstractSetting):
         endpoint (str): Base URL of the node service
         token (SecretStr | None): Bearer token of this host on the node (`fortress auth show <name>`),
             held as SecretStr so repr and export never show it
+        headers (dict[str, SecretStr]): Extra request headers, for a node behind Cloudflare Access
+            (`CF-Access-Client-Id`, `CF-Access-Client-Secret`), held as SecretStr like the token
 
     """
 
@@ -302,6 +304,10 @@ class NodeEndpointSetting(IAbstractSetting):
     token: SecretStr | None = Field(
         default=None,
         description="[Optional] Bearer token of this host on the node",
+    )
+    headers: dict[str, SecretStr] = Field(
+        default_factory=dict,
+        description="[Optional] Extra request headers sent to the node, e.g. Cloudflare Access service token",
     )
 
 

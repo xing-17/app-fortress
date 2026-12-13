@@ -53,6 +53,34 @@ class TestConstruction:
         assert repr(_client_) == "HttpNodeClient(endpoint='http://node:8800')"
         _client_.close()
 
+    def test_extra_headers_are_sent_and_the_token_wins(self):
+        _seen: list[httpx.Headers] = []
+
+        def _handler(request):
+            _seen.append(request.headers)
+            return httpx.Response(200, json=[])
+
+        _http = httpx.Client(transport=httpx.MockTransport(_handler), base_url="http://node")
+        _setting = NodeEndpointSetting(
+            name="snt",
+            endpoint="http://node",
+            token=_TOKEN,
+            headers={"CF-Access-Client-Id": "id-1", "Authorization": "Bearer other"},
+        )
+        _client_ = HttpNodeClient(
+            endpoint="http://node",
+            token=_TOKEN,
+            headers=_setting.headers,
+            client=_http,
+        )
+        _client_.list_sources()
+        assert _seen[0]["cf-access-client-id"] == "id-1"
+        assert _seen[0]["authorization"] == f"Bearer {_TOKEN}"
+
+    def test_headers_never_show_in_the_setting_repr(self):
+        _setting = NodeEndpointSetting(name="snt", endpoint="http://node", headers={"CF-Access-Client-Secret": "hush"})
+        assert "hush" not in repr(_setting)
+
     def test_from_setting_without_token_raises(self):
         _setting = NodeEndpointSetting(name="snt", endpoint="http://node")
         with pytest.raises(ValueError, match="snt"):
@@ -201,6 +229,7 @@ class TestErrors:
         [
             (400, NodeBadRequestError),
             (413, NodeBadRequestError),
+            (403, NodeUnauthorizedError),
             (408, DRAQueryTimeoutError),
             (503, DRABusyError),
             (500, NodeUnknownError),
