@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 import httpx
 import pytest
 from starlette.applications import Starlette
@@ -100,6 +102,23 @@ class TestStart:
         with pytest.raises(NodeUnavailableError, match="a is gone"):
             _service.start()
         assert _service.state == ServiceState.FAILED
+
+
+class _SlowHealthClient(FakeNodeClient):
+    def health(self):
+        time.sleep(0.5)
+        return super().health()
+
+
+class TestStartInParallel:
+    def test_slow_nodes_do_not_add_up(self, log, user_auth):
+        _clients = {n: _SlowHealthClient() for n in ("a", "b", "c")}
+        _service = McpHostService(_setting(a=1, b=1, c=1), clients=_clients, auth=user_auth)
+        _begin = time.monotonic()
+        _service.start()
+        _took = time.monotonic() - _begin
+        _service.stop()
+        assert _took < 1.0
 
 
 class TestClientOwnership:

@@ -43,7 +43,7 @@ AI client ──► HTTP (streamable MCP)
    - `client.health()` must say the node `is_running`. The health route needs no token, so this only proves the node is up.
    - `client.list_sources()` is called next. It needs the token, so this is what proves the host's token for the node is valid.
    - A node that fails is logged and kept (it may come back, `list_nodes` reports it); the start fails only when **every** node fails, with the first error. A node without a token fails the start at once.
-   - Then `build_server` creates the MCP server. If anything fails, the clients the host created are released and the error is re-raised.
+   - Then `build_server` creates the MCP server, with `setting.fanout_timeout_seconds` (default 10) as the time a tool that asks every node waits for the slow ones: a node that has not answered by then is reported as `reachable: false` and does not hold the others back. Its thread ends by itself at the client timeout. If anything fails, the clients the host created are released and the error is re-raised.
 3. **`asgi_app(host)`** returns the Starlette app of the MCP server. It refuses to build when the service is not running, or when there is **no auth** (it would serve data to anyone). It adds `BearerAuthMiddleware` with **no public paths**: every route needs a token. The transport only accepts a `Host` (and `Origin`) header that is loopback or listed in `setting.public_hosts`, see [Network architecture](#network-architecture).
 4. **`stop()`** drops the server and closes the clients, but only those the host created. An injected client is never closed by the host.
 5. **`health()`** adds `nodes`, the name, whether it is reachable and the state of each node, to the base service health.

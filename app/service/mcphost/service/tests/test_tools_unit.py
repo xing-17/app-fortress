@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from typing import Any
 
 import pytest
@@ -658,3 +659,31 @@ class TestCallTrace:
             "tool start: query",
             "tool ok: query",
         ]
+
+
+class _SlowNodeClient(FakeNodeClient):
+    def __init__(self, release: threading.Event) -> None:
+        super().__init__()
+        self._release = release
+
+    def list_sources(self):
+        self._release.wait(timeout=5)
+        return []
+
+
+class TestFanOutTimeout:
+    def test_a_slow_node_is_reported_and_does_not_hold_the_others(self, fake, log):
+        _release = threading.Event()
+        fake.sources = [{"name": "src"}]
+        _server = build_server(
+            {"centre": fake, "far": _SlowNodeClient(_release)},
+            log,
+            fanout_timeout_seconds=0.2,
+        )
+        try:
+            _nodes = {n["name"]: n for n in data(call(_server, "list_nodes"))}
+        finally:
+            _release.set()
+        assert _nodes["centre"]["sources"] == ["src"]
+        assert _nodes["far"]["reachable"] is False
+        assert "unreachable or too slow" in _nodes["far"]["error"]

@@ -439,6 +439,8 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
         auth (AuthSetting): Bearer tokens of the users of this host, one per device
         access (AccessSetting | None): Cloudflare Access in front of the host, when set a request carrying
             an Access assertion is authenticated by it, a request without one still needs a bearer token
+        fanout_timeout_seconds (float): How long a tool that asks every node waits for the slow ones, a node
+            that has not answered by then is reported as unreachable
 
     """
 
@@ -464,6 +466,12 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
     access: AccessSetting | None = Field(
         default=None,
         description="[Optional] Cloudflare Access in front of the host",
+    )
+
+    fanout_timeout_seconds: float = Field(
+        default=10.0,
+        description="[Optional] How long a tool that asks every node waits for the slow ones",
+        gt=0,
     )
 
     @field_validator("public_hosts")

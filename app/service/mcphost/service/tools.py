@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -11,16 +11,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 from app.internal.logstream import LogStream
 from app.internal.util.stopwatch import IStopwatch
 from app.service.node.client.node import NodeClient
-from app.service.node.dra import (
-    DRABusyError,
-    DRAQueryError,
-    DRAQueryTimeoutError,
-    DRARejectedError,
-)
 from app.service.node.service.errors import (
+    CALLER_ERRORS,
     NodeBadRequestError,
     NodeDatasetNotFoundError,
-    NodeRunNotFoundError,
     NodeSourceNotFoundError,
     NodeUnauthorizedError,
     NodeUnavailableError,
@@ -49,21 +43,20 @@ _MAX_RUN_LIMIT = 100
 _DEFAULT_LOG_LIMIT = 50
 _MAX_LOG_LIMIT = 500
 
-# The node words these for the caller
-# AI sees them as they are and can adjust its next call
-_CALLER_ERRORS = (
-    NodeSourceNotFoundError,
-    NodeDatasetNotFoundError,
-    NodeRunNotFoundError,
-    NodeBadRequestError,
-    DRARejectedError,
-    DRAQueryError,
-    DRAQueryTimeoutError,
-    DRABusyError,
-)
+# The node words these for the caller, the AI sees them as they are and can adjust its next call
+_CALLER_ERRORS = tuple(CALLER_ERRORS)
 
 # Not a node failure: the node answered that it does not hold the thing asked for
 _NOT_FOUND = (NodeSourceNotFoundError, NodeDatasetNotFoundError)
+
+
+def _failure_reason(error: Exception) -> str:
+    # Fixed words, the detail (endpoint, message) stays in the log
+    if isinstance(error, NodeUnauthorizedError):
+        return "The node rejected the token of this host."
+    if isinstance(error, NodeUnavailableError):
+        return "The node is unreachable or too slow, try again later."
+    return "Unexpected error in the node host."
 
 
 class MCPGuard:
@@ -110,18 +103,9 @@ class MCPGuard:
         except _CALLER_ERRORS as e:
             self._failed(_meta, e, IStopwatch.tock())
             raise ToolError(str(e)) from e
-        except NodeUnauthorizedError as e:
-            self._failed(_meta, e, IStopwatch.tock())
-            _msg: str = "The node rejected the token of this host."
-            raise ToolError(_msg) from e
-        except NodeUnavailableError as e:
-            self._failed(_meta, e, IStopwatch.tock())
-            _msg: str = "The node is unreachable or too slow, try again later."
-            raise ToolError(_msg) from e
         except Exception as e:
             self._failed(_meta, e, IStopwatch.tock())
-            _msg: str = "Unexpected error in the node host."
-            raise ToolError(_msg) from e
+            raise ToolError(_failure_reason(e)) from e
 
         # Log the successful tool call with elapsed time
         _elapsed_ms: float = round(IStopwatch.tock() * 1000, 3)
@@ -246,13 +230,14 @@ class _Outcome:
     error: Exception | None = None
 
 
-def _failure_reason(error: Exception) -> str:
-    # Fixed words, the detail (endpoint, message) stays in the log
-    if isinstance(error, NodeUnauthorizedError):
-        return "The node rejected the token of this host."
-    if isinstance(error, NodeUnavailableError):
-        return "The node is unreachable or too slow."
-    return "Unexpected error in the node host."
+def _node_entry(outcome: _Outcome, key: str, value: Callable[[Any], Any]) -> dict[str, Any]:
+    # How a node shows in a tool answer: its name, whether it answered, then its payload or the reason
+    _entry: dict[str, Any] = {"name": outcome.node, "reachable": outcome.error is None}
+    if outcome.error is None:
+        _entry[key] = value(outcome.value)
+    else:
+        _entry["error"] = _failure_reason(outcome.error)
+    return _entry
 
 
 class NodeRouter:
@@ -267,11 +252,13 @@ class NodeRouter:
         self,
         clients: Mapping[str, NodeClient],
         log: LogStream,
+        timeout: float = 10.0,
     ) -> None:
         if not clients:
             raise ValueError("at least one node client is required")
         self._clients: dict[str, NodeClient] = dict(clients)
         self._log = log
+        self._timeout = timeout
 
     @property
     def names(self) -> list[str]:
@@ -305,8 +292,19 @@ class NodeRouter:
             except Exception as e:
                 return _Outcome(_name, error=e)
 
-        with ThreadPoolExecutor(max_workers=len(_items)) as _pool:
-            _res: list[_Outcome] = list(_pool.map(_run, _items))
+        # Do not wait for a slow node past the timeout, its thread ends by itself at the client timeout
+        _pool = ThreadPoolExecutor(max_workers=len(_items))
+        _futures: dict[Future[_Outcome], str] = {_pool.submit(_run, _item): _item[0] for _item in _items}
+        _done, _ = wait(_futures, timeout=self._timeout)
+        _pool.shutdown(wait=False, cancel_futures=True)
+
+        _res: list[_Outcome] = []
+        for _future, _name in _futures.items():
+            if _future in _done:
+                _res.append(_future.result())
+            else:
+                _late = NodeUnavailableError(f"node {_name} did not answer in {self._timeout} seconds")
+                _res.append(_Outcome(_name, error=_late))
 
         for _o in _res:
             if _o.error is not None and not isinstance(_o.error, _NOT_FOUND):
@@ -316,83 +314,64 @@ class NodeRouter:
                 )
         return _res
 
+    def locate(
+        self,
+        what: str,
+        probe: Callable[[NodeClient], Any],
+        missing: type[Exception],
+        node: str | None = None,
+    ) -> tuple[str, NodeClient]:
+        """
+        Find the one node that holds `what` ("source 'x'" or "dataset 'x.y'") by asking all of them
+
+        A single node or a named node needs no probing, the node answers for itself.
+
+        """
+        if node is not None or len(self._clients) == 1:
+            return self.get(node)
+
+        _found: list[str] = []
+        _down: list[str] = []
+        for _o in self.fan_out(probe):
+            if _o.error is None:
+                _found.append(_o.node)
+            elif not isinstance(_o.error, _NOT_FOUND):
+                _down.append(_o.node)
+
+        if len(_found) == 1:
+            return self.get(_found[0])
+        if len(_found) > 1:
+            raise NodeBadRequestError(f"{what} is on nodes {_found}, pass `node` to choose one")
+        if _down:
+            raise NodeBadRequestError(f"{what} was not found, nodes not answering: {_down}")
+        raise missing(f"{what} not found on any node")
+
     def locate_source(
         self,
         source: str,
         node: str | None = None,
     ) -> tuple[str, NodeClient]:
-        if node is not None or len(self._clients) == 1:
-            return self.get(node)
+        return self.locate(f"source '{source}'", lambda c: c.get_source(source), NodeSourceNotFoundError, node)
 
-        _outcomes: list[_Outcome] = self.fan_out(lambda c: c.get_source(source))
-        _found: list[str] = []
-
-        for o in _outcomes:
-            if o.error is None:
-                _found.append(o.node)
-
-        _down: list[str] = []
-        for o in _outcomes:
-            if o.error is not None and not isinstance(o.error, _NOT_FOUND):
-                _down.append(o.node)
-
-        if len(_found) == 1:
-            return self.get(_found[0])
-        if len(_found) > 1:
-            _msg: str = f"source '{source}' is on nodes {_found}, pass `node` to choose one"
-            raise NodeBadRequestError(_msg)
-        if _down:
-            _msg: str = f"source '{source}' was not found, nodes not answering: {_down}"
-            raise NodeBadRequestError(_msg)
-        _msg: str = f"Source '{source}' not found on any node"
-        raise NodeSourceNotFoundError(_msg)
-
-    def locate(
+    def locate_dataset(
         self,
         source: str,
         name: str,
         node: str | None = None,
     ) -> tuple[str, NodeClient]:
-        # Single node or a named node needs no probing, the node answers for itself
-        if node is not None or len(self._clients) == 1:
-            return self.get(node)
-
-        _dataset: str = f"{source}.{name}"
-        _outcomes: list[_Outcome] = self.fan_out(lambda c: c.get_dataset(source, name))
-        _found: list[str] = []
-        for o in _outcomes:
-            if o.error is None:
-                _found.append(o.node)
-
-        _down: list[str] = []
-        for o in _outcomes:
-            if o.error is not None and not isinstance(o.error, _NOT_FOUND):
-                _down.append(o.node)
-
-        # Exactly one node has the dataset, return
-        if len(_found) == 1:
-            return self.get(_found[0])
-
-        # Multiple nodes have the dataset, ambiguous
-        if len(_found) > 1:
-            _msg: str = f"dataset '{_dataset}' is on nodes {_found}, pass `node` to choose one"
-            raise NodeBadRequestError(_msg)
-
-        # Some nodes were down
-        if _down:
-            _msg: str = f"dataset '{_dataset}' was not found, nodes not answering: {_down}"
-            raise NodeBadRequestError(_msg)
-
-        # No nodes have the dataset and no nodes were down
-        # report not found on any node
-        _msg = f"Dataset '{_dataset}' not found on any node"
-        raise NodeDatasetNotFoundError(_msg)
+        return self.locate(
+            f"dataset '{source}.{name}'",
+            lambda c: c.get_dataset(source, name),
+            NodeDatasetNotFoundError,
+            node,
+        )
 
 
 def build_server(
     clients: Mapping[str, NodeClient],
     log: LogStream,
     name: str = "fortress",
+    fanout_timeout_seconds: float = 10.0,
 ) -> MCPServer:
     """
     Build the MCP server whose tools answer from `clients`
@@ -409,24 +388,21 @@ def build_server(
             Call trace: tool, arguments, elapsed time, rows and whether the result was truncated
         name (str):
             Server name announced to the MCP client
+        fanout_timeout_seconds (float):
+            How long a tool that asks every node waits for the slow ones
 
     """
     _server = MCPServer(name, instructions=_INSTRUCTIONS)
     _guard = MCPGuard(log)
-    _router = NodeRouter(clients, log)
+    _router = NodeRouter(clients, log, fanout_timeout_seconds)
 
     @_server.tool(name="list_nodes", description=_LIST_NODES_DOC)
     def list_nodes(ctx: Context) -> list[dict[str, Any]]:
         def _call() -> list[dict[str, Any]]:
-            _res: list[dict[str, Any]] = []
-            for _o in _router.fan_out(lambda c: c.list_sources()):
-                _entry: dict[str, Any] = {"name": _o.node, "reachable": _o.error is None}
-                if _o.error is None:
-                    _entry["sources"] = [s["name"] for s in _o.value]
-                else:
-                    _entry["error"] = _failure_reason(_o.error)
-                _res.append(_entry)
-            return _res
+            return [
+                _node_entry(_o, "sources", lambda sources: [s["name"] for s in sources])
+                for _o in _router.fan_out(lambda c: c.list_sources())
+            ]
 
         return _guard.run(
             tool="list_nodes",
@@ -478,7 +454,7 @@ def build_server(
     def get_schema(ctx: Context, dataset: str, node: str | None = None) -> dict[str, Any]:
         def _call() -> dict[str, Any]:
             _source, _name = _split(dataset)
-            _node, _client = _router.locate(_source, _name, node)
+            _node, _client = _router.locate_dataset(_source, _name, node)
             _info = _client.get_dataset(_source, _name)
             _groups = _client.list_definitions(_source, _name)
             _definitions = []
@@ -527,7 +503,7 @@ def build_server(
         def _call() -> dict[str, Any]:
             _source, _name = _split(dataset)
             _limit: int = max(1, min(limit, _MAX_QUALITY_LIMIT))
-            _node, _client = _router.locate(_source, _name, node)
+            _node, _client = _router.locate_dataset(_source, _name, node)
             _items = _client.list_qualities(_source, _name)
             _items.sort(key=lambda i: i["assetfile"].get("modified_at") or 0, reverse=True)
             return {
@@ -580,7 +556,7 @@ def build_server(
         def _call() -> dict[str, Any]:
             _source, _name = _split(dataset)
             _limit: int = max(1, min(limit, _MAX_RUN_LIMIT))
-            _node, _client = _router.locate(_source, _name, node)
+            _node, _client = _router.locate_dataset(_source, _name, node)
             _runs = _client.list_runs(_source, _name, status=status, limit=_limit)
             return {
                 "node": _node,
@@ -605,7 +581,7 @@ def build_server(
     ) -> dict[str, Any]:
         def _call() -> dict[str, Any]:
             _source, _name = _split(dataset)
-            _node, _client = _router.locate(_source, _name, node)
+            _node, _client = _router.locate_dataset(_source, _name, node)
             _run = _client.get_dataset_run(_source, _name, id)
             return {
                 "node": _node,
@@ -630,14 +606,8 @@ def build_server(
             # `not > 0` also rejects NaN
             if hours is not None and not hours > 0:
                 raise NodeBadRequestError("'hours' must be greater than 0")
-            _nodes: list[dict[str, Any]] = []
-            for _o in _router.fan_out(lambda c: c.list_machine_snapshots(hours), node):
-                _entry: dict[str, Any] = {"name": _o.node, "reachable": _o.error is None}
-                if _o.error is None:
-                    _entry["snapshots"] = _o.value
-                else:
-                    _entry["error"] = _failure_reason(_o.error)
-                _nodes.append(_entry)
+            _outcomes = _router.fan_out(lambda c: c.list_machine_snapshots(hours), node)
+            _nodes = [_node_entry(_o, "snapshots", lambda snapshots: snapshots) for _o in _outcomes]
             return {"nodes": _nodes}
 
         def _metrics(result: dict[str, Any]) -> dict[str, float]:

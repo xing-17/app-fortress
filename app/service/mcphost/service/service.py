@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -13,7 +14,7 @@ from app.service._common.access import AccessAuth
 from app.service._common.auth import TokenAuth
 from app.service._common.http import BearerAuthMiddleware
 from app.service.mcphost.service.tools import build_server
-from app.service.node.client.httpnode import HttpNodeClient
+from app.service.node.client.fleet import NodeFleet
 from app.service.node.client.node import NodeClient
 from app.setting.service import McpHostServiceSetting, NodeEndpointSetting
 
@@ -83,21 +84,7 @@ class McpHostService(BaseService[McpHostServiceSetting]):
     ) -> None:
         super().__init__(setting)
         self._nodes: list[NodeEndpointSetting] = self._select_nodes(setting, node)
-        self._injected: dict[str, NodeClient] = dict(clients or {})
-        _node_names: set[str] = {s.name for s in setting.nodes}
-
-        # Check that all injected clients correspond to known nodes
-        _unknown: list[str] = []
-        for _n in self._injected:
-            if _n not in _node_names:
-                _unknown.append(_n)
-
-        if _unknown:
-            _msg: str = f"clients for nodes {_unknown} that are not in the setting"
-            raise ValueError(_msg)
-
-        self._clients: dict[str, NodeClient] = {}
-        self._owned: list[NodeClient] = []
+        self._fleet = NodeFleet(self._nodes, clients)
         self._auth: TokenAuth | None = auth
         if access is None and setting.access is not None:
             access = AccessAuth(setting.access)
@@ -124,30 +111,30 @@ class McpHostService(BaseService[McpHostServiceSetting]):
 
     def _start(self) -> None:
         try:
-            for _node in self._nodes:
-                _client: NodeClient | None = self._injected.get(_node.name)
-                if _client is None:
-                    _client = HttpNodeClient.from_setting(_node)
-                    self._owned.append(_client)
-                self._clients[_node.name] = _client
-
-            _errors: list[Exception] = []
-            for _name, _client in self._clients.items():
-                try:
-                    self._check(_name, _client)
-                except Exception as e:
-                    # A node that is down now may be back later, only all of them down fails the start
-                    self.log.warning(
-                        f"node not available at start: {_name}",
-                        metadata={"node": _name, "error": type(e).__name__},
-                    )
-                    _errors.append(e)
-            if len(_errors) == len(self._clients):
+            _clients: dict[str, NodeClient] = self._fleet.open()
+            # Side by side, so a slow node does not delay the start by its own time for each of the others
+            with ThreadPoolExecutor(max_workers=len(_clients)) as _pool:
+                _failures: list[Exception | None] = list(_pool.map(self._probe, _clients.items()))
+            _errors: list[Exception] = [e for e in _failures if e is not None]
+            if len(_errors) == len(_clients):
                 raise _errors[0]
-            self._server: MCPServer = build_server(self._clients, self.log)
+            self._server = build_server(_clients, self.log, fanout_timeout_seconds=self.setting.fanout_timeout_seconds)
         except BaseException:
-            self._release()
+            self._fleet.close()
             raise
+
+    def _probe(self, item: tuple[str, NodeClient]) -> Exception | None:
+        _name, _client = item
+        try:
+            self._check(_name, _client)
+        except Exception as e:
+            # A node that is down now may be back later, only all of them down fails the start
+            self.log.warning(
+                f"node not available at start: {_name}",
+                metadata={"node": _name, "error": type(e).__name__},
+            )
+            return e
+        return None
 
     @staticmethod
     def _check(
@@ -164,13 +151,7 @@ class McpHostService(BaseService[McpHostServiceSetting]):
 
     def _stop(self) -> None:
         self._server = None
-        self._release()
-
-    def _release(self) -> None:
-        for _client in self._owned:
-            _client.close()
-        self._owned = []
-        self._clients = {}
+        self._fleet.close()
 
     def asgi_app(
         self,
@@ -218,7 +199,7 @@ class McpHostService(BaseService[McpHostServiceSetting]):
         _nodes: list[dict[str, Any]] = []
         for _node in self._nodes:
             _entry: dict[str, Any] = {"name": _node.name, "reachable": False}
-            _client: NodeClient | None = self._clients.get(_node.name)
+            _client: NodeClient | None = self._fleet.clients.get(_node.name)
             if _client is not None:
                 try:
                     _entry["state"] = _client.health().get("state")
