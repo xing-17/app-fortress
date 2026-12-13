@@ -64,6 +64,10 @@ class OidcAuth:
             timeout=self.FETCH_TIMEOUT,
         )
 
+    @property
+    def issuer(self) -> str:
+        return self._issuer
+
     def verify(
         self,
         assertion: str,

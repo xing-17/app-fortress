@@ -47,7 +47,7 @@ Each phase is one or more commits, tests and `_ABOUT.md` / `docs/auth/` updated 
 - [x] `AccessAuth` becomes `OidcAuth` (module `oidc.py`), RS256 only, same checks as today. No `user_claim`: the identity is always `email`.
 - [x] Cloudflare Access is one configuration of it (`issuer` = `https://<team>.cloudflareaccess.com`).
 - [x] The top-level `access` and a host's `access` take `issuer` / `jwks_url` instead of `team_domain`, `team_domain` stays as the shorthand for Cloudflare.
-- [ ] Read the JWT from `Authorization: Bearer` too, and serve the OAuth discovery documents, so ChatGPT and Claude can use a provider other than Cloudflare (phase 6).
+- [x] Read the JWT from `Authorization: Bearer` too (JWT-shaped values only, a bad one never falls back to a static token), and serve the OAuth protected resource metadata when `mcphost.resource` is set (the 401 points at it), so ChatGPT and Claude can use a provider other than Cloudflare. Not yet checked against a real provider, see phase 6.
 
 ### 5. Web console without own login
 - [x] Removed `/login`, `/logout`, `SessionStore`, the cookie, `safe_next`, the login template and `webhost.auth`.
@@ -55,7 +55,7 @@ Each phase is one or more commits, tests and `_ABOUT.md` / `docs/auth/` updated 
 
 ### 6. Deployment
 - [ ] Document EC2 + `cloudflared` and Alibaba Cloud (overseas region) setups, with the `public_hosts` each needs and how `services.yaml` reaches the machine.
-- [ ] Check ChatGPT and Claude connectors end to end against a deployed host.
+- [ ] Check ChatGPT and Claude connectors end to end against a deployed host, behind Cloudflare Access and behind a non-Cloudflare provider (DCR or CIMD, `email` and `aud` in the access token).
 - [ ] Decide on a fallback provider if Cloudflare is not usable in a region.
 
 ## Order and risk

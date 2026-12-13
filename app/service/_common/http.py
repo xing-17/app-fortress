@@ -20,10 +20,14 @@ if TYPE_CHECKING:
 _PUBLIC_PATHS = frozenset({"/health"})
 _CALLER_HEADER = "x-fortress-caller"
 _ASSERTION_HEADER = "cf-access-jwt-assertion"
+RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource"
 
 # Same shape as a token name,
 # delegated caller cannot smuggle in odd characters
 _CALLER_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
+
+# Three base64url segments, a static token (hex) is never one
+_JWT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\Z")
 
 
 class JsonResponse(Response):
@@ -65,7 +69,13 @@ class Authenticator(Protocol):
 
 
 class OidcAuthenticator:
-    """The signed assertion of Cloudflare Access in `Cf-Access-Jwt-Assertion`"""
+    """
+    The JWT of the OIDC provider: the Cloudflare Access assertion in `Cf-Access-Jwt-Assertion`, else a
+    token that looks like a JWT in `Authorization: Bearer` (an access token of another provider)
+
+    A bearer value that is not JWT-shaped is left to the next authenticator, a JWT-shaped one that
+    fails verification is rejected and never tried as a static token.
+    """
 
     via = "access"
 
@@ -75,10 +85,20 @@ class OidcAuthenticator:
     async def authenticate(self, request: Request) -> Principal | None:
         _assertion: str | None = request.headers.get(_ASSERTION_HEADER)
         if _assertion is None:
+            _assertion = self._bearer_jwt(request)
+        if _assertion is None:
             return None
         # Fetching the signing keys is a blocking call
         _principal: Principal = await run_in_threadpool(self._access.verify, _assertion)
         return _principal
+
+    @staticmethod
+    def _bearer_jwt(request: Request) -> str | None:
+        _scheme, _, _token = request.headers.get("authorization", "").partition(" ")
+        _token = _token.strip()
+        if _scheme.lower() == "bearer" and _JWT_PATTERN.match(_token):
+            return _token
+        return None
 
 
 class BearerAuthenticator:
@@ -99,11 +119,11 @@ class BearerAuthenticator:
         return self._auth.verify(_token.strip())
 
 
-def _unauthorized(request: Request) -> Response:
+def _unauthorized(challenge: str) -> Response:
     return JsonResponse(
         content={"error": "unauthorized"},
         status_code=401,
-        headers={"WWW-Authenticate": "Bearer"},
+        headers={"WWW-Authenticate": challenge},
     )
 
 
@@ -139,6 +159,8 @@ class AuthMiddleware:
             Answer to a request without any credential, defaults to `401` with `WWW-Authenticate: Bearer`
         label (str):
             Start of the audit log message
+        challenge (str):
+            Value of `WWW-Authenticate` on a `401`, `Bearer` or one that points at the OAuth metadata
 
     """
 
@@ -152,6 +174,7 @@ class AuthMiddleware:
         delegation: bool = True,
         unauthenticated: Callable[[Request], Response] | None = None,
         label: str = "auth",
+        challenge: str = "Bearer",
     ) -> None:
         self._app = app
         self._chain = tuple(chain)
@@ -161,6 +184,7 @@ class AuthMiddleware:
         self._delegation = delegation
         self._unauthenticated = unauthenticated
         self._label = label
+        self._challenge = challenge
 
     async def __call__(
         self,
@@ -192,7 +216,7 @@ class AuthMiddleware:
                     "client": _client[0] if _client else "-",
                 },
             )
-            await _unauthorized(_request)(scope, receive, send)
+            await _unauthorized(self._challenge)(scope, receive, send)
             return
 
         _state: dict = scope.setdefault("state", {})
@@ -247,7 +271,10 @@ class BearerAuthMiddleware(AuthMiddleware):
         public_paths (frozenset[str]):
             Paths served without a token
         access (OidcAuth | None):
-            Verifier of the Cloudflare Access assertion, None ignores the header
+            Verifier of the OIDC JWT (assertion header, or a JWT-shaped bearer token), None ignores both
+        resource_metadata_url (str | None):
+            Where the OAuth protected resource metadata is served, a `401` points at it and the path
+            `RESOURCE_METADATA_PATH` is served without a credential
 
     """
 
@@ -258,9 +285,16 @@ class BearerAuthMiddleware(AuthMiddleware):
         log: LogStream,
         public_paths: frozenset[str] = _PUBLIC_PATHS,
         access: OidcAuth | None = None,
+        resource_metadata_url: str | None = None,
     ) -> None:
         _chain: list[Authenticator] = []
         if access is not None:
             _chain.append(OidcAuthenticator(access))
         _chain.append(BearerAuthenticator(auth))
-        super().__init__(app, _chain, log, public_paths=public_paths)
+        _discovery: dict = {}
+        if resource_metadata_url is not None:
+            _discovery = {
+                "public_prefixes": (RESOURCE_METADATA_PATH,),
+                "challenge": f'Bearer resource_metadata="{resource_metadata_url}"',
+            }
+        super().__init__(app, _chain, log, public_paths=public_paths, **_discovery)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -555,6 +556,9 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
         access (AccessSetting | None): Cloudflare Access in front of the host, when set a request carrying
             an Access assertion is authenticated by it, a request without one still needs a bearer token
         audience (str | None): AUD tag of this host's Access application, builds `access` from the shared one
+        resource (str | None): Public https URL of the MCP endpoint exactly as clients enter it, needs `access`.
+            The host then serves the OAuth protected resource metadata (RFC 9728, naming the issuer of `access`
+            as authorization server) and a 401 points at it. Not needed behind Cloudflare Access, which does both.
         fanout_timeout_seconds (float): How long a tool that asks every node waits for the slow ones, a node
             that has not answered by then is reported as unreachable
 
@@ -589,6 +593,11 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
         min_length=16,
     )
 
+    resource: str | None = Field(
+        default=None,
+        description="[Optional] Public https URL of the MCP endpoint as clients enter it, serves the OAuth protected resource metadata",
+    )
+
     fanout_timeout_seconds: float = Field(
         default=10.0,
         description="[Optional] How long a tool that asks every node waits for the slow ones",
@@ -599,6 +608,16 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
     @classmethod
     def _validate_public_hosts(cls, value: list[str]) -> list[str]:
         return _normalize_public_hosts(value)
+
+    @field_validator("resource")
+    @classmethod
+    def _validate_resource(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        _url = urlsplit(value)
+        if _url.scheme != "https" or not _url.hostname or _url.query or _url.fragment:
+            raise ValueError("resource: must be an https URL without query or fragment, as clients enter it")
+        return value
 
 
 class WebHostServiceSetting(AbstractHostServiceSetting):

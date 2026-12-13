@@ -3,15 +3,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from urllib.parse import urlsplit
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
 
 from app.internal.constant.servicekind import ServiceKind
 from app.service._common._service import BaseService
 from app.service._common.auth import TokenAuth
-from app.service._common.http import BearerAuthMiddleware
+from app.service._common.http import RESOURCE_METADATA_PATH, BearerAuthMiddleware, JsonResponse
 from app.service._common.oidc import OidcAuth
 from app.service.mcphost.service.tools import build_server
 from app.service.node.client.fleet import NodeFleet
@@ -28,6 +32,28 @@ _LOCAL_ORIGINS: tuple[str, ...] = (
     "http://localhost:*",
     "http://[::1]:*",
 )
+
+
+def _metadata_url(resource: str) -> str:
+    # RFC 9728: the well-known path goes between the host and the path of the resource
+    _url = urlsplit(resource)
+    return f"{_url.scheme}://{_url.netloc}{RESOURCE_METADATA_PATH}{_url.path.rstrip('/')}"
+
+
+def _resource_metadata_routes(resource: str, issuer: str) -> list[Route]:
+    _document: dict[str, Any] = {
+        "resource": resource,
+        "authorization_servers": [issuer],
+        "bearer_methods_supported": ["header"],
+    }
+
+    async def _serve(request: Request) -> Response:
+        return JsonResponse(_document)
+
+    return [
+        Route(RESOURCE_METADATA_PATH, _serve, methods=["GET"]),
+        Route(f"{RESOURCE_METADATA_PATH}/{{rest:path}}", _serve, methods=["GET"]),
+    ]
 
 
 class McpHostService(BaseService[McpHostServiceSetting]):
@@ -55,8 +81,9 @@ class McpHostService(BaseService[McpHostServiceSetting]):
         auth (TokenAuth | None):
             Verifier of the user tokens, required by `asgi_app`
         access (OidcAuth | None):
-            Verifier of the Cloudflare Access assertion, defaults to one built from `setting.access`
-            when that is set. A request carrying the assertion is authenticated by it alone.
+            Verifier of the OIDC JWT (the Cloudflare Access assertion, or a JWT-shaped bearer token),
+            defaults to one built from `setting.access` when that is set. A request carrying one is
+            authenticated by it alone.
 
     Attributes:
     ----------
@@ -185,12 +212,19 @@ class McpHostService(BaseService[McpHostServiceSetting]):
             stateless_http=True,  # enabled stateless_http to fix session loss in chatGPT
             json_response=True,  # enabled JSON response for API requests
         )
+        _resource: str | None = self.setting.resource
+        if _resource is not None:
+            if self._access is None:
+                _msg = f"{self.kind} has a resource but no access, there is no authorization server to name"
+                raise RuntimeError(_msg)
+            _app.router.routes[:0] = _resource_metadata_routes(_resource, self._access.issuer)
         _app.add_middleware(
             BearerAuthMiddleware,
             auth=self._auth,
             log=self.log,
             public_paths=frozenset(),
             access=self._access,
+            resource_metadata_url=_metadata_url(_resource) if _resource is not None else None,
         )
         return _app
 

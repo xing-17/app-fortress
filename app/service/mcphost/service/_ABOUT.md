@@ -44,7 +44,7 @@ AI client ──► HTTP (streamable MCP)
    - `client.list_sources()` is called next. It needs the token, so this is what proves the host's token for the node is valid.
    - A node that fails is logged and kept (it may come back, `list_nodes` reports it); the start fails only when **every** node fails, with the first error. A node without a token fails the start at once.
    - Then `build_server` creates the MCP server, with `setting.fanout_timeout_seconds` (default 10) as the time a tool that asks every node waits for the slow ones: a node that has not answered by then is reported as `reachable: false` and does not hold the others back. Its thread ends by itself at the client timeout. If anything fails, the clients the host created are released and the error is re-raised.
-3. **`asgi_app(host)`** returns the Starlette app of the MCP server. It refuses to build when the service is not running, or when there is **no auth** (it would serve data to anyone). It adds `BearerAuthMiddleware` with **no public paths**: every route needs a token. The transport only accepts a `Host` (and `Origin`) header that is loopback or listed in `setting.public_hosts`, see [Network architecture](#network-architecture).
+3. **`asgi_app(host)`** returns the Starlette app of the MCP server. It refuses to build when the service is not running, or when there is **no auth** (it would serve data to anyone). It adds `BearerAuthMiddleware` with **no public paths**: every route needs a token. The transport only accepts a `Host` (and `Origin`) header that is loopback or listed in `setting.public_hosts`, see [Network architecture](#network-architecture). When `setting.resource` (the public URL of the MCP endpoint) is set, it also serves the OAuth protected resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource[/<path>]`, naming the issuer of `access` as the authorization server, and a 401 carries `WWW-Authenticate: Bearer resource_metadata="..."`. It refuses to build when `resource` is set without `access`. Behind Cloudflare Access leave `resource` unset, Cloudflare does both.
 4. **`stop()`** drops the server and closes the clients, but only those the host created. An injected client is never closed by the host.
 5. **`health()`** adds `nodes`, the name, whether it is reachable and the state of each node, to the base service health.
 
@@ -90,7 +90,7 @@ flowchart LR
 
 Three facts explain most of the design:
 
-1. **The phone never talks to this computer.** When you chat in the ChatGPT app, the *OpenAI servers* call `https://www.fortressfront.app/mcp`. That is why the phone's own network (Wi-Fi, Tailscale, VPN) does not matter, and why the address has to be reachable from the public internet.
+1. **The phone never talks to this computer.** When you chat in the ChatGPT app, the *OpenAI servers* call `https://mcp.fortressfront.app/`. That is why the phone's own network (Wi-Fi, Tailscale, VPN) does not matter, and why the address has to be reachable from the public internet.
 2. **Nothing on this computer listens to the internet.** `mcphost` and `node` listen on `127.0.0.1` ("loopback"), an address that only programs on the same computer can reach. Instead of opening a port on the router, `cloudflared` makes an *outbound* connection to Cloudflare, like a browser does, and Cloudflare sends requests back through that connection. No public IP, no port forwarding, nothing for a port scanner to find.
 3. **Only `mcphost` is behind the tunnel.** `node` is never reachable from outside, even through Cloudflare. It only answers `mcphost` on the same computer.
 
@@ -100,7 +100,7 @@ Three facts explain most of the design:
 |---|---|---|
 | `fortressfront.app` | The domain name. Its DNS is managed by Cloudflare, so Cloudflare receives every request to it | Cloudflare dashboard, DNS |
 | Cloudflare edge | The public front. Provides the HTTPS certificate, and can block, rate-limit or filter by IP before a request reaches this computer | Cloudflare dashboard, Security (WAF, rate limiting) |
-| Tunnel + `cloudflared` | A small program on this computer that keeps an outbound connection to Cloudflare. A *Public Hostname* rule says "requests for `www.fortressfront.app` go to `http://127.0.0.1:8801`" | Cloudflare dashboard, Zero Trust, Networks, Tunnels; `cloudflared` runs as a macOS service |
+| Tunnel + `cloudflared` | A small program on this computer that keeps an outbound connection to Cloudflare. A *Public Hostname* rule says "requests for `mcp.fortressfront.app` go to `http://127.0.0.1:8801`" | Cloudflare dashboard, Zero Trust, Networks, Tunnels; `cloudflared` runs as a macOS service |
 | `mcphost` | This service. Checks the user token and the Host header, then exposes the [tools](#tools) | `settings/services.yaml`, `mcphost:` |
 | `node` | The data service. Only reachable on loopback, checks the host token | `settings/services.yaml`, `node:` |
 
@@ -114,10 +114,10 @@ sequenceDiagram
     participant MCP as mcphost
     participant N as node
 
-    AI->>CF: POST https://www.fortressfront.app/mcp (Bearer user token)
+    AI->>CF: POST https://mcp.fortressfront.app/ (Bearer user token)
     Note over CF: HTTPS ends here.<br/>Firewall and rate limit (planned) run here
     CF->>CD: through the tunnel
-    CD->>MCP: POST http://127.0.0.1:8801/mcp
+    CD->>MCP: POST http://127.0.0.1:8801/
     Note over MCP: 1. user token valid? (401)<br/>2. Host / Origin allowed? (421 / 403)<br/>3. tool call, audited by user name
     MCP->>N: HTTP + host token, caller = user name
     Note over N: host token valid? (401)<br/>SQL checked, limits applied
@@ -132,7 +132,7 @@ Two encryption hops are worth knowing: AI service to Cloudflare is HTTPS, and Cl
 | Check | Done by | Answers with | Protects against |
 |---|---|---|---|
 | Firewall, rate limit, IP allow-list | Cloudflare | 403 / 429 / block page | Scanners, brute force, unknown callers (**not configured yet**) |
-| Path (only `/mcp` is forwarded) | Cloudflare tunnel rule, later also WAF | 404 | Anyone probing other URLs |
+| Hostname (only `mcp.fortressfront.app` is forwarded, every path of it is behind Access) | Cloudflare tunnel rule and Access | 401 | Anyone probing other URLs |
 | User token (`setting.auth`) | `mcphost`, `BearerAuthMiddleware` | 401 | Anyone without a token. Runs first, so a request without a token gets 401 even on a wrong Host |
 | Host and Origin header (`setting.public_hosts`) | `mcphost`, MCP transport | 421 / 403 | A browser page tricked into calling the host under another name ("DNS rebinding"). The Host must be loopback or listed |
 | Host token | `node`, its own auth | 401 | Anything other than `mcphost` talking to `node` |
@@ -148,7 +148,7 @@ mcphost:
   host: 127.0.0.1          # keep loopback, never 0.0.0.0
   port: 8801               # must match the tunnel's Public Hostname target
   public_hosts:            # names the tunnel forwards, anything else gets 421
-    - www.fortressfront.app
+    - mcp.fortressfront.app
 ```
 
 - **A new public name**, e.g. `mcp.fortressfront.app`: add a Public Hostname in the tunnel pointing to `http://127.0.0.1:8801`, **and** add the name to `public_hosts`, then restart `mcphost` (`public_hosts` is only read at start).

@@ -289,3 +289,78 @@ class TestMiddleware:
         _logged = str(_log.warning.call_args)
         assert "InvalidAudienceError" in _logged
         assert _token not in _logged
+
+
+class TestBearerJwt:
+    def test_a_jwt_in_the_bearer_header_is_accepted(self, access, key, tmp_path):
+        _client, _, _ = _app(access, tmp_path)
+        _res = _client.get("/mcp", headers={"Authorization": f"Bearer {mint(key)}"})
+        assert (_res.status_code, _res.text) == (200, "me")
+
+    def test_the_scheme_is_case_insensitive(self, access, key, tmp_path):
+        _client, _, _ = _app(access, tmp_path)
+        assert _client.get("/mcp", headers={"Authorization": f"bearer {mint(key)}"}).text == "me"
+
+    def test_a_forged_bearer_jwt_never_falls_back_to_a_static_token(self, access, tmp_path):
+        _client, _, _log = _app(access, tmp_path)
+        _res = _client.get("/mcp", headers={"Authorization": f"Bearer {mint(make_key())}"})
+        assert _res.status_code == 401
+        assert "access assertion" in str(_log.warning.call_args)
+
+    def test_a_stranger_in_a_bearer_jwt_is_rejected(self, access, key, tmp_path):
+        _client, _, _ = _app(access, tmp_path)
+        _res = _client.get("/mcp", headers={"Authorization": f"Bearer {mint(key, email='stranger@example.com')}"})
+        assert _res.status_code == 401
+
+    def test_a_static_token_is_not_read_as_a_jwt(self, access, tmp_path):
+        _client, _auth, _log = _app(access, tmp_path)
+        assert _client.get("/mcp", headers={"Authorization": f"Bearer {_auth.token('phone')}"}).text == "phone"
+        _log.warning.assert_not_called()
+
+    def test_the_assertion_header_wins_over_a_bearer_jwt(self, access, key, tmp_path):
+        _client, _, _ = _app(access, tmp_path)
+        _headers = {"Authorization": f"Bearer {mint(make_key())}", "Cf-Access-Jwt-Assertion": mint(key)}
+        assert _client.get("/mcp", headers=_headers).text == "me"
+
+    def test_a_bearer_jwt_is_ignored_when_access_is_not_set_up(self, key, tmp_path):
+        _client, _, _ = _app(None, tmp_path)
+        assert _client.get("/mcp", headers={"Authorization": f"Bearer {mint(key)}"}).status_code == 401
+
+    def test_an_identity_in_a_bearer_jwt_cannot_name_another_caller(self, access, key, tmp_path):
+        _client, _, _ = _app(access, tmp_path)
+        _headers = {"Authorization": f"Bearer {mint(key)}", "X-Fortress-Caller": "someone"}
+        assert _client.get("/mcp", headers=_headers).status_code == 401
+
+
+class TestChallenge:
+    def _client(self, **kwargs) -> TestClient:
+        _log = MagicMock(spec=LogStream)
+        _auth = TokenAuth(AuthSetting(tokens=[{"name": "phone", "token": "p" * 32}]))
+
+        async def _ok(request):
+            return PlainTextResponse("ok")
+
+        _starlette = Starlette(
+            routes=[Route("/mcp", _ok, methods=["GET"]), Route("/.well-known/oauth-protected-resource", _ok)]
+        )
+        _starlette.add_middleware(BearerAuthMiddleware, auth=_auth, log=_log, public_paths=frozenset(), **kwargs)
+        return TestClient(_starlette)
+
+    def test_the_default_challenge_is_bearer(self):
+        assert self._client().get("/mcp").headers["www-authenticate"] == "Bearer"
+
+    def test_a_401_points_at_the_resource_metadata(self):
+        _url = "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+        _res = self._client(resource_metadata_url=_url).get("/mcp")
+        assert _res.status_code == 401
+        assert _res.headers["www-authenticate"] == f'Bearer resource_metadata="{_url}"'
+
+    def test_a_bad_credential_gets_the_same_challenge(self):
+        _url = "https://mcp.example.com/.well-known/oauth-protected-resource"
+        _res = self._client(resource_metadata_url=_url).get("/mcp", headers={"Authorization": "Bearer nope"})
+        assert _res.headers["www-authenticate"] == f'Bearer resource_metadata="{_url}"'
+
+    def test_the_metadata_path_is_public_only_when_it_is_set_up(self):
+        assert self._client().get("/.well-known/oauth-protected-resource").status_code == 401
+        _client = self._client(resource_metadata_url="https://mcp.example.com/.well-known/oauth-protected-resource")
+        assert _client.get("/.well-known/oauth-protected-resource").status_code == 200

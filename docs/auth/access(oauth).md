@@ -14,19 +14,19 @@
 |---|---|
 | ChatGPT | OAuth 客户端：动态注册、授权码 + PKCE、持有并刷新令牌 |
 | Cloudflare Access（团队域名 `<team>.cloudflareaccess.com`） | 授权服务器（授权、令牌、动态注册端点）、登录（One-time PIN）、Allow 策略、令牌校验 |
-| Cloudflare Tunnel（`cloudflared`） | 把 `www.fortressfront.app` 转到本机 `127.0.0.1:8801`，本机主动外连，不开放入站端口 |
+| Cloudflare Tunnel（`cloudflared`） | 把 `mcp.fortressfront.app` 转到本机 `127.0.0.1:8801`，本机主动外连，不开放入站端口 |
 | mcphost + `OidcAuth` | 验证 Access 签名的断言，把邮箱映射为调用者名 |
 | node | 只信 mcphost 的服务令牌 + 委托，不直接面对 ChatGPT |
 
-Cloudflare 侧配置（控制台里，仓库里没有）：Access 应用为 Self-hosted，域名 `www.fortressfront.app`；策略 Allow，只含白名单邮箱；Managed OAuth 已开启，Allowed redirect URIs 包含 ChatGPT 的回调（`https://chatgpt.com/connector_platform_oauth_redirect`、`https://chatgpt.com/connector/oauth/*`，以控制台实际内容为准）。
+Cloudflare 侧配置（控制台里，仓库里没有）：Access 应用为 Self-hosted，域名 `mcp.fortressfront.app`；策略 Allow，只含白名单邮箱；Managed OAuth 已开启，Allowed redirect URIs 包含 ChatGPT 的回调（`https://chatgpt.com/connector_platform_oauth_redirect`、`https://chatgpt.com/connector/oauth/*`，以控制台实际内容为准）。
 
 ## 3. 授权过程（ChatGPT 添加连接器时）
 
 ```
 ChatGPT                         Cloudflare                      用户
-  │ 1. GET /mcp (无凭证)            │
+  │ 1. GET / (无凭证)            │
   │ <── 401 + WWW-Authenticate ─────│  指向资源元数据
-  │ 2. GET /.well-known/cloudflare-access-protected-resource/mcp
+  │ 2. GET /.well-known/cloudflare-access-protected-resource
   │ <── authorization_servers = 团队域名
   │ 3. GET 团队域名/.well-known/oauth-authorization-server
   │ <── 授权、令牌、注册端点；支持 authorization_code、refresh_token、PKCE S256
@@ -45,7 +45,7 @@ ChatGPT                         Cloudflare                      用户
 
 ## 4. 每次调用如何通过（运行时）
 
-1. ChatGPT 带 Cloudflare 签发的访问令牌请求 `https://www.fortressfront.app/mcp`。
+1. ChatGPT 带 Cloudflare 签发的访问令牌请求 `https://mcp.fortressfront.app/`。
 2. Cloudflare 校验令牌与策略；通过后把请求经隧道转发，并加上 `Cf-Access-Jwt-Assertion`（一个 JWT，签名密钥是团队发布的公钥）。
 3. `BearerAuthMiddleware` 发现 mcphost 配置了 `access` 且请求带断言头：**只按断言判定**，坏断言直接 401，不回退 Bearer。
 4. `OidcAuth.verify` 在线程池里执行（取公钥是阻塞调用）。
@@ -91,7 +91,7 @@ webhost:
 
 - 调用者名与令牌名同格式（`^[a-z0-9][a-z0-9-]{0,31}$`）。
 - 团队域名与 AUD 是公开标识，不是凭证。
-- 不用 Cloudflare 时，把 `team_domain` 换成 `issuer` 和 `jwks_url`（都必须是 https，`issuer` 与令牌里的 `iss` 逐字比较，包括结尾的斜杠），其余写法一样。`team_domain` 等价于 `issuer: https://<team_domain>` 加 `jwks_url: https://<team_domain>/cdn-cgi/access/certs`。目前断言仍从 `Cf-Access-Jwt-Assertion` 头读取，从 `Authorization: Bearer` 读 JWT 还没做。
+- 不用 Cloudflare 时，把 `team_domain` 换成 `issuer` 和 `jwks_url`（都必须是 https，`issuer` 与令牌里的 `iss` 逐字比较，包括结尾的斜杠），其余写法一样。`team_domain` 等价于 `issuer: https://<team_domain>` 加 `jwks_url: https://<team_domain>/cdn-cgi/access/certs`。JWT 除了 `Cf-Access-Jwt-Assertion` 头，也会从 `Authorization: Bearer` 读（见第 10 节）。
 - `access` 只在启动时读取，修改后需要重启 host（不像令牌那样热加载）。
 - host 未配置 `audience` 时，断言头被忽略，只走 Bearer。
 - 也可以在 host 下写完整的 `access`（`team_domain`、`audience`、`users` 列表），但不能和 `audience` 同时写不同的值。
@@ -108,14 +108,14 @@ webhost:
 
 ## 8. 使用与验证
 
-添加连接器：ChatGPT 中添加自定义 MCP 连接器，URL 为 `https://www.fortressfront.app/mcp`，认证选 OAuth，用白名单邮箱登录。
+添加连接器：ChatGPT 中添加自定义 MCP 连接器，URL 为 `https://mcp.fortressfront.app/`，认证选 OAuth，用白名单邮箱登录。
 
 确认 Cloudflare 侧：
 
 ```bash
-curl -i https://www.fortressfront.app/mcp
+curl -i https://mcp.fortressfront.app/
 # 期望 401，响应头带 OAuth 发现信息（说明 Access 在 mcphost 之前）
-curl -i https://www.fortressfront.app/.well-known/cloudflare-access-protected-resource/mcp
+curl -i https://mcp.fortressfront.app/.well-known/cloudflare-access-protected-resource
 # 期望 200，protected: true，authorization_servers 指向团队域名
 curl -i https://<team>.cloudflareaccess.com/.well-known/oauth-authorization-server
 # 期望 200，含授权、令牌、注册端点，支持 authorization_code、refresh_token、S256
@@ -130,7 +130,45 @@ curl -i https://<team>.cloudflareaccess.com/.well-known/oauth-authorization-serv
 - 换应用或重建 Access 应用：AUD 会变，必须同步 `audience` 并重启，否则全部被 `InvalidAudienceError` 拒绝。
 - 本机无法访问团队域名时取不到公钥，公网路径不可用（失败即关闭），本机 Bearer 路径不受影响。
 
-## 10. 尚未完成与风险
+## 10. 不用 Cloudflare：Bearer JWT 与发现文档
+
+ChatGPT 和 Claude 的连接器要的是标准 MCP 授权：资源服务器（mcphost）提供受保护资源元数据，授权服务器（任意 OIDC 提供方）提供授权、令牌、注册端点。Cloudflare Access 两样都包办；换成别的提供方时，mcphost 负责前者。
+
+mcphost 做的两件事：
+
+1. 从 `Authorization: Bearer` 读 JWT：形如三段 base64url 的值交给 `OidcAuth` 验证（静态 token 是十六进制，不会被当成 JWT）。验证失败直接 401，不回退到静态 token。
+2. 配置了 `mcphost.resource` 时，在 `/.well-known/oauth-protected-resource`（以及带路径的 `/.well-known/oauth-protected-resource/<path>`）免凭证返回元数据，401 的 `WWW-Authenticate` 指向它：
+
+```json
+{"resource": "https://mcp.example.com/", "authorization_servers": ["<issuer>"], "bearer_methods_supported": ["header"]}
+```
+
+配置（`services.yaml`）：
+
+```yaml
+access:
+  issuer: https://login.example.com/        # 与令牌的 iss 逐字一致，授权服务器元数据的 issuer 也要一致
+  jwks_url: https://login.example.com/.well-known/jwks.json
+  users:
+    xingxing: you@example.com
+
+mcphost:
+  public_hosts: [mcp.example.com]
+  audience: https://mcp.example.com/     # 令牌的 aud，ChatGPT 会把 MCP 地址作为 resource 参数
+  resource: https://mcp.example.com/     # 用户在连接器里填的地址，必须与之完全一致，包括路径
+```
+
+对身份提供方的要求（以 OpenAI 和 Anthropic 当前文档为准）：
+
+- 提供 RFC 8414 或 OIDC 发现文档，支持授权码 + PKCE（S256）。
+- 客户端注册：动态注册（DCR）、客户端 ID 元数据文档（CIMD），或预先注册。Claude 预先注册时回调地址是 `https://claude.ai/api/mcp/auth_callback`，ChatGPT 是 `https://chatgpt.com/connector_platform_oauth_redirect`（授权服务器不支持 RFC 9207 时是 `https://chatgpt.com/connector/oauth/{callback_id}`）。
+- 访问令牌是 RS256 的 JWT，带 `email` 和与 `audience` 相等的 `aud`。很多提供方的访问令牌默认没有 `email`，要在提供方里额外配置。
+- 提供方的发现和令牌端点要能被境外的连接器服务器访问，Claude 对这些端点的超时是 10 秒。
+- `authorization_servers` 只写一项，Claude 只用第一项。
+
+Claude 还可以不走 OAuth：连接器的认证方式选 API key，把静态 token 作为 `Authorization: Bearer` 发出，直接使用 `services.yaml` 里的令牌。
+
+## 11. 尚未完成与风险
 
 | 项目 | 状态 |
 |---|---|
@@ -138,5 +176,4 @@ curl -i https://<team>.cloudflareaccess.com/.well-known/oauth-authorization-serv
 | Cloudflare WAF：路径限制、限速、OpenAI 出口 IP 白名单 | 未配置 |
 | 认证失败的自动封禁与告警 | 只有日志 |
 | 数据集白名单、云端凭证只读 | 未做：任何通过认证的人能读节点上所有数据集 |
-| `www` 作为 MCP 入口 | 建议改为 `mcp.` 子域名，同步改隧道、Access 应用、`public_hosts`、`audience` |
 | 隧道 token 曾以明文出现在 `docs/wall/HOW_TO_SETUP_TUNNEL.md` | 需要轮换，并检查 git 历史 |

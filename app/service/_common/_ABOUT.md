@@ -79,19 +79,19 @@ Cloudflare Access sits in front of the host as the OAuth server. For each reques
 
 The result is `Principal(name=<users[].name>, description="OIDC")`.
 
-`team_domain` is the Cloudflare shorthand: it stands for `issuer: https://<team_domain>` and `jwks_url: https://<team_domain>/cdn-cgi/access/certs`. Another provider gives `issuer` and `jwks_url` (both https) instead, the issuer is compared with `iss` as written, a trailing slash included. The assertion still comes in `Cf-Access-Jwt-Assertion`; reading a JWT from `Authorization: Bearer` (OAuth discovery for ChatGPT and Claude without Cloudflare) is not done yet.
+`team_domain` is the Cloudflare shorthand: it stands for `issuer: https://<team_domain>` and `jwks_url: https://<team_domain>/cdn-cgi/access/certs`. Another provider gives `issuer` and `jwks_url` (both https) instead, the issuer is compared with `iss` as written, a trailing slash included. The JWT comes in `Cf-Access-Jwt-Assertion`, or in `Authorization: Bearer` when it is JWT-shaped (three base64url segments, an access token of another provider; a static token is hex and never matches). The header wins when both are there. A JWT-shaped bearer value that fails verification is rejected and never tried as a static token. The access token must carry `email` and an `aud` equal to the host's `audience`; ChatGPT sends the MCP URL as `resource`, so for another provider set `audience` to that URL.
 
 Keys are fetched on first use and cached for 1 hour, an unknown key id refreshes the cache, a fetch has a 5 second timeout. A fetch that fails rejects the request, so no keys never means open. `AuthError.reason` carries only the exception class name, because a PyJWT message may quote the token.
 
 ### Middleware
 
-`AuthMiddleware(app, chain, log, public_paths=frozenset({"/health"}), public_prefixes=(), delegation=True, unauthenticated=None, label="auth")`
+`AuthMiddleware(app, chain, log, public_paths=frozenset({"/health"}), public_prefixes=(), delegation=True, unauthenticated=None, label="auth", challenge="Bearer")`
 
 An `Authenticator` has `via` and `authenticate(request)`: it returns a `Principal` when the request carries its kind of credential, `None` when not (the next one is tried), and raises `AuthError` when the credential is bad.
 
 | Authenticator | Credential | Where |
 |---|---|---|
-| `OidcAuthenticator(access)` | `Cf-Access-Jwt-Assertion` | `_common/http.py` |
+| `OidcAuthenticator(access)` | `Cf-Access-Jwt-Assertion`, else a JWT-shaped `Authorization: Bearer` | `_common/http.py` |
 | `BearerAuthenticator(auth)` | `Authorization: Bearer <token>` | `_common/http.py` |
 | `LoopbackAuthenticator()` | none: the person is at this machine (loopback connection and `Host`, no proxy header) | `webhost/service/auth.py` |
 
@@ -103,10 +103,10 @@ no credential                            -> 401 (or `unauthenticated(request)` w
 delegation and X-Fortress-Caller         -> delegation rules, or pass the principal as is
 ```
 
-`BearerAuthMiddleware(app, auth, log, public_paths, access=None)` is `AuthMiddleware` with the chain `[OidcAuthenticator?, BearerAuthenticator]`, what node and mcphost use. `WebAuthMiddleware` (webhost) adds the Host and Origin checks and uses `[OidcAuthenticator?, LoopbackAuthenticator]` without delegation, so the web console has no login page and no session: Access signs people in, and a browser on the machine itself is let in as `local`. A tunnel connects from loopback too, so a request with `CF-Connecting-IP`, `CF-Ray`, `X-Forwarded-For` or `Forwarded` is never local.
+`BearerAuthMiddleware(app, auth, log, public_paths, access=None, resource_metadata_url=None)` is `AuthMiddleware` with the chain `[OidcAuthenticator?, BearerAuthenticator]`, what node and mcphost use. `WebAuthMiddleware` (webhost) adds the Host and Origin checks and uses `[OidcAuthenticator?, LoopbackAuthenticator]` without delegation, so the web console has no login page and no session: Access signs people in, and a browser on the machine itself is let in as `local`. A tunnel connects from loopback too, so a request with `CF-Connecting-IP`, `CF-Ray`, `X-Forwarded-For` or `Forwarded` is never local.
 
 - `OidcAuth.verify` fetches keys over the network, so it runs in a thread pool.
-- A rejected caller always sees `401 {"error": "unauthorized"}` with `WWW-Authenticate: Bearer`. The real reason (`missing`, `malformed`, `mismatch`, `delegation denied`, `malformed caller`, `access keys unavailable`, `access assertion <ErrorClass>`, `access identity missing`, `access identity not allowed`) goes only to the `<label> rejected` audit log entry, with `path` and `client`.
+- A rejected caller always sees `401 {"error": "unauthorized"}` with `WWW-Authenticate: Bearer`, or `Bearer resource_metadata="<url>"` when `resource_metadata_url` is given (then `/.well-known/oauth-protected-resource*` is also served without a credential, the document itself is built by mcphost). The real reason (`missing`, `malformed`, `mismatch`, `delegation denied`, `malformed caller`, `access keys unavailable`, `access assertion <ErrorClass>`, `access identity missing`, `access identity not allowed`) goes only to the `<label> rejected` audit log entry, with `path` and `client`.
 - `access` is imported only for type checking, a service that does not use it does not need PyJWT (`pyjwt[crypto]` is a dependency of mcphost).
 
 ### Usage
