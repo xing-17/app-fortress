@@ -413,6 +413,36 @@ class AccessSetting(IAbstractSetting):
         return self
 
 
+class SharedAccessSetting(IAbstractSetting):
+    """
+    The Cloudflare Access team and the people allowed in, written once for every host
+
+    Attributes:
+    ----------
+        team_domain (str): Team domain of the Zero Trust organization, `<team>.cloudflareaccess.com`
+        users (dict[str, str]): Caller name to email, the identities allowed in
+
+    """
+
+    team_domain: str = Field(
+        ...,
+        description="Team domain, <team>.cloudflareaccess.com",
+        pattern=r"^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$",
+    )
+    users: dict[str, str] = Field(
+        ...,
+        description="Caller name to email",
+        min_length=1,
+    )
+
+    def resolve(
+        self,
+        audience: str,
+    ) -> AccessSetting:
+        _users: list[AccessUserSetting] = [AccessUserSetting(email=_email, name=_name) for _name, _email in self.users.items()]
+        return AccessSetting(team_domain=self.team_domain, audience=audience, users=_users)
+
+
 def _normalize_public_hosts(value: list[str]) -> list[str]:
     _hosts: list[str] = []
     for _host in value:
@@ -439,6 +469,7 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
         auth (AuthSetting): Bearer tokens of the users of this host, one per device
         access (AccessSetting | None): Cloudflare Access in front of the host, when set a request carrying
             an Access assertion is authenticated by it, a request without one still needs a bearer token
+        audience (str | None): AUD tag of this host's Access application, builds `access` from the shared one
         fanout_timeout_seconds (float): How long a tool that asks every node waits for the slow ones, a node
             that has not answered by then is reported as unreachable
 
@@ -466,6 +497,11 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
     access: AccessSetting | None = Field(
         default=None,
         description="[Optional] Cloudflare Access in front of the host",
+    )
+    audience: str | None = Field(
+        default=None,
+        description="[Optional] AUD tag of this host's Access application, the team and users come from the top-level `access`",
+        min_length=16,
     )
 
     fanout_timeout_seconds: float = Field(
@@ -495,6 +531,7 @@ class WebHostServiceSetting(AbstractHostServiceSetting):
         auth (AuthSetting): Bearer tokens a person can paste into the login page
         access (AccessSetting | None): Cloudflare Access in front of the host, when set a request carrying
             an Access assertion is signed in by it, a request without one still needs the login page
+        audience (str | None): AUD tag of this host's Access application, builds `access` from the shared one
 
     """
 
@@ -525,6 +562,11 @@ class WebHostServiceSetting(AbstractHostServiceSetting):
         default=None,
         description="[Optional] Cloudflare Access in front of the host",
     )
+    audience: str | None = Field(
+        default=None,
+        description="[Optional] AUD tag of this host's Access application, the team and users come from the top-level `access`",
+        min_length=16,
+    )
 
     @field_validator("display_timezone")
     @classmethod
@@ -548,12 +590,19 @@ class ServicesSetting(IAbstractSetting):
 
     Attributes:
     ----------
+        access (SharedAccessSetting | None): Access team and people shared by the hosts, a host that sets
+            `audience` gets its `access` from it
         machine (MachineServiceSetting): Machine service setting
         node (NodeServiceSetting): Node service setting
         mcphost (McpHostServiceSetting): MCP host service setting
         webhost (WebHostServiceSetting): Web host service setting
 
     """
+
+    access: SharedAccessSetting | None = Field(
+        default=None,
+        description="[Optional] Cloudflare Access team and people, shared by the hosts",
+    )
 
     machine: MachineServiceSetting = Field(
         default_factory=MachineServiceSetting,
@@ -571,3 +620,17 @@ class ServicesSetting(IAbstractSetting):
         default_factory=WebHostServiceSetting,
         description="[Optional] Web host service configuration",
     )
+
+    @model_validator(mode="after")
+    def _resolve_access(self):
+        for _host in (self.mcphost, self.webhost):
+            if _host.audience is None:
+                continue
+            if self.access is None:
+                raise ValueError(f"{_host.kind}: audience needs the top-level access (team_domain and users)")
+            _resolved: AccessSetting = self.access.resolve(_host.audience)
+            # An exported setting carries both, so the same value is fine
+            if _host.access is not None and _host.access != _resolved:
+                raise ValueError(f"{_host.kind}: set either audience or access, not both")
+            object.__setattr__(_host, "access", _resolved)
+        return self

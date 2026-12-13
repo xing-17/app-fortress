@@ -174,9 +174,9 @@ Managed OAuth 下面打开OAuth，设置:
 在 `settings/services.yaml`：
 
 - `mcphost.public_hosts: [www.fortressfront.app]`，否则返回 421 或 403
-- `mcphost.access.team_domain`：团队域名 `fortressfront.cloudflareaccess.com`
-- `mcphost.access.audience`：Access 应用的 AUD 标签，在应用概览页
-- `mcphost.access.users`：允许的邮箱与对应的调用者名
+- 顶层 `access.team_domain`：团队域名 `fortressfront.cloudflareaccess.com`
+- 顶层 `access.users`：允许的人，`调用者名: 邮箱`
+- `mcphost.audience`：Access 应用的 AUD 标签，在应用概览页
 
 AUD 和团队域名是公开标识，不是密钥。改完后重启 mcphost。
 

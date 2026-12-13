@@ -272,3 +272,55 @@ class TestServicesSetting:
     def test_export_roundtrip(self):
         _s = ServicesSetting()
         assert ServicesSetting.from_dict(_s.export()) == _s
+
+
+_AUD_MCP = "a" * 32
+_AUD_WEB = "b" * 32
+_SHARED = {
+    "team_domain": "team.cloudflareaccess.com",
+    "users": {"alice": "Alice@Example.com", "bob": "bob@example.com"},
+}
+
+
+class TestSharedAccess:
+    def test_audience_builds_access_for_each_host(self):
+        _s = ServicesSetting.from_dict(
+            {
+                "access": _SHARED,
+                "mcphost": {"audience": _AUD_MCP},
+                "webhost": {"audience": _AUD_WEB},
+            }
+        )
+        assert _s.mcphost.access.audience == _AUD_MCP
+        assert _s.webhost.access.audience == _AUD_WEB
+        assert _s.mcphost.access.team_domain == "team.cloudflareaccess.com"
+        assert [(u.name, u.email) for u in _s.webhost.access.users] == [
+            ("alice", "alice@example.com"),
+            ("bob", "bob@example.com"),
+        ]
+
+    def test_host_without_audience_has_no_access(self):
+        _s = ServicesSetting.from_dict({"access": _SHARED, "mcphost": {"audience": _AUD_MCP}})
+        assert _s.webhost.access is None
+
+    def test_audience_without_shared_access_is_rejected(self):
+        with pytest.raises(ValueError, match="audience needs the top-level access"):
+            ServicesSetting.from_dict({"mcphost": {"audience": _AUD_MCP}})
+
+    def test_audience_and_a_different_access_is_rejected(self):
+        _other = {
+            "team_domain": "other.cloudflareaccess.com",
+            "audience": _AUD_WEB,
+            "users": [{"email": "x@example.com", "name": "x"}],
+        }
+        with pytest.raises(ValueError, match="either audience or access"):
+            ServicesSetting.from_dict({"access": _SHARED, "mcphost": {"audience": _AUD_MCP, "access": _other}})
+
+    def test_bad_user_name_is_rejected(self):
+        _bad = {"team_domain": "team.cloudflareaccess.com", "users": {"Not Valid": "a@example.com"}}
+        with pytest.raises(ValueError):
+            ServicesSetting.from_dict({"access": _bad, "mcphost": {"audience": _AUD_MCP}})
+
+    def test_export_roundtrip(self):
+        _s = ServicesSetting.from_dict({"access": _SHARED, "webhost": {"audience": _AUD_WEB}})
+        assert ServicesSetting.from_dict(_s.export()) == _s

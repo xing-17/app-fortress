@@ -14,7 +14,7 @@
 - [auth(token).md](auth(token).md)：Bearer 令牌如何工作
 - [access(oauth).md](access(oauth).md)：ChatGPT 的 OAuth 如何工作
 
-配置模型在 `app/setting/service.py`：`TokenSetting`、`AuthSetting`、`AccessUserSetting`、`AccessSetting`。配置文件是 `settings/services.yaml`。
+配置模型在 `app/setting/service.py`：`TokenSetting`、`AuthSetting`、`AccessUserSetting`、`AccessSetting`、`SharedAccessSetting`。配置文件是 `settings/services.yaml`。
 
 ## 1. 两条认证路径
 
@@ -134,7 +134,7 @@ node 的 `mcphost` 令牌填进 `mcphost.nodes[].token`（这一项改完需要�
 | 吊销 | `revoked: true`，或删除条目 | 立即失效 |
 | 过期 | `expires: <日期>`，当天仍有效，次日起失效 | 自动失效 |
 | 更换主密钥 | 换掉 `*.key` 文件 | 该服务下所有令牌全部失效，需要重新分发（node 主密钥更换后，mcphost 里的 `nodes[].token` 也要更新并重启） |
-| 删除 ChatGPT 访问 | 在 Cloudflare Access 策略里删除邮箱；同时删 `mcphost.access.users` 中的条目并重启 | 两层都拒绝 |
+| 删除 ChatGPT 访问 | 在 Cloudflare Access 策略里删除邮箱；同时删顶层 `access.users` 中的条目并重启 | 两层都拒绝 |
 
 `fortress auth list [--service mcphost]` 查看各条目的状态（`active`、`revoked`、`expired`）与过期日。
 

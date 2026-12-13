@@ -70,24 +70,30 @@ ChatGPT                         Cloudflare                      用户
 
 公钥缓存：首次使用时取，缓存 1 小时（`KEY_LIFESPAN`），遇到缓存里没有的 kid 会刷新；取公钥超时 5 秒（`FETCH_TIMEOUT`）。
 
-## 6. 配置（`services.yaml` 的 `mcphost`）
+## 6. 配置（`services.yaml`）
+
+团队与人员在顶层 `access` 只写一次，各 host 只写自己的 `audience`（每个 Access 应用的 AUD 不同）：
 
 ```yaml
+access:
+  team_domain: <team>.cloudflareaccess.com   # 必须匹配 *.cloudflareaccess.com
+  users:
+    xingxing: you@example.com                # 调用者名: 邮箱（不区分大小写，不能重复）
+
 mcphost:
   public_hosts:
-    - www.fortressfront.app           # 隧道转发的 Host，其他 Host 返回 421
-  access:
-    team_domain: <team>.cloudflareaccess.com   # 必须匹配 *.cloudflareaccess.com
-    audience: <AUD 标签>                       # Access 应用的 AUD，至少 16 字符
-    users:
-      - email: you@example.com                 # 不区分大小写，不能重复
-        name: xingxing                         # 日志与 node 上的调用者名
+    - mcp.fortressfront.app           # 隧道转发的 Host，其他 Host 返回 421
+  audience: <AUD 标签>                # 该应用的 AUD，至少 16 字符
+
+webhost:
+  audience: <另一个应用的 AUD 标签>
 ```
 
-- `name` 与令牌名同格式（`^[a-z0-9][a-z0-9-]{0,31}$`）。
+- 调用者名与令牌名同格式（`^[a-z0-9][a-z0-9-]{0,31}$`）。
 - 团队域名与 AUD 是公开标识，不是凭证。
-- `access` 只在启动时读取，修改后需要重启 mcphost（不像令牌那样热加载）。
-- 未配置 `access` 时，断言头被忽略，只走 Bearer。
+- `access` 只在启动时读取，修改后需要重启 host（不像令牌那样热加载）。
+- host 未配置 `audience` 时，断言头被忽略，只走 Bearer。
+- 也可以在 host 下写完整的 `access`（`team_domain`、`audience`、`users` 列表），但不能和 `audience` 同时写不同的值。
 
 ## 7. 与 Bearer 的关系
 
@@ -119,7 +125,7 @@ curl -i https://<team>.cloudflareaccess.com/.well-known/oauth-authorization-serv
 ## 9. 生命周期与撤销
 
 - 访问令牌与刷新令牌由 Cloudflare 管理，有效期与会话策略在 Access 控制台里设置，fortress 不存储。
-- 撤销一个人：删 Access 策略里的邮箱（Cloudflare 层），并删 `mcphost.access.users` 里的条目后重启（mcphost 层）。两层任何一层拒绝都不通过。
+- 撤销一个人：删 Access 策略里的邮箱（Cloudflare 层），并删顶层 `access.users` 里的条目后重启（host 层）。两层任何一层拒绝都不通过。
 - 换应用或重建 Access 应用：AUD 会变，必须同步 `audience` 并重启，否则全部被 `InvalidAudienceError` 拒绝。
 - 本机无法访问团队域名时取不到公钥，公网路径不可用（失败即关闭），本机 Bearer 路径不受影响。
 
