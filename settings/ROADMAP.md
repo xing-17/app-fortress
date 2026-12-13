@@ -50,6 +50,8 @@ Each phase is one or more commits, tests and `_ABOUT.md` / `docs/auth/` updated 
 - [ ] Read the JWT from `Authorization: Bearer` too, and serve the OAuth discovery documents, so ChatGPT and Claude can use a provider other than Cloudflare (phase 6).
 
 ### 5. Web console without own login
+Decide first: removing the login page also removes opening the console in a local browser without a gateway (a browser cannot send a bearer header). Options: keep the login page for local use only, or serve loopback without a login.
+
 - [ ] With a gateway in front, remove `/login`, `/logout`, `SessionStore`, the cookie and `safe_next`.
 - [ ] Without a gateway (local development), accept a static token in a header only, no login page.
 
