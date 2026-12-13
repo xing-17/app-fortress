@@ -317,14 +317,14 @@ class DRASession:
         _start = time.perf_counter()
         _timer.start()
         try:
-            cur.execute(sql)
-            _columns = [d[0] for d in cur.description]
-            _types = [str(d[1]) for d in cur.description]
+            _rel = cur.sql(sql)
+            _columns = list(_rel.columns)
+            _types = [str(t) for t in _rel.types]
             _huge_columns = [i for i, t in enumerate(_types) if t in _HUGE_INT_TYPES]
             _rows: list[list] = []
             _size = 0
             _truncated_by = None
-            for _batch in cur.to_arrow_reader(_BATCH_ROWS):
+            for _batch in _rel.to_arrow_reader(_BATCH_ROWS):
                 _room = _limits.max_rows - len(_rows)
                 if _batch.num_rows > _room:
                     _batch = _batch.slice(0, _room)

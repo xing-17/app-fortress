@@ -29,7 +29,7 @@ def _free_port() -> int:
 def _parquet_bytes(select_sql: str) -> bytes:
     _con = duckdb.connect(":memory:")
     try:
-        _buf = _con.execute(f"SELECT * FROM ({select_sql})").to_arrow_table()
+        _buf = _con.sql(f"SELECT * FROM ({select_sql})").to_arrow_table()
     finally:
         _con.close()
     import pyarrow.parquet as pq
