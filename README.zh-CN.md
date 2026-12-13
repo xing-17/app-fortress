@@ -27,17 +27,18 @@ docs/               设计文档（auth / cluster / network / node）
 
 ### 1. 环境
 
-需要 Python 3.11 与 conda。
+需要 Python 3.11（阿里云支持的最高版本）与 [uv](https://docs.astral.sh/uv/)。
 
 ```bash
-make env       # 创建/更新 conda 环境 app-fortress
-conda activate app-fortress
+make env       # 缺少 uv 时自动安装，创建/同步 .venv（Python 3.11）
+source .venv/bin/activate   # 或在命令前加 `uv run`
 ```
 
 ### 2. 安装依赖
 
 ```bash
-pip install -e ".[dev]"
+make install   # uv sync --frozen --all-extras（按 uv.lock 安装）
+uv sync --extra dev   # 或只装需要的 extra
 ```
 
 按需安装 extra：
@@ -52,9 +53,9 @@ pip install -e ".[dev]"
 | `webhost` | 运行 Web Host（含 `node`） |
 | `dev` | 开发与测试（pytest、ruff、moto 等，含 `tushare`） |
 
-例如运行完整服务：`pip install -e ".[aliyun,rba,mcphost,webhost]"`。
+例如运行完整服务：`uv sync --extra aliyun --extra rba --extra mcphost --extra webhost`。
 
-> `make install` 会同时往 conda 环境和当前 shell 的 pip 装非 editable 版本，开发时建议直接用上面的 `pip install -e`。
+> 服务器部署：`uv sync --frozen --extra <extras>`（不带 `--all-extras`/dev）。依赖统一写在 `pyproject.toml`，并提交 `uv.lock`。
 
 ### 3. 配置
 

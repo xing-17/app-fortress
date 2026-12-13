@@ -27,17 +27,18 @@ docs/               Design docs (auth / cluster / network / node)
 
 ### 1. Environment
 
-Requires Python 3.11 and conda.
+Requires Python 3.11 (the highest version Aliyun supports) and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-make env       # create/update the conda env `app-fortress`
-conda activate app-fortress
+make env       # install uv if missing, create/sync .venv (Python 3.11)
+source .venv/bin/activate   # or prefix commands with `uv run`
 ```
 
 ### 2. Install dependencies
 
 ```bash
-pip install -e ".[dev]"
+make install   # uv sync --frozen --all-extras (uses uv.lock)
+uv sync --extra dev   # or only the extras you need
 ```
 
 Optional extras:
@@ -52,9 +53,9 @@ Optional extras:
 | `webhost` | Run the Web Host (includes `node`) |
 | `dev` | Development and testing (pytest, ruff, moto, ...; includes `tushare`) |
 
-For example, to run every service: `pip install -e ".[aliyun,rba,mcphost,webhost]"`.
+For example, to run every service: `uv sync --extra aliyun --extra rba --extra mcphost --extra webhost`.
 
-> `make install` installs a non-editable copy into both the conda env and the current shell's pip. For development, prefer the `pip install -e` above.
+> Server deploy: `uv sync --frozen --extra <extras>` (no `--all-extras`/dev). Dependencies live in `pyproject.toml`; commit `uv.lock`.
 
 ### 3. Configure
 
