@@ -36,7 +36,7 @@ All implementations raise: `NodeSourceNotFoundError`, `NodeDatasetNotFoundError`
 | `NodeUnavailableError` | timeout or connection failure |
 | `NodeUnknownError` | unexpected status, or a body that is not JSON |
 
-Mapping order: if the body names a known error (`error` + `message`), that type is raised with the node's message; otherwise the status decides (400/413 bad request, 401 unauthorized, 408 query timeout, 503 busy, anything else unknown).
+Mapping order (the known errors are `CALLER_ERRORS` in `node/service/errors.py`, one table for the node's status codes, this client and the hosts): if the body names a known error (`error` + `message`), that type is raised with the node's message; otherwise the status decides (400/413 bad request, 401 unauthorized, 408 query timeout, 503 busy, anything else unknown).
 
 ## Constraints
 

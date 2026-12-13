@@ -23,18 +23,9 @@ from app.internal.util.timezone import ITimezone
 from app.service._common.auth import AuthError, Principal, TokenAuth
 from app.service._common.http import JsonResponse
 from app.service.node.client.node import NodeClient
-from app.service.node.dra import (
-    DRABusyError,
-    DRAQueryError,
-    DRAQueryTimeoutError,
-    DRARejectedError,
-)
 from app.service.node.service.errors import (
+    CALLER_ERRORS,
     NodeBadRequestError,
-    NodeBusyError,
-    NodeDatasetNotFoundError,
-    NodeRunNotFoundError,
-    NodeSourceNotFoundError,
     NodeUnauthorizedError,
     NodeUnavailableError,
     NodeUnknownError,
@@ -65,16 +56,8 @@ class UnknownNodeError(LookupError):
 
 # Status the caller sees, the message of these is meant for the person
 _STATUS: dict[type[Exception], int] = {
+    **CALLER_ERRORS,
     UnknownNodeError: 404,
-    NodeSourceNotFoundError: 404,
-    NodeDatasetNotFoundError: 404,
-    NodeRunNotFoundError: 404,
-    NodeBadRequestError: 400,
-    DRARejectedError: 400,
-    DRAQueryError: 400,
-    DRAQueryTimeoutError: 408,
-    NodeBusyError: 503,
-    DRABusyError: 503,
     NodeUnauthorizedError: 502,
     NodeUnavailableError: 502,
     NodeUnknownError: 502,

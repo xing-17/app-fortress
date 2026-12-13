@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -16,35 +17,17 @@ from app.internal.util.clock import IClock
 from app.service._common.auth import Principal, TokenAuth
 from app.service._common.http import BearerAuthMiddleware, JsonResponse
 from app.service.node.dra import (
-    DRABusyError,
     DRAError,
-    DRAQueryError,
-    DRAQueryTimeoutError,
-    DRARejectedError,
 )
 from app.service.node.service.errors import (
+    CALLER_ERRORS,
     NodeBadRequestError,
-    NodeBusyError,
-    NodeDatasetNotFoundError,
-    NodeRunNotFoundError,
-    NodeSourceNotFoundError,
 )
 from app.service.node.service.service import NodeService
 
 _MAX_BODY_BYTES = 1_000_000
 
-# Exceptions the service raises on purpose, with the status the caller sees
-_STATUS: dict[type[Exception], int] = {
-    NodeSourceNotFoundError: 404,
-    NodeDatasetNotFoundError: 404,
-    NodeRunNotFoundError: 404,
-    NodeBusyError: 503,
-    DRARejectedError: 400,
-    DRAQueryError: 400,
-    DRAQueryTimeoutError: 408,
-    DRABusyError: 503,
-    NodeBadRequestError: 400,
-}
+_STATUS = CALLER_ERRORS
 
 
 class NodeHttp:
@@ -122,10 +105,10 @@ class NodeHttp:
             Route(f"{_prefix}/sources/{{source}}/logs", self._list_logs, methods=["GET"]),
             Route(f"{_prefix}/datasets", self._list_datasets, methods=["GET"]),
             Route(_dataset, self._get_dataset, methods=["GET"]),
-            Route(f"{_dataset}/assetfiles", self._list_assetfiles, methods=["GET"]),
-            Route(f"{_dataset}/metadatas", self._list_metadatas, methods=["GET"]),
-            Route(f"{_dataset}/qualities", self._list_qualities, methods=["GET"]),
-            Route(f"{_dataset}/definitions", self._list_definitions, methods=["GET"]),
+            Route(f"{_dataset}/assetfiles", self._windowed("list_assetfiles"), methods=["GET"]),
+            Route(f"{_dataset}/metadatas", self._windowed("list_metadatas"), methods=["GET"]),
+            Route(f"{_dataset}/qualities", self._windowed("list_qualities"), methods=["GET"]),
+            Route(f"{_dataset}/definitions", self._windowed("list_definitions"), methods=["GET"]),
             Route(f"{_dataset}/runs", self._list_runs, methods=["GET"]),
             Route(f"{_dataset}/runs", self._submit_dataset_run, methods=["POST"]),
             Route(f"{_dataset}/runs/{{id}}", self._get_dataset_run, methods=["GET"]),
@@ -215,6 +198,16 @@ class NodeHttp:
         except ValueError:
             raise NodeBadRequestError(f"'{name}' must be epoch seconds or an ISO 8601 datetime") from None
 
+    @staticmethod
+    def _limit(request: Request) -> int | None:
+        _raw: str | None = request.query_params.get("limit")
+        if not _raw:
+            return None
+        try:
+            return int(_raw)
+        except ValueError:
+            raise NodeBadRequestError("'limit' must be an integer") from None
+
     def _window(
         self,
         request: Request,
@@ -244,13 +237,7 @@ class NodeHttp:
 
     def _list_logs(self, request: Request) -> Response:
         _source: str = request.path_params["source"]
-        _raw: str | None = request.query_params.get("limit")
-        _limit: int | None = None
-        if _raw:
-            try:
-                _limit = int(_raw)
-            except ValueError:
-                raise NodeBadRequestError("'limit' must be an integer") from None
+        _limit: int | None = self._limit(request)
         _res: list[dict[str, Any]] = self._service.list_logs(_source, _limit)
         return JsonResponse(_res)
 
@@ -265,57 +252,23 @@ class NodeHttp:
         _res: dict = self._service.get_dataset(_source, _dataset)
         return JsonResponse(_res)
 
-    def _list_assetfiles(self, request: Request) -> Response:
-        _source: str = request.path_params["source"]
-        _dataset: str = request.path_params["dataset"]
-        _res = self._service.list_assetfiles(
-            _source,
-            _dataset,
-            **self._window(request),
-        )
-        return JsonResponse(_res)
+    def _windowed(self, method: str) -> Callable[[Request], Response]:
+        # Assetfiles, metadatas, qualities and definitions are asked the same way: a dataset and a window
+        def _handler(request: Request) -> Response:
+            _res = getattr(self._service, method)(
+                source=request.path_params["source"],
+                dataset=request.path_params["dataset"],
+                **self._window(request),
+            )
+            return JsonResponse(_res)
 
-    def _list_metadatas(self, request: Request) -> Response:
-        _source: str = request.path_params["source"]
-        _dataset: str = request.path_params["dataset"]
-        _res = self._service.list_metadatas(
-            source=_source,
-            dataset=_dataset,
-            **self._window(request),
-        )
-        return JsonResponse(_res)
-
-    def _list_qualities(self, request: Request) -> Response:
-        _source: str = request.path_params["source"]
-        _dataset: str = request.path_params["dataset"]
-        _res = self._service.list_qualities(
-            source=_source,
-            dataset=_dataset,
-            **self._window(request),
-        )
-        return JsonResponse(_res)
-
-    def _list_definitions(self, request: Request) -> Response:
-        _source: str = request.path_params["source"]
-        _dataset: str = request.path_params["dataset"]
-        _res = self._service.list_definitions(
-            source=_source,
-            dataset=_dataset,
-            **self._window(request),
-        )
-        return JsonResponse(_res)
+        return _handler
 
     def _list_runs(self, request: Request) -> Response:
         _source: str = request.path_params["source"]
         _dataset: str = request.path_params["dataset"]
         _status: str | None = request.query_params.get("status") or None
-        _raw: str | None = request.query_params.get("limit")
-        _limit: int | None = None
-        if _raw:
-            try:
-                _limit = int(_raw)
-            except ValueError:
-                raise NodeBadRequestError("'limit' must be an integer") from None
+        _limit: int | None = self._limit(request)
         _res = self._service.list_runs(
             source=_source,
             dataset=_dataset,
