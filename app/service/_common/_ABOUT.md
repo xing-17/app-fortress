@@ -7,7 +7,7 @@ Shared building blocks for every fortress service.
 | `_service.py` | `BaseService`, the lifecycle base class |
 | `auth.py` | `TokenAuth`, `Principal`, `AuthError`: bearer token auth |
 | `access.py` | `AccessAuth`: verifies the identity assertion signed by Cloudflare Access |
-| `http.py` | `BearerAuthMiddleware`, `JsonResponse` for ASGI services |
+| `http.py` | `Authenticator` chain, `AuthMiddleware`, `BearerAuthMiddleware`, `JsonResponse` for ASGI services |
 
 Narrative docs (flows, operations, troubleshooting) live in `docs/auth/`.
 
@@ -38,7 +38,7 @@ Two ways to prove who the caller is, both end in the same `Principal`:
 | `Authorization: Bearer <token>` | `TokenAuth.verify` | local clients, and host services talking to the node |
 | `Cf-Access-Jwt-Assertion: <jwt>` | `AccessAuth.verify` | ChatGPT, which can only do OAuth (Cloudflare Access is the OAuth server) |
 
-`BearerAuthMiddleware` picks the path, see [Middleware](#middleware).
+`AuthMiddleware` picks the path, see [Middleware](#middleware).
 
 ### Modules
 
@@ -50,7 +50,7 @@ Two ways to prove who the caller is, both end in the same `Principal`:
 | `AccessAuth` | Verifies an Access assertion (`verify`) and maps its email to a `Principal` |
 | `Principal` | Immutable caller identity: `name`, `description`, `delegate` |
 | `AuthError` | Raised on rejection, the message is always `invalid token`, the real cause is in `.reason` |
-| `BearerAuthMiddleware` (`http.py`) | ASGI middleware, puts the principal in `request.state.principal` |
+| `AuthMiddleware` (`http.py`) | ASGI middleware, runs a chain of `Authenticator`s, puts the principal in `request.state.principal` and the way in `request.state.via` |
 
 ### Bearer tokens
 
@@ -83,17 +83,28 @@ Keys are fetched on first use and cached for 1 hour, an unknown key id refreshes
 
 ### Middleware
 
-`BearerAuthMiddleware(app, auth, log, public_paths=frozenset({"/health"}), access=None)`
+`AuthMiddleware(app, chain, log, public_paths=frozenset({"/health"}), public_prefixes=(), delegation=True, unauthenticated=None, label="auth")`
+
+An `Authenticator` has `via` and `authenticate(request)`: it returns a `Principal` when the request carries its kind of credential, `None` when not (the next one is tried), and raises `AuthError` when the credential is bad.
+
+| Authenticator | Credential | Where |
+|---|---|---|
+| `AccessAuthenticator(access)` | `Cf-Access-Jwt-Assertion` | `_common/http.py` |
+| `BearerAuthenticator(auth)` | `Authorization: Bearer <token>` | `_common/http.py` |
+| `SessionAuthenticator(sessions)` | session cookie of the login page | `webhost/service/auth.py` |
 
 ```
-lifespan or public path                  -> pass
-access set and Cf-Access-Jwt-Assertion   -> AccessAuth.verify only, a bad one is 401, never falls back to bearer
-otherwise                                -> Authorization: Bearer, TokenAuth.verify
-then X-Fortress-Caller                   -> delegation rules, or pass the principal as is
+lifespan, public path or prefix          -> pass
+chain, in order                          -> the first authenticator that finds its credential decides
+                                            a bad one is 401 and never falls back to the next
+no credential                            -> 401 (or `unauthenticated(request)`, the web console redirects to /login)
+delegation and X-Fortress-Caller         -> delegation rules, or pass the principal as is
 ```
+
+`BearerAuthMiddleware(app, auth, log, public_paths, access=None)` is `AuthMiddleware` with the chain `[AccessAuthenticator?, BearerAuthenticator]`, what node and mcphost use. `WebAuthMiddleware` (webhost) adds the Host and Origin checks and uses `[AccessAuthenticator?, SessionAuthenticator]` without delegation.
 
 - `AccessAuth.verify` fetches keys over the network, so it runs in a thread pool.
-- A rejected caller always sees `401 {"error": "unauthorized"}` with `WWW-Authenticate: Bearer`. The real reason (`missing`, `malformed`, `mismatch`, `delegation denied`, `malformed caller`, `access keys unavailable`, `access assertion <ErrorClass>`, `access identity missing`, `access identity not allowed`) goes only to the `auth rejected` audit log entry, with `path` and `client`.
+- A rejected caller always sees `401 {"error": "unauthorized"}` with `WWW-Authenticate: Bearer`. The real reason (`missing`, `malformed`, `mismatch`, `delegation denied`, `malformed caller`, `access keys unavailable`, `access assertion <ErrorClass>`, `access identity missing`, `access identity not allowed`) goes only to the `<label> rejected` audit log entry, with `path` and `client`.
 - `access` is imported only for type checking, a service that does not use it does not need PyJWT (`pyjwt[crypto]` is a dependency of mcphost).
 
 ### Usage

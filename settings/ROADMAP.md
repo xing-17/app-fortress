@@ -32,16 +32,16 @@ Each phase is one or more commits, tests and `_ABOUT.md` / `docs/auth/` updated 
 - [x] Drop the `chatgpt` token of mcphost. The `webhost.auth` browser token stays until phase 5.
 
 ### 2. Static machine tokens
-- [ ] `AuthSetting`: `tokens: {name: secret}` or `{name: {token, delegate}}`, `SecretStr`, minimum length 32.
-- [ ] `TokenAuth` shrinks to compare with `hmac.compare_digest` over every entry, same `Principal`, same delegation rules, same `AuthError` reasons.
-- [ ] Remove the master key file, HMAC derivation, `version`, `expires`, `revoked`, hot reload and their tests.
-- [ ] CLI (`app/cline.py`): replace `auth init|list|show` with `auth new <name>` (print a random token).
-- [ ] The host's token for a node and the node's entry share one YAML anchor in `services.yaml`.
+- [x] `AuthSetting`: `tokens: {name: secret}` or `{name: {token, delegate}}`, `SecretStr`, minimum length 32.
+- [x] `TokenAuth` shrinks to compare with `hmac.compare_digest` over every entry, same `Principal`, same delegation rules, same `AuthError` reasons.
+- [x] Remove the master key file, HMAC derivation, `version`, `expires`, `revoked`, hot reload and their tests.
+- [x] CLI (`app/cline.py`): `auth init|list|show` replaced by `auth new` (print a random token).
+- [x] The host's token for a node and the node's entry share one YAML anchor in `services.yaml`.
 
 ### 3. One middleware, one authenticator chain
-- [ ] `Authenticator` protocol: `authenticate(request) -> Principal | None`, raises on a bad credential.
-- [ ] One `AuthMiddleware(chain=[oidc, bearer])` replaces `BearerAuthMiddleware` and the priority logic of `WebAuthMiddleware`.
-- [ ] Keep: a bad assertion is rejected and never falls back to bearer, uniform `401`, real reason only in the audit log, `X-Fortress-Caller` rules.
+- [x] `Authenticator` protocol: `authenticate(request) -> Principal | None`, raises on a bad credential.
+- [x] One `AuthMiddleware(chain=...)` holds the priority logic. `BearerAuthMiddleware` and `WebAuthMiddleware` stay as thin wrappers that build the chain.
+- [x] Keep: a bad assertion is rejected and never falls back to bearer, uniform `401`, real reason only in the audit log, `X-Fortress-Caller` rules.
 
 ### 4. Generic OIDC
 - [ ] `AccessAuth` becomes `OidcAuth(issuer, audience, jwks_url, user_claim)`, RS256 only, same checks as today.

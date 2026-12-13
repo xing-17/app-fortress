@@ -6,14 +6,18 @@ import time
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlsplit
 
-from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.internal.logstream import LogStream
-from app.service._common.auth import AuthError, Principal
-from app.service._common.http import JsonResponse
+from app.service._common.auth import Principal
+from app.service._common.http import (
+    AccessAuthenticator,
+    Authenticator,
+    AuthMiddleware,
+    JsonResponse,
+)
 
 if TYPE_CHECKING:
     from app.service._common.access import AccessAuth
@@ -21,7 +25,6 @@ if TYPE_CHECKING:
 COOKIE_NAME = "fortress_session"
 SESSION_TTL_SECONDS = 12 * 3600
 
-_ASSERTION_HEADER = "cf-access-jwt-assertion"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -168,6 +171,28 @@ class SecurityHeadersMiddleware:
         await self._app(scope, receive, _send)
 
 
+class SessionAuthenticator:
+    """The session opened by the login page, in the session cookie"""
+
+    via = "session"
+
+    def __init__(self, sessions: SessionStore) -> None:
+        self._sessions = sessions
+
+    async def authenticate(self, request: Request) -> Principal | None:
+        return self._sessions.get(request.cookies.get(COOKIE_NAME))
+
+
+def _deny(request: Request) -> Response:
+    _wants_page: bool = request.method in ("GET", "HEAD") and "text/html" in request.headers.get("accept", "")
+    if not _wants_page:
+        return JsonResponse({"error": "unauthorized"}, status_code=401)
+    _target: str = request.url.path
+    if request.url.query:
+        _target += "?" + request.url.query
+    return RedirectResponse(f"/login?next={quote(_target, safe='')}", status_code=303)
+
+
 class WebAuthMiddleware:
     """
     Sign people in for the web console, put the `Principal` in `request.state.principal`
@@ -202,11 +227,21 @@ class WebAuthMiddleware:
         public_hosts: frozenset[str] = frozenset(),
         access: AccessAuth | None = None,
     ) -> None:
-        self._app = app
-        self._sessions = sessions
-        self._log = log
+        _chain: list[Authenticator] = []
+        if access is not None:
+            _chain.append(AccessAuthenticator(access))
+        _chain.append(SessionAuthenticator(sessions))
+        self._app = AuthMiddleware(
+            app,
+            _chain,
+            log,
+            public_paths=frozenset({"/login"}),
+            public_prefixes=("/static/",),
+            delegation=False,
+            unauthenticated=_deny,
+            label="web auth",
+        )
         self._public_hosts = public_hosts
-        self._access = access
 
     async def __call__(
         self,
@@ -218,60 +253,11 @@ class WebAuthMiddleware:
             await self._app(scope, receive, send)
             return
 
-        _request = Request(scope)
-        _refused: Response | None = self._refuse(_request)
+        _refused: Response | None = self._refuse(Request(scope))
         if _refused is not None:
             await _refused(scope, receive, send)
             return
-
-        _path: str = scope.get("path", "")
-        if _path == "/login" or _path.startswith("/static/"):
-            await self._app(scope, receive, send)
-            return
-
-        try:
-            _found: tuple[Principal, str] | None = await self._identify(_request)
-        except AuthError as e:
-            self._log.warning(
-                f"web auth rejected, reason: {e.reason}",
-                metadata={"reason": e.reason, "path": _path, "client": self._client(scope)},
-            )
-            _response: Response = JsonResponse({"error": "unauthorized"}, status_code=401)
-            await _response(scope, receive, send)
-            return
-
-        if _found is None:
-            await self._deny(_request)(scope, receive, send)
-            return
-
-        _state: dict = scope.setdefault("state", {})
-        _state["principal"], _state["via"] = _found
         await self._app(scope, receive, send)
-
-    async def _identify(
-        self,
-        request: Request,
-    ) -> tuple[Principal, str] | None:
-        _assertion: str | None = request.headers.get(_ASSERTION_HEADER)
-        if self._access is not None and _assertion is not None:
-            # Fetching the signing keys is a blocking call
-            _principal: Principal = await run_in_threadpool(self._access.verify, _assertion)
-            return _principal, "access"
-
-        _session: Principal | None = self._sessions.get(request.cookies.get(COOKIE_NAME))
-        if _session is not None:
-            return _session, "session"
-        return None
-
-    @staticmethod
-    def _deny(request: Request) -> Response:
-        _wants_page: bool = request.method in ("GET", "HEAD") and "text/html" in request.headers.get("accept", "")
-        if not _wants_page:
-            return JsonResponse({"error": "unauthorized"}, status_code=401)
-        _target: str = request.url.path
-        if request.url.query:
-            _target += "?" + request.url.query
-        return RedirectResponse(f"/login?next={quote(_target, safe='')}", status_code=303)
 
     def _refuse(
         self,
@@ -287,8 +273,3 @@ class WebAuthMiddleware:
             if _origin is not None and urlsplit(_origin).netloc.lower() != _host:
                 return PlainTextResponse("cross-origin request refused", status_code=403)
         return None
-
-    @staticmethod
-    def _client(scope: Scope) -> str:
-        _client = scope.get("client")
-        return _client[0] if _client else "-"

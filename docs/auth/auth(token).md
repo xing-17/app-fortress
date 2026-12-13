@@ -33,9 +33,9 @@
 
 `token(name)` 返回条目的密钥；未知条目抛 `ValueError("unknown token ...")`。
 
-## 5. HTTP 中间件（`BearerAuthMiddleware`）
+## 5. HTTP 中间件（`AuthMiddleware`）
 
-读取 `Authorization: Bearer <令牌>`（scheme 不区分大小写），交给 `TokenAuth.verify`，通过后把 `Principal` 放入 `request.state.principal`。
+`AuthMiddleware` 按顺序尝试一条认证器链（Access 断言、Bearer、网页会话），第一个找到自己凭证的决定结果，坏凭证直接拒绝、不会退回下一个。`BearerAuthMiddleware` 是 node 与 mcphost 用的链 `[Access?, Bearer]`。Bearer 一环读取 `Authorization: Bearer <令牌>`（scheme 不区分大小写），交给 `TokenAuth.verify`，通过后把 `Principal` 放入 `request.state.principal`。
 
 - 缺少头 → `missing`；scheme 不是 bearer → `malformed`。
 - `/health` 默认公开（`public_paths`）；mcphost 传空集合，全部需要认证。
