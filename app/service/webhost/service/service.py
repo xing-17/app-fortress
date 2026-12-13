@@ -11,7 +11,7 @@ from app.internal.constant.servicekind import ServiceKind
 from app.service._common._service import BaseService
 from app.service._common.access import AccessAuth
 from app.service._common.auth import TokenAuth
-from app.service.node.client.httpnode import HttpNodeClient
+from app.service.node.client.fleet import NodeFleet
 from app.service.node.client.node import NodeClient
 from app.service.webhost.service.auth import (
     SecurityHeadersMiddleware,
@@ -65,19 +65,11 @@ class WebHostService(BaseService[WebHostServiceSetting]):
         access: AccessAuth | None = None,
     ) -> None:
         super().__init__(setting)
-        self._injected: dict[str, NodeClient] = dict(clients or {})
-        _known: set[str] = {n.name for n in setting.nodes}
-        _unknown: list[str] = [n for n in self._injected if n not in _known]
-        if _unknown:
-            _msg: str = f"clients for nodes {_unknown} that are not in the setting"
-            raise ValueError(_msg)
-
+        self._fleet = NodeFleet(setting.nodes, clients)
         self._auth: TokenAuth | None = auth
         if access is None and setting.access is not None:
             access = AccessAuth(setting.access)
         self._access: AccessAuth | None = access
-        self._clients: dict[str, NodeClient] = {}
-        self._owned: list[NodeClient] = []
         self._pool: ThreadPoolExecutor | None = None
         self._sessions: SessionStore = SessionStore()
 
@@ -87,34 +79,22 @@ class WebHostService(BaseService[WebHostServiceSetting]):
 
     def _start(self) -> None:
         try:
-            for _node in self.setting.nodes:
-                _client: NodeClient | None = self._injected.get(_node.name)
-                if _client is None:
-                    _client = HttpNodeClient.from_setting(_node)
-                    self._owned.append(_client)
-                self._clients[_node.name] = _client
-
+            _clients: dict[str, NodeClient] = self._fleet.open()
             # One probe per node at a time on the overview
             # a few more for a node that does not answer
             self._pool = ThreadPoolExecutor(
-                max_workers=max(4, 2 * len(self._clients)),
+                max_workers=max(4, 2 * len(_clients)),
                 thread_name_prefix="web-probe",
             )
         except BaseException:
-            self._release()
+            self._stop()
             raise
 
     def _stop(self) -> None:
-        self._release()
-
-    def _release(self) -> None:
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
-        for _client in self._owned:
-            _client.close()
-        self._owned = []
-        self._clients = {}
+        self._fleet.close()
 
     def asgi_app(self) -> Starlette:
         if self._pool is None:
@@ -126,7 +106,7 @@ class WebHostService(BaseService[WebHostServiceSetting]):
 
         _pages = WebPages(
             nodes=self.setting.nodes,
-            clients=self._clients,
+            clients=self._fleet.clients,
             auth=self._auth,
             sessions=self._sessions,
             log=self.log,

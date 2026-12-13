@@ -7,6 +7,7 @@ How a host service (mcphost, webhost) talks to one node, whatever the transport.
 | `node.py` | `NodeClient`, the abstract interface |
 | `httpnode.py` | `HttpNodeClient`, talks to a remote node over `/internal/...` with a bearer token |
 | `localnode.py` | `LocalNodeClient`, calls a `NodeService` in the same process |
+| `fleet.py` | `NodeFleet`, the clients of the nodes a host serves (builds `HttpNodeClient`s, closes only its own) |
 | `tests/` | Unit tests of the three files above |
 
 ## Why
