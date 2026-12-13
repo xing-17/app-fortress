@@ -1,0 +1,66 @@
+# Auth and settings roadmap
+
+Goal: ChatGPT, Claude and the web console reach the hosts, deployable on Cloudflare-fronted EC2 or Alibaba Cloud, with less to configure and less code to carry. Security requirements are relaxed on purpose (a few users, a few machine tokens).
+
+## Target
+
+```
+ChatGPT / claude.ai ──OAuth──► gateway (Cloudflare Access, or any OIDC) ──JWT──► host: OidcAuth
+browser ──────────────login──► gateway ────────────────────────────────JWT──► host: OidcAuth
+Claude Code / Codex / CLI ──static token──► host
+host ──static token + X-Fortress-Caller──► node
+```
+
+Two kinds of credential: an OIDC JWT for people and AI clients, a static random token for machines. No master key, no derived tokens, no login page, no session store.
+
+## Decisions
+
+- Cloudflare is only a proxy or tunnel, so EC2 and Alibaba Cloud both work. Mainland Alibaba regions need ICP and have unreliable Cloudflare routing, prefer Hong Kong or overseas regions.
+- The identity provider is swappable through generic OIDC, never write our own OAuth server.
+- ChatGPT and claude.ai connectors can only do OAuth. Verify their current requirements (dynamic client registration, metadata endpoints) before choosing a non-Cloudflare provider.
+- Static tokens are written in `services.yaml` (it is gitignored), no `${ENV}` expansion. A token shared by a node and its host is written once with a YAML anchor. Add a `token_file` field only if a secret store needs it.
+- Breaking change on purpose: the old `masterfile` / `tokens` shape is dropped, not kept in parallel.
+
+## Phases
+
+Each phase is one or more commits, tests and `_ABOUT.md` / `docs/auth/` updated in the same commit.
+
+### 1. Settings without duplication
+- [x] Top-level `access` (`team_domain`, `users` as `name: email`), written once (named `access`, `identity` is taken by the cloud identities of `app/resource`).
+- [x] Per-host `access` shrinks to `audience`.
+- [x] Defaults for `dra`, token `version`, `revoked` already exist, the yaml only states what differs.
+- [x] Drop the `chatgpt` token of mcphost. The `webhost.auth` browser token stays until phase 5.
+
+### 2. Static machine tokens
+- [ ] `AuthSetting`: `tokens: {name: secret}` or `{name: {token, delegate}}`, `SecretStr`, minimum length 32.
+- [ ] `TokenAuth` shrinks to compare with `hmac.compare_digest` over every entry, same `Principal`, same delegation rules, same `AuthError` reasons.
+- [ ] Remove the master key file, HMAC derivation, `version`, `expires`, `revoked`, hot reload and their tests.
+- [ ] CLI (`app/cline.py`): replace `auth init|list|show` with `auth new <name>` (print a random token).
+- [ ] The host's token for a node and the node's entry share one YAML anchor in `services.yaml`.
+
+### 3. One middleware, one authenticator chain
+- [ ] `Authenticator` protocol: `authenticate(request) -> Principal | None`, raises on a bad credential.
+- [ ] One `AuthMiddleware(chain=[oidc, bearer])` replaces `BearerAuthMiddleware` and the priority logic of `WebAuthMiddleware`.
+- [ ] Keep: a bad assertion is rejected and never falls back to bearer, uniform `401`, real reason only in the audit log, `X-Fortress-Caller` rules.
+
+### 4. Generic OIDC
+- [ ] `AccessAuth` becomes `OidcAuth(issuer, audience, jwks_url, user_claim)`, RS256 only, same checks as today.
+- [ ] Cloudflare Access is one configuration of it (`issuer` = `https://<team>.cloudflareaccess.com`).
+- [ ] `identity` in the settings carries `issuer` / `jwks_url` instead of `team_domain`, keep `team_domain` as a shorthand for Cloudflare.
+
+### 5. Web console without own login
+- [ ] With a gateway in front, remove `/login`, `/logout`, `SessionStore`, the cookie and `safe_next`.
+- [ ] Without a gateway (local development), accept a static token in a header only, no login page.
+
+### 6. Deployment
+- [ ] Document EC2 + `cloudflared` and Alibaba Cloud (overseas region) setups, with the `public_hosts` each needs and how `services.yaml` reaches the machine.
+- [ ] Check ChatGPT and Claude connectors end to end against a deployed host.
+- [ ] Decide on a fallback provider if Cloudflare is not usable in a region.
+
+## Order and risk
+
+1 and 2 are independent, do 1 first (smallest, unblocks 4). 3 before 4 and 5. 4 and 5 can ship separately. Run `pytest app` and `ruff check app` after every phase, and update `app/service/_common/_ABOUT.md`, `docs/auth/*` in the same commit.
+
+## Out of scope
+
+Roles and permissions beyond the user allowlist, token expiry, audit storage, multi-tenant isolation.
