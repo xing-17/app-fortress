@@ -65,9 +65,7 @@ dl, dd { margin: 0; }
 .src[open] > summary a { color: var(--text); }
 .src > .leaf { margin-left: 14px; }
 .who { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; padding: 14px 12px 0; border-top: 1px solid var(--line); }
-.who form { margin: 0; }
 main { width: 100%; max-width: 1320px; margin: 0 auto; padding: 44px 52px 64px; }
-main.bare { max-width: none; padding: 0 24px; }
 
 .logo {
   width: 40px; height: 40px; margin: 0 12px; flex: none;
@@ -193,12 +191,7 @@ button { font: inherit; cursor: pointer; }
 button.primary { background: var(--orange); color: #1a1208; border: 0; border-radius: 8px; padding: 8px 18px; font-weight: 600; }
 button.primary:hover { filter: brightness(1.08); }
 button.primary:disabled { opacity: 0.5; cursor: progress; }
-button.link { background: none; border: 0; padding: 0; color: var(--orange); }
-button.link:hover { text-decoration: underline; }
 .run-panel .row, #query-form .row { margin-top: 14px; }
-
-.login { max-width: 360px; margin: 14vh auto 0; display: grid; gap: 14px; text-align: center; }
-.login h1 { font: 700 20px var(--mono); letter-spacing: 0.32em; }
 
 /* Quality */
 .quality-stats { align-items: flex-end; }

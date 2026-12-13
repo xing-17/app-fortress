@@ -7,20 +7,19 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from app.internal.logstream import LogStream
 from app.internal.util.timezone import ITimezone
-from app.service._common.auth import AuthError, Principal, TokenAuth
+from app.service._common.auth import Principal
 from app.service._common.http import JsonResponse
 from app.service.node.client.node import NodeClient
 from app.service.node.service.errors import (
@@ -31,12 +30,6 @@ from app.service.node.service.errors import (
     NodeUnknownError,
 )
 from app.service.webhost.service import machine, shape
-from app.service.webhost.service.auth import (
-    COOKIE_NAME,
-    SESSION_TTL_SECONDS,
-    SessionStore,
-    safe_next,
-)
 from app.setting.service import NodeEndpointSetting
 
 _ROOT = Path(__file__).parent
@@ -46,7 +39,7 @@ _RUN_LIMIT = 30
 _LOG_LIMIT = 200
 _MAX_LISTED = 300
 _MAX_SQL_CHARS = 100_000
-_MAX_FORM_BYTES = 4096
+_MAX_QUERY_BODY_BYTES = 65_536
 _TABS = ("partitions", "quality", "definitions", "runs")
 
 
@@ -82,10 +75,6 @@ class WebPages:
             The nodes served, in the order shown
         clients (Mapping[str, NodeClient]):
             One client per node name
-        auth (TokenAuth):
-            Verifier of the tokens pasted into the login page
-        sessions (SessionStore):
-            Sessions opened by the login page
         log (LogStream):
             Audit log
         pool (ThreadPoolExecutor):
@@ -106,16 +95,12 @@ class WebPages:
         self,
         nodes: list[NodeEndpointSetting],
         clients: Mapping[str, NodeClient],
-        auth: TokenAuth,
-        sessions: SessionStore,
         log: LogStream,
         pool: ThreadPoolExecutor,
         display_timezone: str,
     ) -> None:
         self._nodes: dict[str, NodeEndpointSetting] = {n.name: n for n in nodes}
         self._clients: dict[str, NodeClient] = dict(clients)
-        self._auth = auth
-        self._sessions = sessions
         self._log = log
         self._pool = pool
         self._zone: ZoneInfo = ITimezone.resolve(display_timezone)
@@ -143,9 +128,6 @@ class WebPages:
         _dataset = "/n/{node}/d/{source}/{dataset}"
         return [
             Route("/", self.home, methods=["GET"]),
-            Route("/login", self.login_page, methods=["GET"]),
-            Route("/login", self.login, methods=["POST"]),
-            Route("/logout", self.logout, methods=["POST"]),
             Route("/n/{node}", self.node_page, methods=["GET"]),
             Route("/n/{node}/machine", self.machine_page, methods=["GET"]),
             Route("/n/{node}/s/{source}/logs", self.source_logs, methods=["GET"]),
@@ -193,10 +175,8 @@ class WebPages:
         _principal: Principal | None = _state.get("principal")
         _context: dict[str, Any] = {
             "user": _principal.name if _principal else None,
-            "can_logout": _state.get("via") == "session",
             "node_names": list(self._nodes),
             "refresh": 0,
-            "bare": False,
             "page": None,
             "node": None,
             "nav": [],
@@ -241,69 +221,6 @@ class WebPages:
             return _sources
         except Exception:
             return []
-
-    # --------------------------------------------------
-    # Login
-    # --------------------------------------------------
-
-    def login_page(self, request: Request) -> Response:
-        _next: str = safe_next(request.query_params.get("next"))
-        return self._render(
-            request,
-            "login.html",
-            bare=True,
-            next=_next,
-            error=None,
-        )
-
-    async def login(self, request: Request) -> Response:
-        _raw: bytes = await request.body()
-        _form: dict[str, list[str]] = {}
-        if len(_raw) <= _MAX_FORM_BYTES:
-            _form = parse_qs(_raw.decode("utf-8", "replace"))
-        _token: str = _form.get("token", [""])[0].strip()
-        _next: str = safe_next(_form.get("next", [""])[0])
-        try:
-            _principal: Principal = self._auth.verify(_token)
-        except AuthError as e:
-            self._log.warning(
-                f"web login rejected, reason: {e.reason}",
-                metadata={
-                    "reason": e.reason,
-                    "client": request.client.host if request.client else "-",
-                },
-            )
-            return self._render(
-                request,
-                "login.html",
-                status=401,
-                bare=True,
-                next=_next,
-                error="Invalid token",
-            )
-
-        _sid: str = self._sessions.create(_principal)
-        self._log.info(
-            "web login",
-            metadata={"user": _principal.name},
-        )
-        _response = RedirectResponse(_next, status_code=303)
-        _response.set_cookie(
-            COOKIE_NAME,
-            _sid,
-            max_age=SESSION_TTL_SECONDS,
-            httponly=True,
-            samesite="lax",
-            secure=request.url.scheme == "https",
-            path="/",
-        )
-        return _response
-
-    def logout(self, request: Request) -> Response:
-        self._sessions.drop(request.cookies.get(COOKIE_NAME))
-        _response = RedirectResponse("/login", status_code=303)
-        _response.delete_cookie(COOKIE_NAME, path="/")
-        return _response
 
     # --------------------------------------------------
     # Nodes
@@ -644,7 +561,7 @@ class WebPages:
         _source: str = request.path_params["source"]
         _dataset: str = request.path_params["dataset"]
         _client: NodeClient = self._client(_node)
-        _body: dict[str, Any] = await self._json_body(request, _MAX_FORM_BYTES * 16)
+        _body: dict[str, Any] = await self._json_body(request, _MAX_QUERY_BODY_BYTES)
 
         # The node checks that params is an object
         _params: Any = _body.get("params")

@@ -132,7 +132,6 @@ webhost:
   enabled: true
   port: 8803
   audience: <另一个 Access 应用的 AUD>
-  auth: { tokens: { me: <密钥> } }
   nodes:
     - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_webhost}
 ```

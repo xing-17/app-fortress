@@ -123,38 +123,38 @@ class TestMachineView:
 
 
 class TestMachinePage:
-    def test_has_separate_charts(self, signed_in):
-        _res = signed_in.get("/n/centre/machine", headers=HTML)
+    def test_has_separate_charts(self, web):
+        _res = web.get("/n/centre/machine", headers=HTML)
         assert _res.status_code == 200
         assert 'data-chart="cpu"' in _res.text
         assert 'data-chart="mem"' in _res.text
         assert "4.0 GB / 16.0 GB" in _res.text
         assert 'id="machine-data"' in _res.text
 
-    def test_hours_selects_the_window(self, signed_in, fake):
-        signed_in.get("/n/centre/machine?hours=12", headers=HTML)
+    def test_hours_selects_the_window(self, web, fake):
+        web.get("/n/centre/machine?hours=12", headers=HTML)
         assert ("list_machine_snapshots", (12,)) in fake.calls
 
     @pytest.mark.parametrize("hours", ["x", "7", "-1", "0"])
-    def test_bad_hours_fall_back_to_the_default(self, signed_in, fake, hours):
-        assert signed_in.get(f"/n/centre/machine?hours={hours}", headers=HTML).status_code == 200
+    def test_bad_hours_fall_back_to_the_default(self, web, fake, hours):
+        assert web.get(f"/n/centre/machine?hours={hours}", headers=HTML).status_code == 200
         assert ("list_machine_snapshots", (machine.DEFAULT_HOURS,)) in fake.calls
 
-    def test_no_snapshots(self, signed_in, fake):
+    def test_no_snapshots(self, web, fake):
         fake.snapshots = []
-        _res = signed_in.get("/n/centre/machine", headers=HTML)
+        _res = web.get("/n/centre/machine", headers=HTML)
         assert _res.status_code == 200
         assert "no machine data" in _res.text
 
-    def test_not_running(self, signed_in, fake):
+    def test_not_running(self, web, fake):
         fake.node_health = {"state": "stopped", "is_running": False}
-        assert "not running" in signed_in.get("/n/centre/machine", headers=HTML).text
+        assert "not running" in web.get("/n/centre/machine", headers=HTML).text
 
-    def test_unknown_node_is_404(self, signed_in):
-        assert signed_in.get("/n/nope/machine", headers=HTML).status_code == 404
+    def test_unknown_node_is_404(self, web):
+        assert web.get("/n/nope/machine", headers=HTML).status_code == 404
 
-    def test_sidebar_marks_machine(self, signed_in):
-        assert 'class="item on" href="/n/centre/machine"' in signed_in.get("/n/centre/machine", headers=HTML).text
+    def test_sidebar_marks_machine(self, web):
+        assert 'class="item on" href="/n/centre/machine"' in web.get("/n/centre/machine", headers=HTML).text
 
-    def test_requires_login(self, web):
-        assert web.get("/n/centre/machine", headers=HTML).status_code in (302, 303, 401)
+    def test_needs_an_identity_from_afar(self, remote):
+        assert remote.get("/n/centre/machine", headers=HTML).status_code == 401

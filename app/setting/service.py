@@ -613,9 +613,8 @@ class WebHostServiceSetting(AbstractHostServiceSetting):
         display_timezone (str): Timezone to display times in, e.g., "Australia/Sydney"
         public_hosts (list[str]): Host names browsers reach this host by through a tunnel or proxy,
             the Host header of a request must be one of them or loopback
-        auth (AuthSetting): Bearer tokens a person can paste into the login page
         access (AccessSetting | None): Cloudflare Access in front of the host, when set a request carrying
-            an Access assertion is signed in by it, a request without one still needs the login page
+            an Access assertion is signed in by it, a request without one is let in only from this machine (loopback)
         audience (str | None): AUD tag of this host's Access application, builds `access` from the shared one
 
     """
@@ -638,10 +637,6 @@ class WebHostServiceSetting(AbstractHostServiceSetting):
     public_hosts: list[str] = Field(
         default_factory=list,
         description="[Optional] Host names browsers reach this host by through a tunnel or proxy",
-    )
-    auth: AuthSetting = Field(
-        default_factory=AuthSetting,
-        description="[Optional] Bearer tokens of the people",
     )
     access: AccessSetting | None = Field(
         default=None,

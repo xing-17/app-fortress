@@ -109,14 +109,12 @@ def _mcphost_start(args: argparse.Namespace) -> int:
 
 def _webhost_start(args: argparse.Namespace) -> int:
     # Imported here so the other commands work without the webhost extra (jinja2, httpx)
-    from app.service._common.auth import TokenAuth
     from app.service.webhost.service.http import serve
     from app.service.webhost.service.service import WebHostService
 
     _setting = _load_webhost_setting(args)
     try:
-        _auth = TokenAuth(_setting.auth)
-        _service = WebHostService(_setting, auth=_auth)
+        _service = WebHostService(_setting)
         serve(
             service=_service,
             host=args.host,

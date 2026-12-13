@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import secrets
-import threading
-import time
 from typing import TYPE_CHECKING
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, RedirectResponse, Response
+from starlette.responses import PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.internal.logstream import LogStream
@@ -15,108 +12,14 @@ from app.service._common.auth import Principal
 from app.service._common.http import (
     Authenticator,
     AuthMiddleware,
-    JsonResponse,
     OidcAuthenticator,
 )
 
 if TYPE_CHECKING:
     from app.service._common.oidc import OidcAuth
 
-COOKIE_NAME = "fortress_session"
-SESSION_TTL_SECONDS = 12 * 3600
-
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-
-
-def safe_next(value: str | None) -> str:
-    """
-    A path on this host to go to after login
-    anything else (another host, a scheme) is dropped
-    """
-    if not value:
-        return "/"
-    if not value.startswith("/"):
-        return "/"
-    if value.startswith(("//", "/\\")):
-        return "/"
-    return value
-
-
-class SessionStore:
-    """
-    Browser sessions kept in memory, the cookie holds only a random id
-
-    A restart signs everybody out, and `drop` signs one out at once.
-
-    Args:
-    ----------
-        ttl_seconds (float):
-            Lifetime of a session
-        max_sessions (int):
-            Cap of live sessions, the oldest is dropped over it
-
-    Methods:
-    ----------
-        create(principal) -> str:
-            Open a session, returns its id
-        get(sid) -> Principal | None:
-            The principal of a live session
-        drop(sid) -> None:
-            Close a session
-
-    """
-
-    def __init__(
-        self,
-        ttl_seconds: float = SESSION_TTL_SECONDS,
-        max_sessions: int = 256,
-    ) -> None:
-        self._ttl = ttl_seconds
-        self._max = max_sessions
-        self._items: dict[str, tuple[Principal, float]] = {}
-        self._lock = threading.Lock()
-
-    def create(
-        self,
-        principal: Principal,
-    ) -> str:
-        # Clean up expired sessions and enforce max session limit
-        _sid: str = secrets.token_urlsafe(32)
-        _now: float = time.monotonic()
-        with self._lock:
-            _new: dict[str, tuple[Principal, float]] = {}
-            for _k, _v in self._items.items():
-                if _v[1] > _now:
-                    _new[_k] = _v
-            self._items = _new
-            while len(self._items) >= self._max:
-                self._items.pop(next(iter(self._items)))
-            self._items[_sid] = (principal, _now + self._ttl)
-        return _sid
-
-    def get(
-        self,
-        sid: str | None,
-    ) -> Principal | None:
-        if not sid:
-            return None
-        with self._lock:
-            _item = self._items.get(sid)
-            if _item is None:
-                return None
-            if _item[1] <= time.monotonic():
-                del self._items[sid]
-                return None
-            return _item[0]
-
-    def drop(
-        self,
-        sid: str | None,
-    ) -> None:
-        if sid:
-            with self._lock:
-                self._items.pop(sid, None)
 
 
 class SecurityHeadersMiddleware:
@@ -171,26 +74,26 @@ class SecurityHeadersMiddleware:
         await self._app(scope, receive, _send)
 
 
-class SessionAuthenticator:
-    """The session opened by the login page, in the session cookie"""
+class LoopbackAuthenticator:
+    """
+    A person at this machine, no login: the connection and the `Host` are both loopback
 
-    via = "session"
+    A tunnel connects from loopback too, so a request that carries a proxy header is never local, and
+    through a tunnel the `Host` is the public name anyway.
+    """
 
-    def __init__(self, sessions: SessionStore) -> None:
-        self._sessions = sessions
+    via = "loopback"
+    _PROXY_HEADERS = ("cf-connecting-ip", "cf-ray", "x-forwarded-for", "forwarded")
 
     async def authenticate(self, request: Request) -> Principal | None:
-        return self._sessions.get(request.cookies.get(COOKIE_NAME))
-
-
-def _deny(request: Request) -> Response:
-    _wants_page: bool = request.method in ("GET", "HEAD") and "text/html" in request.headers.get("accept", "")
-    if not _wants_page:
-        return JsonResponse({"error": "unauthorized"}, status_code=401)
-    _target: str = request.url.path
-    if request.url.query:
-        _target += "?" + request.url.query
-    return RedirectResponse(f"/login?next={quote(_target, safe='')}", status_code=303)
+        _client = request.scope.get("client")
+        if _client is None or _client[0] not in _LOOPBACK_HOSTS:
+            return None
+        if urlsplit(f"//{request.headers.get('host', '')}").hostname not in _LOOPBACK_HOSTS:
+            return None
+        if any(_name in request.headers for _name in self._PROXY_HEADERS):
+            return None
+        return Principal(name="local", description="loopback")
 
 
 class WebAuthMiddleware:
@@ -198,8 +101,8 @@ class WebAuthMiddleware:
     Sign people in for the web console, put the `Principal` in `request.state.principal`
 
     A person is identified by, in this order: the Cloudflare Access assertion (when `access` is set
-    and the header is there, a bad one is rejected and never falls back), else the session cookie
-    opened by the login page. Anything else is sent to `/login` (a page) or answered 401 (a call).
+    and the header is there, a bad one is rejected and never falls back), else being at this machine
+    (loopback, no login). Anything else is answered 401.
 
     The `Host` must be loopback or one of `public_hosts`, and a request that changes something must not
     come from another origin.
@@ -208,8 +111,6 @@ class WebAuthMiddleware:
     ----------
         app (ASGIApp):
             Wrapped application
-        sessions (SessionStore):
-            Sessions opened by the login page
         log (LogStream):
             Audit log
         public_hosts (frozenset[str]):
@@ -222,7 +123,6 @@ class WebAuthMiddleware:
     def __init__(
         self,
         app: ASGIApp,
-        sessions: SessionStore,
         log: LogStream,
         public_hosts: frozenset[str] = frozenset(),
         access: OidcAuth | None = None,
@@ -230,15 +130,13 @@ class WebAuthMiddleware:
         _chain: list[Authenticator] = []
         if access is not None:
             _chain.append(OidcAuthenticator(access))
-        _chain.append(SessionAuthenticator(sessions))
+        _chain.append(LoopbackAuthenticator())
         self._app = AuthMiddleware(
             app,
             _chain,
             log,
-            public_paths=frozenset({"/login"}),
             public_prefixes=("/static/",),
             delegation=False,
-            unauthenticated=_deny,
             label="web auth",
         )
         self._public_hosts = public_hosts

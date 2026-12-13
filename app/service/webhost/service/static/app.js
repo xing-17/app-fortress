@@ -18,7 +18,8 @@
     if (options.body) headers["Content-Type"] = "application/json";
     const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
     if (response.status === 401) {
-      location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+      // The Access session ran out, a reload lets Access sign in again
+      location.reload();
       throw new Error("signed out");
     }
     let body = null;

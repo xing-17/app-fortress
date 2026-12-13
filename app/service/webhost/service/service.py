@@ -9,13 +9,11 @@ from starlette.middleware import Middleware
 
 from app.internal.constant.servicekind import ServiceKind
 from app.service._common._service import BaseService
-from app.service._common.auth import TokenAuth
 from app.service._common.oidc import OidcAuth
 from app.service.node.client.fleet import NodeFleet
 from app.service.node.client.node import NodeClient
 from app.service.webhost.service.auth import (
     SecurityHeadersMiddleware,
-    SessionStore,
     WebAuthMiddleware,
 )
 from app.service.webhost.service.pages import WebPages
@@ -29,8 +27,8 @@ class WebHostService(BaseService[WebHostServiceSetting]):
     The host holds no data and no logic of its own, every page is answered by a `NodeClient`.
     Starting does not need a node to answer, a node that is down shows as unreachable on the overview.
 
-    A person signs in with the Cloudflare Access identity (`setting.access`) or by pasting a token of
-    `setting.auth` into the login page. The host itself is one identity on each node (its own token,
+    A person is let in by the Cloudflare Access identity (`setting.access`), or by being at this machine
+    (loopback, no login). The host itself is one identity on each node (its own token,
     which must not delegate), so all queries of the console share one DRA session there, and the
     people are told apart in the log of this host.
 
@@ -41,8 +39,6 @@ class WebHostService(BaseService[WebHostServiceSetting]):
         clients (Mapping[str, NodeClient] | None):
             Ready-made clients by node name, a node without one gets an `HttpNodeClient` of its
             setting, a given client is not closed by the service
-        auth (TokenAuth | None):
-            Verifier of the tokens of the login page, required by `asgi_app`
         access (OidcAuth | None):
             Verifier of the Cloudflare Access assertion, defaults to one built from `setting.access`
 
@@ -61,17 +57,14 @@ class WebHostService(BaseService[WebHostServiceSetting]):
         self,
         setting: WebHostServiceSetting,
         clients: Mapping[str, NodeClient] | None = None,
-        auth: TokenAuth | None = None,
         access: OidcAuth | None = None,
     ) -> None:
         super().__init__(setting)
         self._fleet = NodeFleet(setting.nodes, clients)
-        self._auth: TokenAuth | None = auth
         if access is None and setting.access is not None:
             access = OidcAuth(setting.access)
         self._access: OidcAuth | None = access
         self._pool: ThreadPoolExecutor | None = None
-        self._sessions: SessionStore = SessionStore()
 
     @property
     def nodes(self) -> list[NodeEndpointSetting]:
@@ -100,15 +93,10 @@ class WebHostService(BaseService[WebHostServiceSetting]):
         if self._pool is None:
             _msg: str = f"{self.kind} is not running, state is {self.state}"
             raise RuntimeError(_msg)
-        if self._auth is None:
-            _msg: str = f"{self.kind} has no auth, it would serve the data to anyone"
-            raise RuntimeError(_msg)
 
         _pages = WebPages(
             nodes=self.setting.nodes,
             clients=self._fleet.clients,
-            auth=self._auth,
-            sessions=self._sessions,
             log=self.log,
             pool=self._pool,
             display_timezone=self.setting.display_timezone,
@@ -120,7 +108,6 @@ class WebHostService(BaseService[WebHostServiceSetting]):
                 Middleware(SecurityHeadersMiddleware),
                 Middleware(
                     WebAuthMiddleware,
-                    sessions=self._sessions,
                     log=self.log,
                     public_hosts=frozenset(self.setting.public_hosts),
                     access=self._access,

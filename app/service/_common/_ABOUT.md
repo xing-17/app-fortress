@@ -93,17 +93,17 @@ An `Authenticator` has `via` and `authenticate(request)`: it returns a `Principa
 |---|---|---|
 | `OidcAuthenticator(access)` | `Cf-Access-Jwt-Assertion` | `_common/http.py` |
 | `BearerAuthenticator(auth)` | `Authorization: Bearer <token>` | `_common/http.py` |
-| `SessionAuthenticator(sessions)` | session cookie of the login page | `webhost/service/auth.py` |
+| `LoopbackAuthenticator()` | none: the person is at this machine (loopback connection and `Host`, no proxy header) | `webhost/service/auth.py` |
 
 ```
 lifespan, public path or prefix          -> pass
 chain, in order                          -> the first authenticator that finds its credential decides
                                             a bad one is 401 and never falls back to the next
-no credential                            -> 401 (or `unauthenticated(request)`, the web console redirects to /login)
+no credential                            -> 401 (or `unauthenticated(request)` when given)
 delegation and X-Fortress-Caller         -> delegation rules, or pass the principal as is
 ```
 
-`BearerAuthMiddleware(app, auth, log, public_paths, access=None)` is `AuthMiddleware` with the chain `[OidcAuthenticator?, BearerAuthenticator]`, what node and mcphost use. `WebAuthMiddleware` (webhost) adds the Host and Origin checks and uses `[OidcAuthenticator?, SessionAuthenticator]` without delegation.
+`BearerAuthMiddleware(app, auth, log, public_paths, access=None)` is `AuthMiddleware` with the chain `[OidcAuthenticator?, BearerAuthenticator]`, what node and mcphost use. `WebAuthMiddleware` (webhost) adds the Host and Origin checks and uses `[OidcAuthenticator?, LoopbackAuthenticator]` without delegation, so the web console has no login page and no session: Access signs people in, and a browser on the machine itself is let in as `local`. A tunnel connects from loopback too, so a request with `CF-Connecting-IP`, `CF-Ray`, `X-Forwarded-For` or `Forwarded` is never local.
 
 - `OidcAuth.verify` fetches keys over the network, so it runs in a thread pool.
 - A rejected caller always sees `401 {"error": "unauthorized"}` with `WWW-Authenticate: Bearer`. The real reason (`missing`, `malformed`, `mismatch`, `delegation denied`, `malformed caller`, `access keys unavailable`, `access assertion <ErrorClass>`, `access identity missing`, `access identity not allowed`) goes only to the `<label> rejected` audit log entry, with `path` and `client`.

@@ -29,7 +29,7 @@ Each phase is one or more commits, tests and `_ABOUT.md` / `docs/auth/` updated 
 - [x] Top-level `access` (`team_domain`, `users` as `name: email`), written once (named `access`, `identity` is taken by the cloud identities of `app/resource`).
 - [x] Per-host `access` shrinks to `audience`.
 - [x] Defaults for `dra`, token `version`, `revoked` already exist, the yaml only states what differs.
-- [x] Drop the `chatgpt` token of mcphost. The `webhost.auth` browser token stays until phase 5.
+- [x] Drop the `chatgpt` token of mcphost. The `webhost.auth` browser token went in phase 5.
 
 ### 2. Static machine tokens
 - [x] `AuthSetting`: `tokens: {name: secret}` or `{name: {token, delegate}}`, `SecretStr`, minimum length 32.
@@ -50,10 +50,8 @@ Each phase is one or more commits, tests and `_ABOUT.md` / `docs/auth/` updated 
 - [ ] Read the JWT from `Authorization: Bearer` too, and serve the OAuth discovery documents, so ChatGPT and Claude can use a provider other than Cloudflare (phase 6).
 
 ### 5. Web console without own login
-Decide first: removing the login page also removes opening the console in a local browser without a gateway (a browser cannot send a bearer header). Options: keep the login page for local use only, or serve loopback without a login.
-
-- [ ] With a gateway in front, remove `/login`, `/logout`, `SessionStore`, the cookie and `safe_next`.
-- [ ] Without a gateway (local development), accept a static token in a header only, no login page.
+- [x] Removed `/login`, `/logout`, `SessionStore`, the cookie, `safe_next`, the login template and `webhost.auth`.
+- [x] Without Access, only this machine is let in (`LoopbackAuthenticator`, principal `local`), a connection from afar gets 401.
 
 ### 6. Deployment
 - [ ] Document EC2 + `cloudflared` and Alibaba Cloud (overseas region) setups, with the `public_hosts` each needs and how `services.yaml` reaches the machine.

@@ -7,15 +7,16 @@ from starlette.testclient import TestClient
 
 from app.internal.logstream import LogStream
 from app.resource._global.logstreams import GlobalLogStreams
-from app.service._common.auth import TokenAuth
 from app.service._common.oidc import OidcAuth
 from app.service._common.tests._assertions import StaticKeys, make_key
 from app.service.mcphost.service.tests.fakes import FakeNodeClient
 from app.service.node.service.errors import NodeUnavailableError
 from app.service.webhost.service.service import WebHostService
-from app.setting.service import AccessSetting, AuthSetting, WebHostServiceSetting
+from app.setting.service import AccessSetting, WebHostServiceSetting
 
 BASE = "http://127.0.0.1:8802"
+LOCAL = ("127.0.0.1", 50000)
+REMOTE = ("203.0.113.9", 50000)
 HTML = {"Accept": "text/html"}
 JSON = {"Accept": "application/json"}
 
@@ -49,11 +50,6 @@ def fake():
     return _fake
 
 
-@pytest.fixture
-def auth():
-    return TokenAuth(AuthSetting(tokens=[{"name": "me", "token": "w" * 32}]))
-
-
 def make_setting(**extra) -> WebHostServiceSetting:
     _nodes = [
         {"name": "centre", "endpoint": "http://centre:8800", "token": "t0ken"},
@@ -68,8 +64,8 @@ class _DownClient(FakeNodeClient):
 
 
 @pytest.fixture
-def service(log, fake, auth):
-    _service = WebHostService(make_setting(), clients={"centre": fake, "ghost": _DownClient()}, auth=auth)
+def service(log, fake):
+    _service = WebHostService(make_setting(), clients={"centre": fake, "ghost": _DownClient()})
     _service.start()
     yield _service
     _service.stop()
@@ -77,17 +73,27 @@ def service(log, fake, auth):
 
 @pytest.fixture
 def web(service):
+    # A browser on this machine, let in without a login
     with TestClient(
-        service.asgi_app(), base_url=BASE, follow_redirects=False, raise_server_exceptions=False
+        service.asgi_app(),
+        base_url=BASE,
+        client=LOCAL,
+        follow_redirects=False,
+        raise_server_exceptions=False,
     ) as _client:
         yield _client
 
 
 @pytest.fixture
-def signed_in(web, auth):
-    _res = web.post("/login", data={"token": auth.token("me"), "next": "/"})
-    assert _res.status_code == 303
-    return web
+def remote(service):
+    with TestClient(
+        service.asgi_app(),
+        base_url=BASE,
+        client=REMOTE,
+        follow_redirects=False,
+        raise_server_exceptions=False,
+    ) as _client:
+        yield _client
 
 
 @pytest.fixture
@@ -105,15 +111,14 @@ def signing_key():
 
 
 @pytest.fixture
-def behind_access(log, fake, auth, access_setting, signing_key):
+def behind_access(log, fake, access_setting, signing_key):
     _access = OidcAuth(access_setting, keys=StaticKeys(signing_key))
     _service = WebHostService(
         make_setting(access=access_setting),
         clients={"centre": fake, "ghost": _DownClient()},
-        auth=auth,
         access=_access,
     )
     _service.start()
-    with TestClient(_service.asgi_app(), base_url=BASE, follow_redirects=False) as _client:
+    with TestClient(_service.asgi_app(), base_url=BASE, client=REMOTE, follow_redirects=False) as _client:
         yield _client
     _service.stop()

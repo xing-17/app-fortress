@@ -132,7 +132,6 @@ webhost:
   enabled: true
   port: 8803
   audience: <AUD of its own Access application>
-  auth: { tokens: { me: <secret> } }
   nodes:
     - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_webhost}
 ```
