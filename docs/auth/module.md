@@ -22,8 +22,8 @@ fortress 有两种调用者，对应两种凭证：
 
 | 调用者 | 能力 | 凭证 | 入口 |
 |---|---|---|---|
-| 本机客户端（Codex、VS Code） | 能发自定义 `Authorization` 头 | 静态 Bearer 令牌（`services.yaml` 里的随机密钥） | `http://127.0.0.1:8801/mcp`，不经 Cloudflare |
-| ChatGPT（网页与手机） | 只支持 OAuth，不能发静态 Bearer | Cloudflare Access 的 OAuth，mcphost 验证 Access 签名的身份断言 | `https://www.fortressfront.app/mcp` |
+| 本机客户端（Codex、VS Code） | 能发自定义 `Authorization` 头 | 静态 Bearer 令牌（`services.yaml` 里的随机密钥） | `http://127.0.0.1:8801/`，不经 Cloudflare |
+| ChatGPT（网页与手机） | 只支持 OAuth，不能发静态 Bearer | Cloudflare Access 的 OAuth，mcphost 验证 Access 签名的身份断言 | `https://mcp.fortressfront.app/` |
 
 ChatGPT 的连接器是账号级配置，请求由 OpenAI 的服务器发出，所以入口必须能从公网到达；公网只暴露 mcphost，node 始终只监听 `127.0.0.1`。
 
@@ -119,7 +119,7 @@ mcphost:
 
 ### 4.4 一次完整请求（ChatGPT）
 
-1. ChatGPT 通过 Cloudflare 完成 OAuth（见 [access(oauth).md](access(oauth).md)），带着 Cloudflare 签发的访问令牌请求 `/mcp`。
+1. ChatGPT 通过 Cloudflare 完成 OAuth（见 [access(oauth).md](access(oauth).md)），带着 Cloudflare 签发的访问令牌请求 mcphost。
 2. Cloudflare 校验通过后把签名过的身份断言放进 `Cf-Access-Jwt-Assertion`，经隧道转给 mcphost。
 3. `BearerAuthMiddleware` 在线程池里用 `OidcAuth.verify` 验证断言，邮箱映射为名字 `xingxing`，`Principal(name="xingxing")`。
 4. MCP 传输层检查 Host 与 Origin 是否在 `public_hosts` 内，否则 421 或 403。
@@ -131,14 +131,14 @@ mcphost:
 ### 5.1 本机客户端
 
 ```bash
-curl -H "Authorization: Bearer <codex 的密钥>" http://127.0.0.1:8801/mcp
+curl -H "Authorization: Bearer <codex 的密钥>" http://127.0.0.1:8801/
 ```
 
-在 Codex、VS Code 的 MCP 配置里，URL 为 `http://127.0.0.1:8801/mcp`，请求头为 `Authorization: Bearer <令牌>`。
+在 Codex、VS Code 的 MCP 配置里，URL 为 `http://127.0.0.1:8801/`，请求头为 `Authorization: Bearer <令牌>`。
 
 ### 5.2 ChatGPT
 
-在 ChatGPT 添加自定义 MCP 连接器，URL 填 `https://www.fortressfront.app/mcp`，认证方式选 OAuth，按提示用白名单邮箱登录（One-time PIN）。
+在 ChatGPT 添加自定义 MCP 连接器，URL 填 `https://mcp.fortressfront.app/`，认证方式选 OAuth，按提示用白名单邮箱登录（One-time PIN）。
 
 ### 5.3 启动
 

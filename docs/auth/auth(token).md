@@ -85,7 +85,7 @@ mcphost:
 调用示例：
 
 ```bash
-curl -H "Authorization: Bearer <codex 的密钥>" http://127.0.0.1:8801/mcp
+curl -H "Authorization: Bearer <codex 的密钥>" http://127.0.0.1:8801/
 ```
 
 ## 8. 令牌的生命周期

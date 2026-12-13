@@ -76,7 +76,7 @@ sequenceDiagram
   participant N as node :8800
   participant D as 数据 (OSS 或本机)
 
-  C->>CF: HTTPS /mcp + OAuth 访问令牌
+  C->>CF: HTTPS / + OAuth 访问令牌
   CF->>CF: 校验令牌与邮箱策略
   CF->>M: 经隧道转发，附 Cf-Access-Jwt-Assertion
   M->>M: 验证断言签名、iss、aud、邮箱白名单
@@ -169,6 +169,28 @@ mcphost 在其上做「路由」：
   接入者（或 AI）分别问两个节点、各自聚合、再在自己那边合并。一个节点只返回有上限的结果，
   这本来就逼着 AI 把过滤和聚合推到数据所在地做。
 - **启动自检降级。** 至少一个节点在线 mcphost 才启动，其余节点在 `list_nodes` 里如实报告状态。
+
+### 5.3.1 枢纽节点：在其中一台机器上联合通信
+
+枢纽不是新角色，而是「一台同时跑 node、mcphost、webhost 的机器」（`fortress up`）。它的
+`services.yaml` 里 `mcphost.nodes[]` 同时登记本机 node 和远端 node：
+
+```yaml
+mcphost:
+  fanout_timeout_seconds: 10      # 慢节点最多等这么久，超时按 reachable: false 报告
+  nodes:
+    - name: snt                   # 本机
+      endpoint: http://127.0.0.1:8800
+      token: ...
+    - name: shanghai              # 远端，经 Cloudflare Tunnel 暴露
+      endpoint: https://node-sh.example.com
+      token: ...                  # 远端节点签发的令牌
+      headers:                    # 远端被 Access 保护时，Access 服务令牌
+        CF-Access-Client-Id: ...
+        CF-Access-Client-Secret: ...
+```
+
+远端节点各自跑 `fortress node start`，只监听本机，经隧道对外；枢纽主动出站去问，节点之间不互通。
 
 ### 5.4 节点之间如何「互相支持」
 
@@ -264,13 +286,10 @@ host 是无状态的（没有数据，只有令牌与连接），可以随便重
 
 | 项 | 说明 |
 |---|---|
-| 扇出超时 | 扇出时每个节点沿用 `HttpNodeClient` 的 60 秒，一个慢节点会拖住 `list_datasets` / `list_nodes`，需要时再给扇出单独设更短的超时 |
-| 跨网络访问远端节点 | `HttpNodeClient` 可以指向任意 endpoint，但目前只会发 Bearer；远端节点经隧道暴露时，还需要支持 Cloudflare Access 服务令牌所需的额外请求头 |
 | webhost | 实现协议转换，复用 `NodeClient`；用独立令牌（不可委托）或沿用 Access 身份 |
 | 数据集级授权 | 目前任何通过认证的人能读节点上所有数据集；需要「调用者 -> 可见数据集」白名单 |
 | 云端凭证只读 | 节点使用的云端 identity 应收敛为只读权限 |
 | 失败告警 | 认证失败与节点不可达目前只有日志，没有告警和自动封禁 |
-| MCP 入口域名 | 建议从 `www` 改为专用子域名，同步隧道、Access 应用、`public_hosts`、`audience` |
 
 ## 9. 相关文档
 

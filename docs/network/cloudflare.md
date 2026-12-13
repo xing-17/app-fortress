@@ -24,7 +24,7 @@ flowchart TB
     end
 
     subgraph CF [Cloudflare 边缘层]
-        DNS[DNS 解析<br/>www.fortressfront.app]
+        DNS[DNS 解析<br/>mcp.fortressfront.app]
         ACC[Cloudflare Access<br/>OAuth 挑战 + 邮箱策略]
         TUN[Cloudflare Tunnel<br/>主机名 -> 内部地址]
     end
@@ -58,7 +58,7 @@ flowchart TB
 | 部分 | 角色 | 说明 |
 |---|---|---|
 | 域名 | 公网名字 | `fortressfront.app`，托管在 Cloudflare |
-| DNS | 通讯录，不是路由器 | 只负责把名字解析成地址。`www` 这条记录指向 Cloudflare 自己（隧道），所以公网流量先到 Cloudflare，而不是到你的机器 |
+| DNS | 通讯录，不是路由器 | 只负责把名字解析成地址。`mcp` 这条记录指向 Cloudflare 自己（隧道），所以公网流量先到 Cloudflare，而不是到你的机器 |
 | Access | 门卫 | 在 Cloudflare 边缘检查：请求是否持有合法的 OAuth 凭证，登录人是否在策略里 |
 | Tunnel | 通向内部的专线 | 内部机器上的 `cloudflared` 主动向外连到 Cloudflare；Cloudflare 按"主机名 -> 内部地址"的规则把请求送回去 |
 | mcphost | 应用层入口 | 再次验证 Access 签发的断言，通过后转给 node |
@@ -68,7 +68,7 @@ flowchart TB
 
 ### 1.3 数据如何进来（一个请求的全过程）
 
-1. 客户端访问 `https://www.fortressfront.app/mcp`。
+1. 客户端访问 `https://mcp.fortressfront.app/`。
 2. DNS 把域名解析到 Cloudflare 边缘节点。
 3. Access 检查：
    - 没有有效凭证：返回 401，并指明去哪里做 OAuth（见第 3 部分）。
@@ -83,7 +83,7 @@ flowchart TB
 - 连接方向：`cloudflared` 主动向外连。所以不需要公网 IP，不需要开端口，也不受 NAT 影响。
 - 两层独立验证：Cloudflare 边缘验证一次，mcphost 用公钥再验证一次。mcphost 不信任"请求来自隧道"这件事本身，只信任带签名的断言。
 - node 不在隧道里，公网永远碰不到它。
-- 本机客户端（Codex、VS Code）不经过 Cloudflare，直接访问 `http://127.0.0.1:8801/mcp`，用静态 Bearer。
+- 本机客户端（Codex、VS Code）不经过 Cloudflare，直接访问 `http://127.0.0.1:8801/`，用静态 Bearer。
 
 ### 1.4 为什么这样设计
 
@@ -97,16 +97,16 @@ flowchart TB
 |---|---|
 | 域名 | `fortressfront.app`（Active） |
 | Tunnel | 控制台托管，`cloudflared` 作为 macOS 服务运行 |
-| Public Hostname | `www.fortressfront.app` -> `http://127.0.0.1:8801` |
-| Access 应用 | Fortress Front，Self-hosted，Destination `www.fortressfront.app/mcp` |
-| Policy | Allow；Include 仅自己的邮箱；One-time PIN 登录；Session 6 小时 |
+| Public Hostname | `mcp.fortressfront.app` -> `http://127.0.0.1:8801`（mcphost）；`web.fortressfront.app` -> `http://127.0.0.1:8803`（webhost） |
+| Access 应用 | 每个主机名一个，Self-hosted，Destination 不填 Path（整个主机名），各有自己的 AUD |
+| Policy | Allow；Include 只放具体邮箱（与 `access.users` 一致）；One-time PIN 登录；Session 6 小时 |
 | Managed OAuth | 已开启；Allowed redirect URIs 为 ChatGPT 的回调地址 |
 | 团队域名 | `fortressfront.cloudflareaccess.com` |
 
 ### 1.6 局限
 
 - 机器关机或休眠，隧道断开，公网无法访问。计划把 service 迁到阿里云常驻。
-- Access 目前只保护 `/mcp`，该主机名下的其他路径不受 Access 保护。需确认 mcphost 在其他路径上没有暴露内容，或把 Path 留空保护整个主机名。
+- Access 保护整个主机名：2026-12-14 对 `mcp.` 和 `web.` 的 `/`、`/health`、`/static/` 等路径不带凭证请求，边缘分别返回 401 和 302，伪造的 `Cf-Access-Jwt-Assertion` 也被拒绝。
 - 未配置：WAF 规则、限速、认证失败告警。
 
 ### 1.7 未来扩展
@@ -114,7 +114,6 @@ flowchart TB
 - 新增 service：加一条 Tunnel Public Hostname 规则（新主机名 -> 内部地址），再建一个对应的 Access 应用。
 - 静态网页：可以用 Cloudflare Pages，不经过隧道。需要保护时同样套一个 Access 应用。
 - 迁移机器：Cloudflare 侧基本不变。在新机器上用同一个 tunnel token 安装 `cloudflared`，并停掉旧机器上的那个。不要让两台提供不同内容的机器同时跑同一条隧道，请求会被随机分配。
-- `www` 不适合做 MCP 入口，之后可改 `mcp.` 子域名：同步修改 Public Hostname、Access 应用、`mcphost.public_hosts`。
 
 ## 2. How to：搭建步骤
 
@@ -135,7 +134,7 @@ flowchart TB
    - `sudo cloudflared service install <TOKEN>`
 3. 页面显示 connector 已连接即成功。
 4. 添加 Public Hostname：
-   - Hostname：`www.fortressfront.app` (自定义)
+   - Hostname：`mcp.fortressfront.app` (自定义)
    - Service：`http://127.0.0.1:8801`（注意连接mcphost，不是 node）
 
 添加 Public Hostname 时，Cloudflare 会自动创建对应的 DNS 记录。
@@ -147,7 +146,7 @@ TOKEN 等同密码，不要写进仓库或文档。泄露后在控制台刷新 t
 Zero Trust -> Access controls -> Applications -> Add an application -> Self-hosted -> DNS Application
 
 - 应用名：Fortress Front
-- Destination：Public hostname `www.fortressfront.app`，Path `/mcp`
+- Destination：Public hostname `mcp.fortressfront.app`，Path 留空（保护整个主机名）
 
 ### 步骤 4：设置 Policy 
 Access policies中添加policy，比如oauth
@@ -173,7 +172,7 @@ Managed OAuth 下面打开OAuth，设置:
 
 在 `settings/services.yaml`：
 
-- `mcphost.public_hosts: [www.fortressfront.app]`，否则返回 421 或 403
+- `mcphost.public_hosts: [mcp.fortressfront.app]`，否则返回 421 或 403
 - 顶层 `access.team_domain`：团队域名 `fortressfront.cloudflareaccess.com`
 - 顶层 `access.users`：允许的人，`调用者名: 邮箱`
 - `mcphost.audience`：Access 应用的 AUD 标签，在应用概览页
@@ -184,7 +183,7 @@ AUD 和团队域名是公开标识，不是密钥。改完后重启 mcphost。
 
 ```bash
 # 未带凭证：应由 Cloudflare 返回 401，并带 OAuth 发现信息
-curl -i https://www.fortressfront.app/mcp
+curl -i https://mcp.fortressfront.app/
 
 # 授权服务器元数据：应返回 200
 curl -i https://fortressfront.cloudflareaccess.com/.well-known/oauth-authorization-server
@@ -206,7 +205,7 @@ curl -i https://fortressfront.cloudflareaccess.com/.well-known/oauth-authorizati
 ### 3.1 操作
 
 1. ChatGPT -> Settings -> Connectors（或 Apps）-> 添加自定义 MCP 连接器。
-2. URL 填 `https://www.fortressfront.app/mcp`。
+2. URL 填 `https://mcp.fortressfront.app/`。
 3. 认证方式选 OAuth。
 4. 点击连接，浏览器跳到 Cloudflare 登录页。
 5. 输入自己的邮箱，到邮箱里收验证码（One-time PIN）并填入。
@@ -223,14 +222,14 @@ sequenceDiagram
     participant U as 你 (浏览器)
     participant M as mcphost
 
-    G->>A: 1. GET /mcp (无凭证)
+    G->>A: 1. GET / (无凭证)
     A-->>G: 2. 401 + 指向 OAuth 元数据
     G->>A: 3. 读取授权服务器元数据
     G->>A: 4. 动态客户端注册 (校验回调地址)
     G->>U: 5. 打开授权页 (授权码 + PKCE)
     U->>A: 6. 邮箱 + One-time PIN
     A-->>G: 7. 授权码, 换成 access token
-    G->>A: 8. GET /mcp + Bearer token
+    G->>A: 8. GET / + Bearer token
     A->>M: 9. 放行, 加 Cf-Access-Jwt-Assertion
     M-->>G: 10. 验证断言, 返回工具列表
 ```
