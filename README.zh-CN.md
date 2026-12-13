@@ -169,7 +169,7 @@ fortress webhost start [--host H] [--port P] [--log-level info]
 除 `GET /health` 外都需要 `Authorization: Bearer <token>`。
 
 ```bash
-TOKEN=$(fortress auth show webhost --service node)
+TOKEN=<the secret of an entry in node.auth.tokens>
 
 curl localhost:8800/health
 curl -H "Authorization: Bearer $TOKEN" localhost:8800/internal/sources
