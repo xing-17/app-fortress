@@ -6,7 +6,7 @@
 |---|---|
 | `_service.py` | `BaseService`：服务生命周期状态机与日志 |
 | `auth.py` | `TokenAuth`、`Principal`、`AuthError`：静态 Bearer 令牌（派生式，不存储） |
-| `access.py` | `AccessAuth`：验证 Cloudflare Access 签发的身份断言（ChatGPT 的 OAuth 路径） |
+| `oidc.py` | `OidcAuth`：验证 OIDC 提供方（Cloudflare Access 或其他）签发的 JWT（ChatGPT 的 OAuth 路径） |
 | `http.py` | `BearerAuthMiddleware`、`JsonResponse`：ASGI 认证中间件与统一 JSON 响应 |
 
 相关文档：
@@ -121,7 +121,7 @@ mcphost:
 
 1. ChatGPT 通过 Cloudflare 完成 OAuth（见 [access(oauth).md](access(oauth).md)），带着 Cloudflare 签发的访问令牌请求 `/mcp`。
 2. Cloudflare 校验通过后把签名过的身份断言放进 `Cf-Access-Jwt-Assertion`，经隧道转给 mcphost。
-3. `BearerAuthMiddleware` 在线程池里用 `AccessAuth.verify` 验证断言，邮箱映射为名字 `xingxing`，`Principal(name="xingxing")`。
+3. `BearerAuthMiddleware` 在线程池里用 `OidcAuth.verify` 验证断言，邮箱映射为名字 `xingxing`，`Principal(name="xingxing")`。
 4. MCP 传输层检查 Host 与 Origin 是否在 `public_hosts` 内，否则 421 或 403。
 5. 工具调用时，mcphost 用自己的 node 服务令牌，并带 `X-Fortress-Caller: xingxing` 请求 node。
 6. node 的中间件验证服务令牌与委托，主体变为 `mcphost:xingxing`，查询在该调用者独立的会话里执行并留下审计。
@@ -160,11 +160,11 @@ principal = auth.verify(token)  # 返回 Principal，失败抛 AuthError
 app = BearerAuthMiddleware(asgi_app, auth=auth, log=log)
 
 # 带 Cloudflare Access 时：
-# from app.service._common.access import AccessAuth
-# app = BearerAuthMiddleware(asgi_app, auth=auth, log=log, access=AccessAuth(setting.access))
+# from app.service._common.oidc import OidcAuth
+# app = BearerAuthMiddleware(asgi_app, auth=auth, log=log, access=OidcAuth(setting.access))
 ```
 
-mcphost 里 `McpHostService` 在 `setting.access` 存在时自动构造 `AccessAuth`；`asgi_app()` 在没有 `auth` 时直接抛错（不允许无认证服务数据）。
+mcphost 里 `McpHostService` 在 `setting.access` 存在时自动构造 `OidcAuth`；`asgi_app()` 在没有 `auth` 时直接抛错（不允许无认证服务数据）。
 
 ## 6. 排错
 

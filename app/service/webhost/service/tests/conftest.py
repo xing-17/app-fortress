@@ -7,8 +7,8 @@ from starlette.testclient import TestClient
 
 from app.internal.logstream import LogStream
 from app.resource._global.logstreams import GlobalLogStreams
-from app.service._common.access import AccessAuth
 from app.service._common.auth import TokenAuth
+from app.service._common.oidc import OidcAuth
 from app.service._common.tests._assertions import StaticKeys, make_key
 from app.service.mcphost.service.tests.fakes import FakeNodeClient
 from app.service.node.service.errors import NodeUnavailableError
@@ -106,7 +106,7 @@ def signing_key():
 
 @pytest.fixture
 def behind_access(log, fake, auth, access_setting, signing_key):
-    _access = AccessAuth(access_setting, keys=StaticKeys(signing_key))
+    _access = OidcAuth(access_setting, keys=StaticKeys(signing_key))
     _service = WebHostService(
         make_setting(access=access_setting),
         clients={"centre": fake, "ghost": _DownClient()},

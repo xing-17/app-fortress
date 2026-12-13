@@ -12,9 +12,9 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from app.internal.logstream import LogStream
-from app.service._common.access import AccessAuth
 from app.service._common.auth import AuthError, Principal, TokenAuth
 from app.service._common.http import BearerAuthMiddleware
+from app.service._common.oidc import OidcAuth
 from app.setting.service import AccessSetting, AuthSetting, McpHostServiceSetting
 
 from ._assertions import (
@@ -46,8 +46,8 @@ def key():
 
 
 @pytest.fixture
-def access(key) -> AccessAuth:
-    return AccessAuth(_setting(), keys=StaticKeys(key))
+def access(key) -> OidcAuth:
+    return OidcAuth(_setting(), keys=StaticKeys(key))
 
 
 class TestAccessSetting:
@@ -93,9 +93,68 @@ class TestAccessSetting:
             _setting(users=[{"email": EMAIL, "name": "a"}, {"email": EMAIL.upper(), "name": "b"}])
 
 
+_ISSUER = "https://login.example.com/"
+_JWKS = "https://login.example.com/.well-known/jwks.json"
+
+
+def _other(**overrides) -> AccessSetting:
+    return _setting(**{"team_domain": None, "issuer": _ISSUER, "jwks_url": _JWKS, **overrides})
+
+
+class TestProviderSetting:
+    def test_team_domain_stands_for_issuer_and_keys(self):
+        _s = _setting()
+        assert _s.issuer == f"https://{TEAM}"
+        assert _s.jwks_url == f"https://{TEAM}/cdn-cgi/access/certs"
+
+    def test_another_provider_gives_issuer_and_keys(self):
+        _s = _other()
+        assert (_s.team_domain, _s.issuer, _s.jwks_url) == (None, _ISSUER, _JWKS)
+
+    def test_issuer_is_kept_as_given(self):
+        assert _other().issuer.endswith("/")
+
+    @pytest.mark.parametrize("overrides", [{"jwks_url": None}, {"issuer": None}, {"issuer": None, "jwks_url": None}])
+    def test_issuer_needs_keys_and_the_other_way_round(self, overrides):
+        with pytest.raises(ValidationError, match="issuer and jwks_url"):
+            _other(**overrides)
+
+    def test_no_provider_raises(self):
+        with pytest.raises(ValidationError, match="team_domain"):
+            _setting(team_domain=None)
+
+    def test_team_domain_and_a_different_issuer_raise(self):
+        with pytest.raises(ValidationError, match="one or the other"):
+            _setting(issuer=_ISSUER, jwks_url=_JWKS)
+
+    @pytest.mark.parametrize("field", ["issuer", "jwks_url"])
+    def test_plain_http_raises(self, field):
+        with pytest.raises(ValidationError, match="https"):
+            _other(**{field: "http://login.example.com"})
+
+    def test_export_roundtrip(self):
+        for _s in (_setting(), _other()):
+            assert AccessSetting.from_dict(_s.export()) == _s
+
+
+class TestOtherProviderVerify:
+    def test_a_token_of_that_issuer_is_accepted(self, key):
+        _auth = OidcAuth(_other(), keys=StaticKeys(key))
+        assert _auth.verify(mint(key, iss=_ISSUER)).name == "me"
+
+    def test_a_token_of_the_cloudflare_team_is_rejected(self, key):
+        _auth = OidcAuth(_other(), keys=StaticKeys(key))
+        with pytest.raises(AuthError) as e:
+            _auth.verify(mint(key))
+        assert "InvalidIssuerError" in e.value.reason
+
+    def test_the_default_key_source_is_the_jwks_url(self):
+        assert OidcAuth(_other())._keys.uri == _JWKS
+
+
 class TestVerify:
     def test_a_valid_assertion_gives_the_configured_name(self, access, key):
-        assert access.verify(mint(key)) == Principal(name="me", description="Cloudflare Access")
+        assert access.verify(mint(key)) == Principal(name="me", description="OIDC")
 
     def test_the_email_is_compared_in_lowercase(self, access, key):
         assert access.verify(mint(key, email=EMAIL.upper())).name == "me"
@@ -157,12 +216,12 @@ class TestVerify:
     def test_unreachable_keys_reject_the_request(self, key):
         _down = StaticKeys(key, error=jwt.PyJWKClientConnectionError("down"))
         with pytest.raises(AuthError):
-            AccessAuth(_setting(), keys=_down).verify(mint(key))
+            OidcAuth(_setting(), keys=_down).verify(mint(key))
 
     def test_an_unknown_key_id_is_rejected(self, key):
         _unknown = StaticKeys(key, error=jwt.PyJWKClientError("no key"))
         with pytest.raises(AuthError):
-            AccessAuth(_setting(), keys=_unknown).verify(mint(key))
+            OidcAuth(_setting(), keys=_unknown).verify(mint(key))
 
     def test_the_rejection_never_quotes_the_token(self, access, key):
         _token = mint(key, aud=["b" * 64])
@@ -171,11 +230,11 @@ class TestVerify:
         assert _token not in e.value.reason and _token not in str(e.value)
 
     def test_the_default_key_source_is_the_team_key_set(self):
-        _auth = AccessAuth(_setting())
+        _auth = OidcAuth(_setting())
         assert _auth._keys.uri == f"https://{TEAM}/cdn-cgi/access/certs"
 
 
-def _app(access: AccessAuth | None, tmp_path) -> tuple[TestClient, TokenAuth, MagicMock]:
+def _app(access: OidcAuth | None, tmp_path) -> tuple[TestClient, TokenAuth, MagicMock]:
     _tokens = [{"name": "phone", "token": "p" * 32}, {"name": "host", "token": "h" * 32, "delegate": True}]
     _auth = TokenAuth(AuthSetting(tokens=_tokens))
     _log = MagicMock(spec=LogStream)

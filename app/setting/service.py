@@ -202,7 +202,9 @@ class TokenSetting(IAbstractSetting):
     @classmethod
     def _validate_token(cls, value: SecretStr) -> SecretStr:
         if len(value.get_secret_value()) < _MIN_TOKEN_LENGTH:
-            raise ValueError(f"token must be at least {_MIN_TOKEN_LENGTH} characters, create one with `fortress auth new`")
+            raise ValueError(
+                f"token must be at least {_MIN_TOKEN_LENGTH} characters, create one with `fortress auth new`"
+            )
         return value
 
 
@@ -359,18 +361,18 @@ class AbstractHostServiceSetting(AbstractServiceSetting):
 
 class AccessUserSetting(IAbstractSetting):
     """
-    One person allowed through Cloudflare Access
+    One person allowed through the OIDC provider
 
     Attributes:
     ----------
-        email (str): Email of the identity Access verified, compared in lowercase
+        email (str): Email of the identity the provider verified, compared in lowercase
         name (str): Caller name in the logs and on the node, same shape as a token name
 
     """
 
     email: str = Field(
         ...,
-        description="Email of the identity verified by Access",
+        description="Email of the identity verified by the provider",
         pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
     )
     name: str = Field(
@@ -385,27 +387,66 @@ class AccessUserSetting(IAbstractSetting):
         return value.lower()
 
 
+_TEAM_DOMAIN_PATTERN = r"^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$"
+
+
+def _resolve_issuer(
+    kind: str,
+    team_domain: str | None,
+    issuer: str | None,
+    jwks_url: str | None,
+) -> tuple[str, str]:
+    # A Cloudflare team domain stands for its issuer and keys, any other provider gives both
+    if team_domain is not None:
+        _issuer: str = f"https://{team_domain}"
+        _jwks_url: str = f"{_issuer}/cdn-cgi/access/certs"
+        if (issuer, jwks_url) not in ((None, None), (_issuer, _jwks_url)):
+            raise ValueError(f"{kind}: team_domain already says the issuer and jwks_url, give one or the other")
+        return _issuer, _jwks_url
+    if issuer is None or jwks_url is None:
+        raise ValueError(f"{kind}: give team_domain, or issuer and jwks_url")
+    for _name, _url in (("issuer", issuer), ("jwks_url", jwks_url)):
+        if not _url.startswith("https://"):
+            raise ValueError(f"{kind}: {_name} must be an https URL")
+    # Compared with `iss` as it is, some providers end it with a slash
+    return issuer, jwks_url
+
+
 class AccessSetting(IAbstractSetting):
     """
-    Cloudflare Access in front of the host, it signs who the caller is in `Cf-Access-Jwt-Assertion`
+    The OIDC provider in front of the host (Cloudflare Access, or any provider that signs JWTs)
+
+    Cloudflare Access signs who the caller is in `Cf-Access-Jwt-Assertion`. Give its `team_domain`,
+    or `issuer` and `jwks_url` for another provider. After validation `issuer` and `jwks_url` are
+    always set.
 
     Attributes:
     ----------
-        team_domain (str): Team domain of the Zero Trust organization, `<team>.cloudflareaccess.com`
-        audience (str): AUD tag of the Access application, a token minted for another application is rejected
+        team_domain (str | None): Cloudflare team domain, `<team>.cloudflareaccess.com`
+        issuer (str | None): Issuer (`iss`) of the tokens, an https URL
+        jwks_url (str | None): Where the signing keys are published, an https URL
+        audience (str): Audience (`aud`) of the application, a token minted for another application is rejected
         users (list[AccessUserSetting]): The identities allowed in, everyone else is rejected even when
-            Access let them through
+            the provider let them through
 
     """
 
-    team_domain: str = Field(
-        ...,
-        description="Team domain, <team>.cloudflareaccess.com",
-        pattern=r"^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$",
+    team_domain: str | None = Field(
+        default=None,
+        description="[Optional] Cloudflare team domain, <team>.cloudflareaccess.com",
+        pattern=_TEAM_DOMAIN_PATTERN,
+    )
+    issuer: str | None = Field(
+        default=None,
+        description="[Optional] Issuer of the tokens, https URL, instead of team_domain",
+    )
+    jwks_url: str | None = Field(
+        default=None,
+        description="[Optional] Where the signing keys are published, https URL, instead of team_domain",
     )
     audience: str = Field(
         ...,
-        description="AUD tag of the Access application",
+        description="Audience of the application",
         min_length=16,
     )
     users: list[AccessUserSetting] = Field(
@@ -416,8 +457,15 @@ class AccessSetting(IAbstractSetting):
 
     @field_validator("team_domain")
     @classmethod
-    def _lowercase_domain(cls, value: str) -> str:
-        return value.lower()
+    def _lowercase_domain(cls, value: str | None) -> str | None:
+        return value.lower() if value is not None else None
+
+    @model_validator(mode="after")
+    def _validate_issuer(self):
+        _issuer, _jwks_url = _resolve_issuer("access", self.team_domain, self.issuer, self.jwks_url)
+        object.__setattr__(self, "issuer", _issuer)
+        object.__setattr__(self, "jwks_url", _jwks_url)
+        return self
 
     @model_validator(mode="after")
     def _validate_users(self):
@@ -429,19 +477,29 @@ class AccessSetting(IAbstractSetting):
 
 class SharedAccessSetting(IAbstractSetting):
     """
-    The Cloudflare Access team and the people allowed in, written once for every host
+    The OIDC provider and the people allowed in, written once for every host
 
     Attributes:
     ----------
-        team_domain (str): Team domain of the Zero Trust organization, `<team>.cloudflareaccess.com`
+        team_domain (str | None): Cloudflare team domain, `<team>.cloudflareaccess.com`
+        issuer (str | None): Issuer (`iss`) of the tokens, an https URL, instead of `team_domain`
+        jwks_url (str | None): Where the signing keys are published, an https URL, instead of `team_domain`
         users (dict[str, str]): Caller name to email, the identities allowed in
 
     """
 
-    team_domain: str = Field(
-        ...,
-        description="Team domain, <team>.cloudflareaccess.com",
-        pattern=r"^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$",
+    team_domain: str | None = Field(
+        default=None,
+        description="[Optional] Cloudflare team domain, <team>.cloudflareaccess.com",
+        pattern=_TEAM_DOMAIN_PATTERN,
+    )
+    issuer: str | None = Field(
+        default=None,
+        description="[Optional] Issuer of the tokens, https URL, instead of team_domain",
+    )
+    jwks_url: str | None = Field(
+        default=None,
+        description="[Optional] Where the signing keys are published, https URL, instead of team_domain",
     )
     users: dict[str, str] = Field(
         ...,
@@ -449,12 +507,25 @@ class SharedAccessSetting(IAbstractSetting):
         min_length=1,
     )
 
+    @model_validator(mode="after")
+    def _validate_issuer(self):
+        _resolve_issuer("access", self.team_domain, self.issuer, self.jwks_url)
+        return self
+
     def resolve(
         self,
         audience: str,
     ) -> AccessSetting:
-        _users: list[AccessUserSetting] = [AccessUserSetting(email=_email, name=_name) for _name, _email in self.users.items()]
-        return AccessSetting(team_domain=self.team_domain, audience=audience, users=_users)
+        _users: list[AccessUserSetting] = [
+            AccessUserSetting(email=_email, name=_name) for _name, _email in self.users.items()
+        ]
+        return AccessSetting(
+            team_domain=self.team_domain,
+            issuer=self.issuer,
+            jwks_url=self.jwks_url,
+            audience=audience,
+            users=_users,
+        )
 
 
 def _normalize_public_hosts(value: list[str]) -> list[str]:

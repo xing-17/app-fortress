@@ -5,7 +5,7 @@ import json
 import pytest
 from starlette.testclient import TestClient
 
-from app.service._common.access import AccessAuth
+from app.service._common.oidc import OidcAuth
 from app.service._common.tests._assertions import (
     AUDIENCE,
     EMAIL,
@@ -164,7 +164,7 @@ class TestAccessAssertion:
             nodes=[{"name": "centre", "endpoint": "http://centre:8800", "token": "t0ken"}],
             access={"team_domain": TEAM, "audience": AUDIENCE, "users": [{"email": EMAIL, "name": "me"}]},
         )
-        _access = AccessAuth(_setting.access, keys=StaticKeys(signing_key))
+        _access = OidcAuth(_setting.access, keys=StaticKeys(signing_key))
         _service = McpHostService(_setting, clients={"centre": fake}, auth=user_auth, access=_access)
         _service.start()
         with TestClient(_service.asgi_app(), base_url=_BASE) as _client:
@@ -203,7 +203,7 @@ class TestAccessAssertion:
             nodes=[{"name": "centre", "endpoint": "http://centre:8800", "token": "t0ken"}],
             access={"team_domain": TEAM, "audience": AUDIENCE, "users": [{"email": EMAIL, "name": "me"}]},
         )
-        assert isinstance(McpHostService(_setting, clients={"centre": fake}, auth=user_auth)._access, AccessAuth)
+        assert isinstance(McpHostService(_setting, clients={"centre": fake}, auth=user_auth)._access, OidcAuth)
         assert McpHostService(McpHostServiceSetting(), clients={"centre": fake}, auth=user_auth)._access is None
 
 

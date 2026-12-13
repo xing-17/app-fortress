@@ -1,6 +1,6 @@
-# ChatGPT 的 OAuth（Cloudflare Access + access.py）
+# ChatGPT 的 OAuth（Cloudflare Access + oidc.py）
 
-代码：`app/service/_common/access.py`（`AccessAuth`）、`app/service/_common/http.py`（`BearerAuthMiddleware`）。配置：`AccessSetting`、`AccessUserSetting`。
+代码：`app/service/_common/oidc.py`（`OidcAuth`）、`app/service/_common/http.py`（`BearerAuthMiddleware`）。配置：`AccessSetting`、`AccessUserSetting`。
 
 ## 1. 为什么这样设计
 
@@ -15,7 +15,7 @@
 | ChatGPT | OAuth 客户端：动态注册、授权码 + PKCE、持有并刷新令牌 |
 | Cloudflare Access（团队域名 `<team>.cloudflareaccess.com`） | 授权服务器（授权、令牌、动态注册端点）、登录（One-time PIN）、Allow 策略、令牌校验 |
 | Cloudflare Tunnel（`cloudflared`） | 把 `www.fortressfront.app` 转到本机 `127.0.0.1:8801`，本机主动外连，不开放入站端口 |
-| mcphost + `AccessAuth` | 验证 Access 签名的断言，把邮箱映射为调用者名 |
+| mcphost + `OidcAuth` | 验证 Access 签名的断言，把邮箱映射为调用者名 |
 | node | 只信 mcphost 的服务令牌 + 委托，不直接面对 ChatGPT |
 
 Cloudflare 侧配置（控制台里，仓库里没有）：Access 应用为 Self-hosted，域名 `www.fortressfront.app`；策略 Allow，只含白名单邮箱；Managed OAuth 已开启，Allowed redirect URIs 包含 ChatGPT 的回调（`https://chatgpt.com/connector_platform_oauth_redirect`、`https://chatgpt.com/connector/oauth/*`，以控制台实际内容为准）。
@@ -41,19 +41,19 @@ ChatGPT                         Cloudflare                      用户
 已知故障与对应：
 
 - “Some app settings were rejected”：Access 拒绝了动态注册，因为 Allowed redirect URIs 为空，补上 ChatGPT 回调。
-- “Authentication succeeded, action discovery failed”：OAuth 成功但 mcphost 只认 Bearer，工具列表被 401，由 `AccessAuth` 解决。
+- “Authentication succeeded, action discovery failed”：OAuth 成功但 mcphost 只认 Bearer，工具列表被 401，由 `OidcAuth` 解决。
 
 ## 4. 每次调用如何通过（运行时）
 
 1. ChatGPT 带 Cloudflare 签发的访问令牌请求 `https://www.fortressfront.app/mcp`。
 2. Cloudflare 校验令牌与策略；通过后把请求经隧道转发，并加上 `Cf-Access-Jwt-Assertion`（一个 JWT，签名密钥是团队发布的公钥）。
 3. `BearerAuthMiddleware` 发现 mcphost 配置了 `access` 且请求带断言头：**只按断言判定**，坏断言直接 401，不回退 Bearer。
-4. `AccessAuth.verify` 在线程池里执行（取公钥是阻塞调用）。
+4. `OidcAuth.verify` 在线程池里执行（取公钥是阻塞调用）。
 5. 通过后得到 `Principal(name=<邮箱对应的名字>, description="Cloudflare Access")`，写入 `request.state.principal`。
 6. 传输层检查 Host 与 Origin（`public_hosts`）。
 7. 调用工具时 mcphost 带 `X-Fortress-Caller: <名字>` 去访问 node。
 
-## 5. `AccessAuth.verify` 的检查清单
+## 5. `OidcAuth.verify` 的检查清单
 
 | 检查 | 失败的 `reason`（仅日志） |
 |---|---|
@@ -91,6 +91,7 @@ webhost:
 
 - 调用者名与令牌名同格式（`^[a-z0-9][a-z0-9-]{0,31}$`）。
 - 团队域名与 AUD 是公开标识，不是凭证。
+- 不用 Cloudflare 时，把 `team_domain` 换成 `issuer` 和 `jwks_url`（都必须是 https，`issuer` 与令牌里的 `iss` 逐字比较，包括结尾的斜杠），其余写法一样。`team_domain` 等价于 `issuer: https://<team_domain>` 加 `jwks_url: https://<team_domain>/cdn-cgi/access/certs`。目前断言仍从 `Cf-Access-Jwt-Assertion` 头读取，从 `Authorization: Bearer` 读 JWT 还没做。
 - `access` 只在启动时读取，修改后需要重启 host（不像令牌那样热加载）。
 - host 未配置 `audience` 时，断言头被忽略，只走 Bearer。
 - 也可以在 host 下写完整的 `access`（`team_domain`、`audience`、`users` 列表），但不能和 `audience` 同时写不同的值。

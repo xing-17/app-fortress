@@ -15,15 +15,15 @@ class SigningKeySource(Protocol):
     def get_signing_key_from_jwt(self, token: str) -> Any: ...
 
 
-class AccessAuth:
+class OidcAuth:
     """
-    Verify the assertion Cloudflare Access signs for each request it lets through
+    Verify the JWT an OIDC provider signs for each request it lets through
 
-    Access puts who the caller is in the `Cf-Access-Jwt-Assertion` header as a JWT signed with the
-    keys published by the team. A request is accepted when all of these hold: the signature is
-    valid for one of those keys (RS256 only), the issuer is the team, the audience is the AUD tag
-    of the application, it is neither expired nor missing a claim, and its `email` is one of
-    `setting.users`.
+    Cloudflare Access puts who the caller is in the `Cf-Access-Jwt-Assertion` header as a JWT signed
+    with the keys published by the team, any other provider works the same through `issuer` and
+    `jwks_url`. A request is accepted when all of these hold: the signature is valid for one of
+    those keys (RS256 only), the issuer is `setting.issuer`, the audience is `setting.audience`, it
+    is neither expired nor missing a claim, and its `email` is one of `setting.users`.
 
     The signing keys are fetched on first use and cached, a key id not in the cache refreshes it.
     A fetch that fails rejects the request, so no keys never means open.
@@ -31,9 +31,9 @@ class AccessAuth:
     Args:
     ----------
         setting (AccessSetting):
-            Team domain, audience and the identities allowed in
+            Issuer, signing keys URL, audience and the identities allowed in
         keys (SigningKeySource | None):
-            Source of the signing keys, defaults to the team's published keys
+            Source of the signing keys, defaults to the keys published at `setting.jwks_url`
 
     Methods:
     ----------
@@ -45,7 +45,7 @@ class AccessAuth:
     # Seconds the cached key set is used before it is fetched again
     KEY_LIFESPAN = 3600
 
-    # Seconds of clock difference between Cloudflare and this machine that are tolerated
+    # Seconds of clock difference between the provider and this machine that are tolerated
     LEEWAY = 10
     FETCH_TIMEOUT = 5
 
@@ -54,11 +54,11 @@ class AccessAuth:
         setting: AccessSetting,
         keys: SigningKeySource | None = None,
     ) -> None:
-        self._issuer: str = f"https://{setting.team_domain}"
+        self._issuer: str = str(setting.issuer)
         self._audience: str = setting.audience
         self._users: dict[str, str] = {u.email: u.name for u in setting.users}
         self._keys: SigningKeySource = keys or PyJWKClient(
-            f"{self._issuer}/cdn-cgi/access/certs",
+            str(setting.jwks_url),
             cache_keys=True,
             lifespan=self.KEY_LIFESPAN,
             timeout=self.FETCH_TIMEOUT,
@@ -92,4 +92,4 @@ class AccessAuth:
         _name: str | None = self._users.get(_email.lower())
         if _name is None:
             raise AuthError("access identity not allowed")
-        return Principal(name=_name, description="Cloudflare Access")
+        return Principal(name=_name, description="OIDC")

@@ -44,9 +44,10 @@ Each phase is one or more commits, tests and `_ABOUT.md` / `docs/auth/` updated 
 - [x] Keep: a bad assertion is rejected and never falls back to bearer, uniform `401`, real reason only in the audit log, `X-Fortress-Caller` rules.
 
 ### 4. Generic OIDC
-- [ ] `AccessAuth` becomes `OidcAuth(issuer, audience, jwks_url, user_claim)`, RS256 only, same checks as today.
-- [ ] Cloudflare Access is one configuration of it (`issuer` = `https://<team>.cloudflareaccess.com`).
-- [ ] `identity` in the settings carries `issuer` / `jwks_url` instead of `team_domain`, keep `team_domain` as a shorthand for Cloudflare.
+- [x] `AccessAuth` becomes `OidcAuth` (module `oidc.py`), RS256 only, same checks as today. No `user_claim`: the identity is always `email`.
+- [x] Cloudflare Access is one configuration of it (`issuer` = `https://<team>.cloudflareaccess.com`).
+- [x] The top-level `access` and a host's `access` take `issuer` / `jwks_url` instead of `team_domain`, `team_domain` stays as the shorthand for Cloudflare.
+- [ ] Read the JWT from `Authorization: Bearer` too, and serve the OAuth discovery documents, so ChatGPT and Claude can use a provider other than Cloudflare (phase 6).
 
 ### 5. Web console without own login
 - [ ] With a gateway in front, remove `/login`, `/logout`, `SessionStore`, the cookie and `safe_next`.

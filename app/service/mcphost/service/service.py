@@ -10,9 +10,9 @@ from starlette.applications import Starlette
 
 from app.internal.constant.servicekind import ServiceKind
 from app.service._common._service import BaseService
-from app.service._common.access import AccessAuth
 from app.service._common.auth import TokenAuth
 from app.service._common.http import BearerAuthMiddleware
+from app.service._common.oidc import OidcAuth
 from app.service.mcphost.service.tools import build_server
 from app.service.node.client.fleet import NodeFleet
 from app.service.node.client.node import NodeClient
@@ -54,7 +54,7 @@ class McpHostService(BaseService[McpHostServiceSetting]):
             setting, a given client is not closed by the service
         auth (TokenAuth | None):
             Verifier of the user tokens, required by `asgi_app`
-        access (AccessAuth | None):
+        access (OidcAuth | None):
             Verifier of the Cloudflare Access assertion, defaults to one built from `setting.access`
             when that is set. A request carrying the assertion is authenticated by it alone.
 
@@ -80,15 +80,15 @@ class McpHostService(BaseService[McpHostServiceSetting]):
         node: str | None = None,
         clients: Mapping[str, NodeClient] | None = None,
         auth: TokenAuth | None = None,
-        access: AccessAuth | None = None,
+        access: OidcAuth | None = None,
     ) -> None:
         super().__init__(setting)
         self._nodes: list[NodeEndpointSetting] = self._select_nodes(setting, node)
         self._fleet = NodeFleet(self._nodes, clients)
         self._auth: TokenAuth | None = auth
         if access is None and setting.access is not None:
-            access = AccessAuth(setting.access)
-        self._access: AccessAuth | None = access
+            access = OidcAuth(setting.access)
+        self._access: OidcAuth | None = access
         self._server: MCPServer | None = None
 
     @property

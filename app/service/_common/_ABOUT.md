@@ -6,7 +6,7 @@ Shared building blocks for every fortress service.
 |---|---|
 | `_service.py` | `BaseService`, the lifecycle base class |
 | `auth.py` | `TokenAuth`, `Principal`, `AuthError`: bearer token auth |
-| `access.py` | `AccessAuth`: verifies the identity assertion signed by Cloudflare Access |
+| `oidc.py` | `OidcAuth`: verifies the JWT an OIDC provider signs (Cloudflare Access, or any provider) |
 | `http.py` | `Authenticator` chain, `AuthMiddleware`, `BearerAuthMiddleware`, `JsonResponse` for ASGI services |
 
 Narrative docs (flows, operations, troubleshooting) live in `docs/auth/`.
@@ -36,7 +36,7 @@ Two ways to prove who the caller is, both end in the same `Principal`:
 | Credential | Verified by | Used by |
 |---|---|---|
 | `Authorization: Bearer <token>` | `TokenAuth.verify` | local clients, and host services talking to the node |
-| `Cf-Access-Jwt-Assertion: <jwt>` | `AccessAuth.verify` | ChatGPT, which can only do OAuth (Cloudflare Access is the OAuth server) |
+| `Cf-Access-Jwt-Assertion: <jwt>` | `OidcAuth.verify` | ChatGPT, which can only do OAuth (Cloudflare Access is the OAuth server) |
 
 `AuthMiddleware` picks the path, see [Middleware](#middleware).
 
@@ -47,7 +47,7 @@ Two ways to prove who the caller is, both end in the same `Principal`:
 | `AuthSetting` / `TokenSetting` (`app/setting/service.py`) | Bearer config: the token entries (`name`, `token`, `description`, `delegate`) |
 | `AccessSetting` / `AccessUserSetting` (`app/setting/service.py`) | Access config: `team_domain`, `audience`, `users` (`email` -> `name`) |
 | `TokenAuth` | Returns the secret of an entry (`token`), verifies a bearer token (`verify`) |
-| `AccessAuth` | Verifies an Access assertion (`verify`) and maps its email to a `Principal` |
+| `OidcAuth` | Verifies an Access assertion (`verify`) and maps its email to a `Principal` |
 | `Principal` | Immutable caller identity: `name`, `description`, `delegate` |
 | `AuthError` | Raised on rejection, the message is always `invalid token`, the real cause is in `.reason` |
 | `AuthMiddleware` (`http.py`) | ASGI middleware, runs a chain of `Authenticator`s, puts the principal in `request.state.principal` and the way in `request.state.via` |
@@ -66,18 +66,20 @@ A token is the secret of an entry in `services.yaml`, a random string of at leas
 
 A token with `delegate: true` may send `X-Fortress-Caller: <name>` to act for a caller already authenticated by the host service. The principal becomes `<token>:<caller>`, and the delegated principal does not inherit `delegate`. The caller name must match `^[a-z0-9][a-z0-9-]{0,31}$`. Any other token sending that header is rejected, and so is every Access identity.
 
-### Cloudflare Access
+### OIDC (Cloudflare Access or another provider)
 
 Cloudflare Access sits in front of the host as the OAuth server. For each request it lets through it adds `Cf-Access-Jwt-Assertion`, a JWT signed with the keys the team publishes at `https://<team_domain>/cdn-cgi/access/certs`.
 
-`AccessAuth.verify` accepts an assertion only when all of these hold:
+`OidcAuth.verify` accepts an assertion only when all of these hold:
 
-- the signature is valid for a published key, algorithm RS256 only (`none` and HS256 are rejected)
+- the signature is valid for a published key (`jwks_url`), algorithm RS256 only (`none` and HS256 are rejected)
 - `exp`, `iat`, `iss`, `aud` are all present, with 10 seconds of clock leeway
-- `iss` is `https://<team_domain>` and `aud` is the AUD tag of the application
+- `iss` is the setting's `issuer` and `aud` is the audience of the application
 - `email` is present and (lowercased) one of `setting.users`; a service token has no email and is rejected
 
-The result is `Principal(name=<users[].name>, description="Cloudflare Access")`.
+The result is `Principal(name=<users[].name>, description="OIDC")`.
+
+`team_domain` is the Cloudflare shorthand: it stands for `issuer: https://<team_domain>` and `jwks_url: https://<team_domain>/cdn-cgi/access/certs`. Another provider gives `issuer` and `jwks_url` (both https) instead, the issuer is compared with `iss` as written, a trailing slash included. The assertion still comes in `Cf-Access-Jwt-Assertion`; reading a JWT from `Authorization: Bearer` (OAuth discovery for ChatGPT and Claude without Cloudflare) is not done yet.
 
 Keys are fetched on first use and cached for 1 hour, an unknown key id refreshes the cache, a fetch has a 5 second timeout. A fetch that fails rejects the request, so no keys never means open. `AuthError.reason` carries only the exception class name, because a PyJWT message may quote the token.
 
@@ -89,7 +91,7 @@ An `Authenticator` has `via` and `authenticate(request)`: it returns a `Principa
 
 | Authenticator | Credential | Where |
 |---|---|---|
-| `AccessAuthenticator(access)` | `Cf-Access-Jwt-Assertion` | `_common/http.py` |
+| `OidcAuthenticator(access)` | `Cf-Access-Jwt-Assertion` | `_common/http.py` |
 | `BearerAuthenticator(auth)` | `Authorization: Bearer <token>` | `_common/http.py` |
 | `SessionAuthenticator(sessions)` | session cookie of the login page | `webhost/service/auth.py` |
 
@@ -101,9 +103,9 @@ no credential                            -> 401 (or `unauthenticated(request)`, 
 delegation and X-Fortress-Caller         -> delegation rules, or pass the principal as is
 ```
 
-`BearerAuthMiddleware(app, auth, log, public_paths, access=None)` is `AuthMiddleware` with the chain `[AccessAuthenticator?, BearerAuthenticator]`, what node and mcphost use. `WebAuthMiddleware` (webhost) adds the Host and Origin checks and uses `[AccessAuthenticator?, SessionAuthenticator]` without delegation.
+`BearerAuthMiddleware(app, auth, log, public_paths, access=None)` is `AuthMiddleware` with the chain `[OidcAuthenticator?, BearerAuthenticator]`, what node and mcphost use. `WebAuthMiddleware` (webhost) adds the Host and Origin checks and uses `[OidcAuthenticator?, SessionAuthenticator]` without delegation.
 
-- `AccessAuth.verify` fetches keys over the network, so it runs in a thread pool.
+- `OidcAuth.verify` fetches keys over the network, so it runs in a thread pool.
 - A rejected caller always sees `401 {"error": "unauthorized"}` with `WWW-Authenticate: Bearer`. The real reason (`missing`, `malformed`, `mismatch`, `delegation denied`, `malformed caller`, `access keys unavailable`, `access assertion <ErrorClass>`, `access identity missing`, `access identity not allowed`) goes only to the `<label> rejected` audit log entry, with `path` and `client`.
 - `access` is imported only for type checking, a service that does not use it does not need PyJWT (`pyjwt[crypto]` is a dependency of mcphost).
 
@@ -126,7 +128,7 @@ app = BearerAuthMiddleware(asgi_app, auth=auth, log=log)
 With Cloudflare Access:
 
 ```python
-from app.service._common.access import AccessAuth
+from app.service._common.oidc import OidcAuth
 from app.setting.service import AccessSetting
 
 access_setting = AccessSetting(
@@ -135,10 +137,10 @@ access_setting = AccessSetting(
     users=[{"email": "me@example.com", "name": "me"}],
 )
 
-app = BearerAuthMiddleware(asgi_app, auth=auth, log=log, access=AccessAuth(access_setting))
+app = BearerAuthMiddleware(asgi_app, auth=auth, log=log, access=OidcAuth(access_setting))
 ```
 
-`AccessAuth(setting, keys=...)` takes any object with `get_signing_key_from_jwt(token)`, which is how the tests sign assertions with a local RSA key (`tests/assertions.py`).
+`OidcAuth(setting, keys=...)` takes any object with `get_signing_key_from_jwt(token)`, which is how the tests sign assertions with a local RSA key (`tests/assertions.py`).
 
 Client call:
 
@@ -158,4 +160,4 @@ fortress auth new   # print a random secret, put it in `tokens`
 pytest app/service/_common/tests
 ```
 
-`test_auth_unit.py` covers the tokens and the CLI. `test_access_unit.py` covers the assertion checks and the middleware priority rules.
+`test_auth_unit.py` covers the tokens and the CLI. `test_oidc_unit.py` covers the assertion checks and the middleware priority rules.

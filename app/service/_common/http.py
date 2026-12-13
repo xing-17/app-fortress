@@ -15,7 +15,7 @@ from app.service._common.auth import AuthError, Principal, TokenAuth
 
 if TYPE_CHECKING:
     # Not imported at runtime, the node does not need PyJWT
-    from app.service._common.access import AccessAuth
+    from app.service._common.oidc import OidcAuth
 
 _PUBLIC_PATHS = frozenset({"/health"})
 _CALLER_HEADER = "x-fortress-caller"
@@ -64,12 +64,12 @@ class Authenticator(Protocol):
     async def authenticate(self, request: Request) -> Principal | None: ...
 
 
-class AccessAuthenticator:
+class OidcAuthenticator:
     """The signed assertion of Cloudflare Access in `Cf-Access-Jwt-Assertion`"""
 
     via = "access"
 
-    def __init__(self, access: AccessAuth) -> None:
+    def __init__(self, access: OidcAuth) -> None:
         self._access = access
 
     async def authenticate(self, request: Request) -> Principal | None:
@@ -246,7 +246,7 @@ class BearerAuthMiddleware(AuthMiddleware):
             Audit log
         public_paths (frozenset[str]):
             Paths served without a token
-        access (AccessAuth | None):
+        access (OidcAuth | None):
             Verifier of the Cloudflare Access assertion, None ignores the header
 
     """
@@ -257,10 +257,10 @@ class BearerAuthMiddleware(AuthMiddleware):
         auth: TokenAuth,
         log: LogStream,
         public_paths: frozenset[str] = _PUBLIC_PATHS,
-        access: AccessAuth | None = None,
+        access: OidcAuth | None = None,
     ) -> None:
         _chain: list[Authenticator] = []
         if access is not None:
-            _chain.append(AccessAuthenticator(access))
+            _chain.append(OidcAuthenticator(access))
         _chain.append(BearerAuthenticator(auth))
         super().__init__(app, _chain, log, public_paths=public_paths)

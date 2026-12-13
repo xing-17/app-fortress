@@ -69,7 +69,11 @@ class TestChain:
     def test_no_credential_is_missing(self):
         _c, _log = _client([Header("a", "x-a")])
         _res = _c.get("/x")
-        assert (_res.status_code, _res.json(), _res.headers["www-authenticate"]) == (401, {"error": "unauthorized"}, "Bearer")
+        assert (_res.status_code, _res.json(), _res.headers["www-authenticate"]) == (
+            401,
+            {"error": "unauthorized"},
+            "Bearer",
+        )
         assert _log.warning.call_args.kwargs["metadata"]["reason"] == "missing"
 
     def test_log_message_starts_with_the_label(self):

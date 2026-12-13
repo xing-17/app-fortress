@@ -329,6 +329,16 @@ class TestSharedAccess:
         with pytest.raises(ValueError):
             ServicesSetting.from_dict({"access": _bad, "mcphost": {"audience": _AUD_MCP}})
 
+    def test_another_provider_is_shared_the_same_way(self):
+        _other = {
+            "issuer": "https://login.example.com/",
+            "jwks_url": "https://login.example.com/jwks",
+            "users": {"a": "a@example.com"},
+        }
+        _s = ServicesSetting.from_dict({"access": _other, "mcphost": {"audience": _AUD_MCP}})
+        assert _s.mcphost.access.issuer == "https://login.example.com/"
+        assert _s.mcphost.access.jwks_url == "https://login.example.com/jwks"
+
     def test_export_roundtrip(self):
         _s = ServicesSetting.from_dict({"access": _SHARED, "webhost": {"audience": _AUD_WEB}})
         assert ServicesSetting.from_dict(_s.export()) == _s

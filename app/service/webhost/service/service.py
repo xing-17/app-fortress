@@ -9,8 +9,8 @@ from starlette.middleware import Middleware
 
 from app.internal.constant.servicekind import ServiceKind
 from app.service._common._service import BaseService
-from app.service._common.access import AccessAuth
 from app.service._common.auth import TokenAuth
+from app.service._common.oidc import OidcAuth
 from app.service.node.client.fleet import NodeFleet
 from app.service.node.client.node import NodeClient
 from app.service.webhost.service.auth import (
@@ -43,7 +43,7 @@ class WebHostService(BaseService[WebHostServiceSetting]):
             setting, a given client is not closed by the service
         auth (TokenAuth | None):
             Verifier of the tokens of the login page, required by `asgi_app`
-        access (AccessAuth | None):
+        access (OidcAuth | None):
             Verifier of the Cloudflare Access assertion, defaults to one built from `setting.access`
 
     Methods:
@@ -62,14 +62,14 @@ class WebHostService(BaseService[WebHostServiceSetting]):
         setting: WebHostServiceSetting,
         clients: Mapping[str, NodeClient] | None = None,
         auth: TokenAuth | None = None,
-        access: AccessAuth | None = None,
+        access: OidcAuth | None = None,
     ) -> None:
         super().__init__(setting)
         self._fleet = NodeFleet(setting.nodes, clients)
         self._auth: TokenAuth | None = auth
         if access is None and setting.access is not None:
-            access = AccessAuth(setting.access)
-        self._access: AccessAuth | None = access
+            access = OidcAuth(setting.access)
+        self._access: OidcAuth | None = access
         self._pool: ThreadPoolExecutor | None = None
         self._sessions: SessionStore = SessionStore()
 

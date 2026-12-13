@@ -13,14 +13,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.internal.logstream import LogStream
 from app.service._common.auth import Principal
 from app.service._common.http import (
-    AccessAuthenticator,
     Authenticator,
     AuthMiddleware,
     JsonResponse,
+    OidcAuthenticator,
 )
 
 if TYPE_CHECKING:
-    from app.service._common.access import AccessAuth
+    from app.service._common.oidc import OidcAuth
 
 COOKIE_NAME = "fortress_session"
 SESSION_TTL_SECONDS = 12 * 3600
@@ -214,7 +214,7 @@ class WebAuthMiddleware:
             Audit log
         public_hosts (frozenset[str]):
             Host names (optionally with port) browsers reach this host by, besides loopback
-        access (AccessAuth | None):
+        access (OidcAuth | None):
             Verifier of the Cloudflare Access assertion, None ignores the header
 
     """
@@ -225,11 +225,11 @@ class WebAuthMiddleware:
         sessions: SessionStore,
         log: LogStream,
         public_hosts: frozenset[str] = frozenset(),
-        access: AccessAuth | None = None,
+        access: OidcAuth | None = None,
     ) -> None:
         _chain: list[Authenticator] = []
         if access is not None:
-            _chain.append(AccessAuthenticator(access))
+            _chain.append(OidcAuthenticator(access))
         _chain.append(SessionAuthenticator(sessions))
         self._app = AuthMiddleware(
             app,
