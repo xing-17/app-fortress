@@ -15,7 +15,10 @@ class TestAssetFilesystemValues:
         assert AssetFilesystem.OSS == "oss"
 
     def test_members_count(self):
-        assert len(AssetFilesystem) == 2
+        assert len(AssetFilesystem) == 3
+
+    def test_s3_value(self):
+        assert AssetFilesystem.S3 == "s3"
 
 
 class TestAssetFilesystemBehaviour:

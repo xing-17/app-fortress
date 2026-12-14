@@ -3,6 +3,7 @@ from __future__ import annotations
 from .aliyunidentitytype import AliyunIdentityType
 from .assetfilekind import AssetFileKind
 from .assetfilesystem import AssetFilesystem
+from .awsidentitytype import AWSIdentityType
 from .computeruntime import ComputeRuntime
 from .computestatus import ComputeStatus
 from .frequencyoption import FrequencyOption
@@ -19,6 +20,7 @@ __all__ = [
     "AliyunIdentityType",
     "AssetFileKind",
     "AssetFilesystem",
+    "AWSIdentityType",
     "ComputeRuntime",
     "ComputeStatus",
     "GeoCountry",

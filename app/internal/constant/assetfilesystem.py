@@ -11,8 +11,10 @@ class AssetFilesystem(StrEnum):
     ----------
         LOCAL: Local file system storage.
         OSS: Alibaba Cloud OSS.
+        S3: Amazon S3.
 
     """
 
     LOCAL = "local"
     OSS = "oss"
+    S3 = "s3"

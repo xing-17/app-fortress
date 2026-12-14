@@ -14,8 +14,11 @@ class TestPlatformValues:
     def test_aliyun_value(self):
         assert Platform.ALIYUN == "aliyun"
 
+    def test_aws_value(self):
+        assert Platform.AWS == "aws"
+
     def test_members_count(self):
-        assert len(Platform) == 2
+        assert len(Platform) == 3
 
 
 class TestPlatformBehaviour:

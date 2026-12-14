@@ -11,8 +11,10 @@ class Platform(StrEnum):
     ----------
         LOCAL: str = "local" local platform
         ALIYUN: str = "aliyun" Aliyun platform
+        AWS: str = "aws" Amazon Web Services platform
 
     """
 
     LOCAL = "local"
     ALIYUN = "aliyun"
+    AWS = "aws"

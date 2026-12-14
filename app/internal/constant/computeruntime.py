@@ -11,8 +11,10 @@ class ComputeRuntime(StrEnum):
     ----------
         PYENTRYPOINT: Local Python entrypoint, executed in the current or a child process
         FC: Aliyun Function Compute function
+        LAMBDA: AWS Lambda function
 
     """
 
     PYENTRYPOINT = "pyentrypoint"
     FC = "fc"
+    LAMBDA = "lambda"

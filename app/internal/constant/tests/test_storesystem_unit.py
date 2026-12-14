@@ -15,7 +15,10 @@ class TestStoreSystemValues:
         assert StoreSystem.OSS == "oss"
 
     def test_members_count(self):
-        assert len(StoreSystem) == 2
+        assert len(StoreSystem) == 3
+
+    def test_s3_value(self):
+        assert StoreSystem.S3 == "s3"
 
 
 class TestStoreSystemBehaviour:
