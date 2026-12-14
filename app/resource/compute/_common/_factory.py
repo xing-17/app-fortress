@@ -45,6 +45,7 @@ class ComputeFactory:
     _registry: dict[ComputeRuntime, str] = {
         ComputeRuntime.PYENTRYPOINT: "app.resource.compute.pyentrypoint.compute:PyEntrypointCompute",
         ComputeRuntime.FC: "app.resource.compute.fc.compute:FCCompute",
+        ComputeRuntime.LAMBDA: "app.resource.compute.lambda_.compute:LambdaCompute",
     }
 
     @classmethod

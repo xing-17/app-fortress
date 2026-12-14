@@ -8,7 +8,8 @@ from app.resource.asset._common._factory import VaultFactory
 from app.resource.asset._common._vault import BaseVault
 from app.resource.asset.local.vault import LocalVault
 from app.resource.asset.oss.vault import OSSVault
-from app.setting._vault import LocalVaultSetting, OSSVaultSetting
+from app.resource.asset.s3.vault import S3Vault
+from app.setting._vault import LocalVaultSetting, OSSVaultSetting, S3VaultSetting
 
 
 @pytest.fixture(autouse=True)
@@ -27,6 +28,10 @@ class TestVaultFactoryGet:
     def test_get_oss_returns_oss_vault_class(self):
         klass = VaultFactory.get(AssetFilesystem.OSS)
         assert klass is OSSVault
+
+    def test_get_s3_returns_s3_vault_class(self):
+        klass = VaultFactory.get(AssetFilesystem.S3)
+        assert klass is S3Vault
 
     def test_get_accepts_plain_string_filesystem(self):
         klass = VaultFactory.get("local")
@@ -70,6 +75,13 @@ class TestVaultFactoryLoad:
         assert isinstance(vault, OSSVault)
         assert vault.name == "my_vault"
         assert vault.bucket == "my_bucket"
+
+    def test_load_returns_s3_vault_instance(self):
+        setting = S3VaultSetting(name="my_vault", bucket="my-bucket", region="us-east-1")
+        vault = VaultFactory.load(setting)
+        assert isinstance(vault, S3Vault)
+        assert vault.name == "my_vault"
+        assert vault.bucket == "my-bucket"
 
     def test_load_raises_value_error_when_get_returns_none(self, monkeypatch):
         monkeypatch.setattr(VaultFactory, "get", classmethod(lambda cls, filesystem: None))

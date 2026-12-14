@@ -38,6 +38,7 @@ class StoreFactory:
     _registry: dict[StoreSystem, str] = {
         StoreSystem.FILE: "app.resource.store.file.store:FileStore",
         StoreSystem.OSS: "app.resource.store.oss.store:OSSStore",
+        StoreSystem.S3: "app.resource.store.s3.store:S3Store",
     }
 
     @classmethod

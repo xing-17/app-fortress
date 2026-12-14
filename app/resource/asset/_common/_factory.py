@@ -38,6 +38,7 @@ class VaultFactory:
     _registry: dict[AssetFilesystem, str] = {
         AssetFilesystem.LOCAL: "app.resource.asset.local.vault:LocalVault",
         AssetFilesystem.OSS: "app.resource.asset.oss.vault:OSSVault",
+        AssetFilesystem.S3: "app.resource.asset.s3.vault:S3Vault",
     }
 
     @classmethod

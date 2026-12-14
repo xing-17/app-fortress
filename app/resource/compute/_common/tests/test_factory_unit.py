@@ -45,7 +45,7 @@ def _registry(monkeypatch):
 class TestComputeFactoryGet:
     @pytest.mark.parametrize(
         "runtime",
-        [ComputeRuntime.PYENTRYPOINT, ComputeRuntime.FC],
+        [ComputeRuntime.PYENTRYPOINT, ComputeRuntime.FC, ComputeRuntime.LAMBDA],
     )
     def test_builtin_runtimes_resolve_to_compute_subclasses(self, runtime):
         _klass = ComputeFactory.get(runtime)

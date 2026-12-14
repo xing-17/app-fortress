@@ -30,6 +30,7 @@ class IdentityFactory:
     # Registry mapping platform name to corresponding module and class paths.
     _registry: dict[Platform, str] = {
         Platform.ALIYUN: "app.resource.identity.aliyun.identity:AliyunIdentity",
+        Platform.AWS: "app.resource.identity.aws.identity:AWSIdentity",
         Platform.LOCAL: "app.resource.identity.local.identity:LocalIdentity",
     }
 

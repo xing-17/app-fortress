@@ -10,7 +10,8 @@ from app.resource.store._common._factory import StoreFactory
 from app.resource.store._common._store import BaseStore
 from app.resource.store.file.store import FileStore
 from app.resource.store.oss.store import OSSStore
-from app.setting._store import FileStoreSetting, OSSStoreSetting
+from app.resource.store.s3.store import S3Store
+from app.setting._store import FileStoreSetting, OSSStoreSetting, S3StoreSetting
 
 
 class TestStoreFactoryGet:
@@ -21,6 +22,10 @@ class TestStoreFactoryGet:
     def test_get_oss_returns_oss_store_class(self):
         klass = StoreFactory.get(StoreSystem.OSS)
         assert klass is OSSStore
+
+    def test_get_s3_returns_s3_store_class(self):
+        klass = StoreFactory.get(StoreSystem.S3)
+        assert klass is S3Store
 
     def test_get_accepts_plain_string_storesystem(self):
         klass = StoreFactory.get("file")
@@ -66,6 +71,13 @@ class TestStoreFactoryLoad:
         store = StoreFactory.load(setting)
         assert isinstance(store, OSSStore)
         assert store.name == "my_store"
+
+    def test_load_s3_returns_s3_store_instance(self):
+        setting = S3StoreSetting(name="my_store", bucket="my-bucket", region="us-east-1")
+        store = StoreFactory.load(setting)
+        assert isinstance(store, S3Store)
+        assert store.name == "my_store"
+        assert store.bucket == "my-bucket"
 
     def test_load_raises_value_error_when_get_returns_none(self, monkeypatch, tmp_path):
         monkeypatch.setattr(StoreFactory, "get", classmethod(lambda cls, storesystem: None))
