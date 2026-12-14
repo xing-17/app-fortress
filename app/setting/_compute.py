@@ -8,7 +8,7 @@ from app.internal.abstract.setting import IAbstractTaggedSetting
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.platform import Platform
 from app.internal.util.frn import IFrn
-from app.setting._identity import AliyunIdentitySetting, LocalIdentitySetting
+from app.setting._identity import AliyunIdentitySetting, AWSIdentitySetting, LocalIdentitySetting
 from app.setting._log import LogSetting
 from app.setting._store import UnionStoreSetting
 
@@ -187,10 +187,74 @@ class FCComputeSetting(AbstractComputeSetting):
     runtime: Literal[ComputeRuntime.FC] = ComputeRuntime.FC
 
 
+class LambdaComputeSetting(AbstractComputeSetting):
+    """
+    AWS Lambda compute, invokes a deployed function through the Invoke API.
+
+    Attributes:
+    ----------
+        name (str): Compute name
+        function_name (str): Lambda function name or ARN
+        region (str): Region of the function
+        qualifier (str): Function version or alias (default $LATEST)
+        endpoint_url (str | None): Custom endpoint, default AWS
+        timeout_seconds (float): Read timeout of an invocation in seconds (default 600)
+        max_workers (int): Max local concurrent invocations of submit (default 8)
+        identity (AWSIdentitySetting | str | None): AWS identity used to invoke the function
+        platform (Literal[Platform.AWS]): Platform type, fixed as AWS
+        runtime (Literal[ComputeRuntime.LAMBDA]): Runtime type, fixed as LAMBDA
+        description (str): Description
+        max_run_records (int): Maximum number of run records to keep
+        store (UnionStoreSetting | str | None): Store configuration or name for the run records
+        tags (dict[str, str]): Tags
+
+    """
+
+    # Inherited from AbstractComputeSetting
+    # - description: str
+    # - store: UnionStoreSetting | str | None
+    # - log: LogSetting | str | None
+    # - tags: dict[str, str]
+    # - max_run_records: int
+    function_name: str = Field(
+        ...,
+        description="[Required] Lambda function name or ARN",
+    )
+    region: str = Field(
+        ...,
+        description="[Required] Region of the function",
+    )
+    qualifier: str = Field(
+        default="$LATEST",
+        description="[Optional] Function version or alias",
+    )
+    endpoint_url: str | None = Field(
+        default=None,
+        description="[Optional] Custom endpoint, default AWS",
+    )
+    timeout_seconds: float = Field(
+        default=600,
+        description="[Optional] Read timeout of an invocation in seconds",
+        gt=0,
+    )
+    max_workers: int = Field(
+        default=8,
+        description="[Optional] Max local concurrent invocations of submit",
+        ge=1,
+    )
+    identity: AWSIdentitySetting | str | None = Field(
+        default=None,
+        description="[Optional] AWS identity used to invoke the function",
+    )
+    platform: Literal[Platform.AWS] = Platform.AWS
+    runtime: Literal[ComputeRuntime.LAMBDA] = ComputeRuntime.LAMBDA
+
+
 UnionComputeSetting = Annotated[
     Union[
         PyEntrypointComputeSetting,
         FCComputeSetting,
+        LambdaComputeSetting,
     ],
     Field(discriminator="runtime"),
 ]

@@ -11,6 +11,7 @@ from app.internal.util.frn import IFrn
 from app.setting._identity import (
     AbstractIdentitySetting,
     AliyunIdentitySetting,
+    AWSIdentitySetting,
     LocalIdentitySetting,
 )
 
@@ -165,10 +166,65 @@ class OSSVaultSetting(AbstractVaultSetting):
     filesystem: Literal[AssetFilesystem.OSS] = AssetFilesystem.OSS
 
 
+class S3VaultSetting(AbstractVaultSetting):
+    """
+    S3 vault, contains a collection of S3 assets and associated assetfile.
+
+    Attributes:
+    ----------
+        name (str): Asset vault name
+        bucket (str): S3 bucket name
+        region (str): S3 bucket region
+        prefix (str): Key prefix of the vault
+        endpoint_url (str | None): Custom endpoint for S3-compatible services, default AWS
+        connect_timeout (float): Connect and read timeout in seconds (default 120)
+        identity (AWSIdentitySetting | str | None): AWS identity for the asset access
+        platform (Literal[Platform.AWS]): Asset platform type, fixed as AWS
+        filesystem (Literal[AssetFilesystem.S3]): Asset filesystem type, fixed as S3
+        description (str): Asset vault description information
+        tags (dict[str, str]): Asset tags
+
+    """
+
+    # Inherited from AbstractVaultSetting
+    # - platform: Platform
+    # - filesystem: AssetFilesystem
+    # - description: str
+    # - tags: dict[str, str]
+    bucket: str = Field(
+        ...,
+        description="[Required] S3 bucket name",
+    )
+    region: str = Field(
+        ...,
+        description="[Required] S3 bucket region",
+    )
+    prefix: str = Field(
+        default="",
+        description="[Optional] Key prefix of the vault",
+    )
+    endpoint_url: str | None = Field(
+        default=None,
+        description="[Optional] Custom endpoint for S3-compatible services, default AWS",
+    )
+    connect_timeout: float = Field(
+        default=120.0,
+        gt=0,
+        description="[Optional] Connect and read timeout in seconds",
+    )
+    identity: AWSIdentitySetting | str | None = Field(
+        default=None,
+        description="[Optional] AWS identity for the asset access",
+    )
+    platform: Literal[Platform.AWS] = Platform.AWS
+    filesystem: Literal[AssetFilesystem.S3] = AssetFilesystem.S3
+
+
 UnionVaultSetting = Annotated[
     Union[
         LocalVaultSetting,
         OSSVaultSetting,
+        S3VaultSetting,
     ],
     Field(discriminator="filesystem"),
 ]

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from ._compute import (
     FCComputeSetting,
+    LambdaComputeSetting,
     PyEntrypointComputeSetting,
     UnionComputeSetting,
 )
 from ._identity import (
     AliyunIdentitySetting,
+    AWSIdentitySetting,
     LocalIdentitySetting,
     UnionIdentitySetting,
 )
@@ -21,11 +23,13 @@ from ._source import (
 from ._store import (
     FileStoreSetting,
     OSSStoreSetting,
+    S3StoreSetting,
     UnionStoreSetting,
 )
 from ._vault import (
     LocalVaultSetting,
     OSSVaultSetting,
+    S3VaultSetting,
     UnionVaultSetting,
 )
 from .service import (
@@ -48,9 +52,11 @@ from .system import (
 
 __all__ = [
     "FCComputeSetting",
+    "LambdaComputeSetting",
     "PyEntrypointComputeSetting",
     "UnionComputeSetting",
     "AliyunIdentitySetting",
+    "AWSIdentitySetting",
     "LocalIdentitySetting",
     "UnionIdentitySetting",
     "LogSetting",
@@ -60,10 +66,12 @@ __all__ = [
     "TushareSourceSetting",
     "UnionSourceSetting",
     "OSSStoreSetting",
+    "S3StoreSetting",
     "FileStoreSetting",
     "UnionStoreSetting",
     "LocalVaultSetting",
     "OSSVaultSetting",
+    "S3VaultSetting",
     "UnionVaultSetting",
     "AbstractHostServiceSetting",
     "AbstractServiceSetting",

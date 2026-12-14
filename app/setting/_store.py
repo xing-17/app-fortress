@@ -11,6 +11,7 @@ from app.internal.util.frn import IFrn
 from app.setting._identity import (
     AbstractIdentitySetting,
     AliyunIdentitySetting,
+    AWSIdentitySetting,
     LocalIdentitySetting,
 )
 
@@ -152,10 +153,58 @@ class OSSStoreSetting(AbstractStoreSetting):
     )
 
 
+class S3StoreSetting(AbstractStoreSetting):
+    """
+    S3 store setting
+
+    Attributes:
+    ----------
+        name (str): Store name
+        storesystem (Literal[StoreSystem.S3]): fixed as StoreSystem.S3
+        platform (Literal[Platform.AWS]): fixed as Platform.AWS
+        bucket (str): S3 bucket name
+        region (str): S3 bucket region
+        prefix (str | None): S3 key prefix
+        endpoint_url (str | None): Custom endpoint for S3-compatible services, default AWS
+        identity (AWSIdentitySetting | str | None): S3 store identity
+        tags (dict[str, str]): Store tags
+
+    """
+
+    # Inherited from AbstractStoreSetting
+    # -- name: str
+    # -- storesystem: StoreSystem
+    # -- platform: Platform
+    # -- tags: dict[str, str]
+    storesystem: Literal[StoreSystem.S3] = StoreSystem.S3
+    platform: Literal[Platform.AWS] = Platform.AWS
+    bucket: str = Field(
+        ...,
+        description="[Required] S3 bucket name",
+    )
+    region: str = Field(
+        ...,
+        description="[Required] S3 bucket region",
+    )
+    prefix: str | None = Field(
+        default=None,
+        description="[Optional] S3 key prefix",
+    )
+    endpoint_url: str | None = Field(
+        default=None,
+        description="[Optional] Custom endpoint for S3-compatible services, default AWS",
+    )
+    identity: AWSIdentitySetting | str | None = Field(
+        default=None,
+        description="[Optional] S3 store identity",
+    )
+
+
 UnionStoreSetting = Annotated[
     Union[
         FileStoreSetting,
         OSSStoreSetting,
+        S3StoreSetting,
     ],
     Field(discriminator="storesystem"),
 ]
