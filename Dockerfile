@@ -14,4 +14,4 @@ USER fortress
 WORKDIR /opt/fortress
 # settings/ holds secrets: mount it at runtime, never bake it in
 ENTRYPOINT ["fortress"]
-CMD ["up", "--setting-path", "/opt/fortress/settings"]
+CMD ["start", "--setting-path", "/opt/fortress/settings"]

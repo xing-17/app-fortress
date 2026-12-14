@@ -145,7 +145,7 @@ flowchart LR
   拥有哪些 identities、sources、vaults、stores。
 - host 侧登记：`services.yaml` 的 `mcphost.nodes[]` 里写 `name`、`endpoint`、`token`，名字应
   与该节点自己的 `node` 一致，且在列表内唯一。
-- 接入一个新节点 = 在新机器上跑 `fortress node start`，在 `nodes[]` 里加一条。不改代码。
+- 接入一个新节点 = 在新机器上跑 `fortress start`（services.yaml 里只开 node），在 `nodes[]` 里加一条。不改代码。
 - 令牌隔离：每个 node 有自己的主密钥，host 持有的是**该 node 签发的令牌**。一个节点的主密钥
   泄露，只影响这一个节点，不会波及别的节点。
 
@@ -172,7 +172,7 @@ mcphost 在其上做「路由」：
 
 ### 5.3.1 枢纽节点：在其中一台机器上联合通信
 
-枢纽不是新角色，而是「一台同时跑 node、mcphost、webhost 的机器」（`fortress up`）。它的
+枢纽不是新角色，而是「一台同时跑 node、mcphost、webhost 的机器」（`fortress start`）。它的
 `services.yaml` 里 `mcphost.nodes[]` 同时登记本机 node 和远端 node：
 
 ```yaml
@@ -190,7 +190,7 @@ mcphost:
         CF-Access-Client-Secret: ...
 ```
 
-远端节点各自跑 `fortress node start`，只监听本机，经隧道对外；枢纽主动出站去问，节点之间不互通。
+远端节点各自跑 `fortress start`（只开 node），只监听本机，经隧道对外；枢纽主动出站去问，节点之间不互通。
 
 ### 5.4 节点之间如何「互相支持」
 

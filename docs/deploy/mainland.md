@@ -52,6 +52,8 @@ node:
   auth:
     tokens:
       mcphost: {token: <密钥>, delegate: true}   # `fortress auth new` 生成
+mcphost: {enabled: false}  # 这台机器只跑 node
+webhost: {enabled: false}
 ```
 
 systemd `/etc/systemd/system/fortress-node.service`：
@@ -65,7 +67,7 @@ Wants=network-online.target
 [Service]
 User=fortress
 WorkingDirectory=/opt/fortress
-ExecStart=/opt/fortress/.venv/bin/fortress node start --setting-path /opt/fortress/settings
+ExecStart=/opt/fortress/.venv/bin/fortress start --setting-path /opt/fortress/settings
 Restart=on-failure
 RestartSec=5
 
@@ -136,7 +138,7 @@ WantedBy=multi-user.target
 
 ## 5. EC2 上：只跑 mcphost
 
-EC2 的部署步骤同 [ec2.md](ec2.md)，区别：没有本地 node，用 `fortress mcphost start`，`nodes` 指向隧道出口。
+EC2 的部署步骤同 [ec2.md](ec2.md)，区别：没有本地 node，`services.yaml` 里写 `node: {enabled: false}` 和 `webhost: {enabled: false}`，`nodes` 指向隧道出口。
 
 `services.yaml`（EC2）：
 
@@ -161,7 +163,7 @@ mcphost:
 systemd 的 `ExecStart` 换成：
 
 ```ini
-ExecStart=/opt/fortress/.venv/bin/fortress mcphost start --setting-path /opt/fortress/settings
+ExecStart=/opt/fortress/.venv/bin/fortress start --setting-path /opt/fortress/settings
 Restart=always
 RestartSec=10
 ```

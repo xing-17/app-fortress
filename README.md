@@ -153,18 +153,10 @@ Rotate: replace the secret and restart. Revoke: remove the entry and restart. `s
 ### Start the services
 
 ```bash
-make start                 # same as `fortress up`
+fortress start [--setting-path DIR]    # or `make start`
 ```
 
-`fortress up` starts the Node first, waits for its port, then starts the MCP Host, and the Web Host when `webhost.enabled` is true. If any process exits, all are stopped.
-
-Or start them individually:
-
-```bash
-fortress node start    [--host H] [--port P] [--setting-path DIR]
-fortress mcphost start [--node NAME] [--host H] [--port P] [--log-level info]
-fortress webhost start [--host H] [--port P] [--log-level info]
-```
+`fortress start` runs every service with `enabled: true` in `services.yaml` (all default to true; set `enabled: false` to skip one). The Node starts first and the hosts after its port is ready. If any process exits, all are stopped.
 
 ### Node HTTP API
 

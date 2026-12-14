@@ -143,8 +143,7 @@ curl -H "Authorization: Bearer <codex 的密钥>" http://127.0.0.1:8801/
 ### 5.3 启动
 
 ```bash
-fortress node start      # 先启动 node，监听 127.0.0.1:8800
-fortress mcphost start   # 启动 mcphost，启动时会检查 node 是否在线、令牌是否有效
+fortress start           # 先启动 node（127.0.0.1:8800），再启动 mcphost，启动时会检查 node 是否在线、令牌是否有效
 ```
 
 ### 5.4 在代码里使用

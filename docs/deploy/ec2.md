@@ -109,7 +109,7 @@ Wants=network-online.target
 [Service]
 User=fortress
 WorkingDirectory=/opt/fortress
-ExecStart=/opt/fortress/.venv/bin/fortress up --setting-path /opt/fortress/settings
+ExecStart=/opt/fortress/.venv/bin/fortress start --setting-path /opt/fortress/settings
 Restart=on-failure
 RestartSec=5
 
@@ -125,7 +125,7 @@ sudo systemctl enable --now fortress
 journalctl -u fortress -f
 ```
 
-`fortress up` 先起 node，等端口通了再起 mcphost，任何一个进程退出就全部停止，由 systemd 重启。
+`fortress start` 先起 node，等端口通了再起 mcphost，任何一个进程退出就全部停止，由 systemd 重启。
 
 ## 7. 安装 cloudflared
 

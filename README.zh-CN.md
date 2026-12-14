@@ -153,18 +153,10 @@ fortress auth new     # 打印一串随机密钥，写进 tokens
 ### 启动服务
 
 ```bash
-make start                 # 等价于 fortress up
+fortress start [--setting-path DIR]    # 或 `make start`
 ```
 
-`fortress up` 会先启动 Node，等端口就绪后启动 MCP Host，并在 `webhost.enabled` 时启动 Web Host；任一进程退出则全部停止。
-
-也可以单独启动：
-
-```bash
-fortress node start    [--host H] [--port P] [--setting-path DIR]
-fortress mcphost start [--node NAME] [--host H] [--port P] [--log-level info]
-fortress webhost start [--host H] [--port P] [--log-level info]
-```
+`fortress start` 启动 `services.yaml` 中所有 `enabled: true` 的服务（默认都是 true，不需要的写 `enabled: false`）。先启动 Node，端口就绪后再启动各 Host；任一进程退出则全部停止。
 
 ### Node HTTP 接口
 

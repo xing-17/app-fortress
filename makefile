@@ -68,7 +68,7 @@ lint:
 
 start:
 	@echo "$(TAG) starting node ..."
-	@uv run fortress up
+	@uv run fortress start
 	@echo "$(TAG) node started ✅ "
 
 # ==== Packaging ====
