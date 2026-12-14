@@ -38,13 +38,13 @@ AI client ──► HTTP (streamable MCP)
 
 ## Lifecycle (`McpHostService`)
 
-1. **Construct**: serve every node of `setting.nodes`, or only the one `node` names (unknown name → `ValueError`). Ready-made `clients` (by node name) can be injected (tests, in-process); every other node gets an `HttpNodeClient` built from its setting at start. `auth` is a `TokenAuth`, needed only for `asgi_app`.
+1. **Construct**: the CLI serves every node in `mcphost.nodes`. Python callers can select one by passing `node` (unknown name → `ValueError`). Ready-made `clients` (by node name) can be injected (tests, in-process); every other node gets an `HttpNodeClient` built from its setting at start. `auth` is a `TokenAuth`, needed only for `asgi_app`.
 2. **`start()`** (`_start`) fails fast on a bad deployment, per node:
    - `client.health()` must say the node `is_running`. The health route needs no token, so this only proves the node is up.
    - `client.list_sources()` is called next. It needs the token, so this is what proves the host's token for the node is valid.
    - A node that fails is logged and kept (it may come back, `list_nodes` reports it); the start fails only when **every** node fails, with the first error. A node without a token fails the start at once.
    - Then `build_server` creates the MCP server, with `setting.fanout_timeout_seconds` (default 10) as the time a tool that asks every node waits for the slow ones: a node that has not answered by then is reported as `reachable: false` and does not hold the others back. Its thread ends by itself at the client timeout. If anything fails, the clients the host created are released and the error is re-raised.
-3. **`asgi_app(host)`** returns the Starlette app of the MCP server. It refuses to build when the service is not running, or when there is **no auth** (it would serve data to anyone). It adds `BearerAuthMiddleware` with **no public paths**: every route needs a token. The transport only accepts a `Host` (and `Origin`) header that is loopback or listed in `setting.public_hosts`, see [Network architecture](#network-architecture). When `setting.resource` (the public URL of the MCP endpoint) is set, it also serves the OAuth protected resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource[/<path>]`, naming the issuer of `access` as the authorization server, and a 401 carries `WWW-Authenticate: Bearer resource_metadata="..."`. It refuses to build when `resource` is set without `access`. Behind Cloudflare Access leave `resource` unset, Cloudflare does both.
+3. **`asgi_app(host)`** returns the Starlette app of the MCP server. It refuses to build when the service is not running, or when there is **no auth** (it would serve data to anyone). It adds `BearerAuthMiddleware` to authenticate MCP requests. The optional discovery document is public. The transport only accepts a `Host` (and `Origin`) header that is loopback or listed in `setting.public_hosts`, see [Network architecture](#network-architecture). When `setting.resource` (the public URL of the MCP endpoint) is set, it also serves the OAuth protected resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource[/<path>]`, naming the issuer of `access` as the authorization server, and a 401 carries `WWW-Authenticate: Bearer resource_metadata="..."`. It refuses to build when `resource` is set without `access`. Behind Cloudflare Access leave `resource` unset, Cloudflare does both.
 4. **`stop()`** drops the server and closes the clients, but only those the host created. An injected client is never closed by the host.
 5. **`health()`** adds `nodes`, the name, whether it is reachable and the state of each node, to the base service health.
 
@@ -76,7 +76,7 @@ flowchart LR
         CD["cloudflared<br/>(tunnel connector)"]
         MCP["mcphost<br/>127.0.0.1:8801"]
         NODE["node<br/>127.0.0.1:8800"]
-        DATA[("data<br/>local/ or OSS")]
+        DATA[("data<br/>local files, OSS or S3")]
     end
 
     Phone["Phone app"] -.->|"you chat"| AI

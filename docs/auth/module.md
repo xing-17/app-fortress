@@ -5,7 +5,7 @@
 | 文件 | 内容 |
 |---|---|
 | `_service.py` | `BaseService`：服务生命周期状态机与日志 |
-| `auth.py` | `TokenAuth`、`Principal`、`AuthError`：静态 Bearer 令牌（派生式，不存储） |
+| `auth.py` | `TokenAuth`、`Principal`、`AuthError`：从 `services.yaml` 读取静态 Bearer 密钥并做常量时间比较 |
 | `oidc.py` | `OidcAuth`：验证 OIDC 提供方（Cloudflare Access 或其他）签发的 JWT（ChatGPT 的 OAuth 路径） |
 | `http.py` | `BearerAuthMiddleware`、`JsonResponse`：ASGI 认证中间件与统一 JSON 响应 |
 
@@ -58,7 +58,8 @@ Codex / VS Code ─────> mcphost 127.0.0.1:8801
  ├─ lifespan 或 public_paths（node 的 /health）→ 直接放行
  ├─ 配置了 access 且带 Cf-Access-Jwt-Assertion
  │     → 只按断言判定，失败直接 401，不回退 Bearer
- └─ 否则 → 要求 Authorization: Bearer <令牌>
+ ├─ 配置了 access 且 Bearer 值符合 JWT 格式 → 验证 JWT，失败不回退
+ └─ 否则 → 用静态 Bearer 密钥验证
  然后：
  ├─ 无 X-Fortress-Caller → 主体即验证出的 Principal
  └─ 有 X-Fortress-Caller
@@ -68,7 +69,7 @@ Codex / VS Code ─────> mcphost 127.0.0.1:8801
 通过后 principal 写入 request.state.principal
 ```
 
-失败响应永远是同一个：
+默认的认证失败响应如下。配置 `mcphost.resource` 时，响应头还会带上 `resource_metadata` 地址。
 
 ```
 401 {"error": "unauthorized"}
@@ -77,7 +78,7 @@ WWW-Authenticate: Bearer
 
 真正的原因（`missing`、`malformed`、`mismatch`、`delegation denied`、`access assertion <异常类名>`、`access identity not allowed` 等）只写入日志 `auth rejected`（带 `reason`、`path`、`client`），不返回给调用者。
 
-mcphost 的 `public_paths` 为空，所有路径都需要认证；node 只有 `/health` 公开。
+MCP 请求需要认证。配置 `mcphost.resource` 和 Access 后，Host 公开 OAuth 受保护资源元数据。Node 只有 `/health` 公开。
 
 ## 4. 生命周期
 
@@ -94,7 +95,7 @@ node:
   auth:
     tokens:
       mcphost: {token: &node_mcphost <密钥>, delegate: true}   # delegate：可以替别人（调用者）发请求
-      webhost: &node_webhost <密钥>
+webhost: {enabled: false}
 mcphost:
   auth:
     tokens:
@@ -115,7 +116,7 @@ mcphost:
 | 吊销 | 删除条目，重启 | 立即失效 |
 | 删除 ChatGPT 访问 | 在 Cloudflare Access 策略里删除邮箱；同时删顶层 `access.users` 中的条目并重启 | 两层都拒绝 |
 
-令牌不会过期。
+静态令牌没有内置到期时间。OIDC JWT 仍受有效期限制。
 
 ### 4.4 一次完整请求（ChatGPT）
 
@@ -169,11 +170,11 @@ mcphost 里 `McpHostService` 在 `setting.access` 存在时自动构造 `OidcAut
 
 | 现象 | 可能原因 | 查看 |
 |---|---|---|
-| 公网 401 且响应里有 OAuth 发现信息 | 请求在 Cloudflare 就被拦了：未登录或策略不通过 | Cloudflare Access 日志 |
+| 公网 401 且响应里有 OAuth 发现信息 | Cloudflare 或启用了 `resource` 的 MCPHost 发出认证挑战 | 核对响应头中的元数据地址和两侧日志 |
 | 公网 401 `{"error":"unauthorized"}` | mcphost 拒绝：断言无效、邮箱不在白名单、或令牌错误 | mcphost 日志 `auth rejected` 的 `reason` |
 | 421 或 403 | Host 或 Origin 不在 `public_hosts` | 检查 `public_hosts` 与隧道的 Public Hostname |
 | mcphost 启动报 "node rejected the token" | `mcphost.nodes[].token` 与 node 上 `mcphost` 条目的密钥不一致 | 两处改成同一个值（用 YAML 锚点），重启 |
-| 改了 `services.yaml` 没生效 | 重载失败，保留旧状态 | 日志 `auth reload failed` |
+| 改了 `services.yaml` 没生效 | 进程仍在使用启动时的配置 | 核对 `--setting-path` 并重启相关服务 |
 | 启动报 `token must be at least 32 characters` | 条目的密钥太短 | `fortress auth new` 生成新的 |
 | 断言验证报 `access keys unavailable` | 本机取不到 Cloudflare 公钥（失败即关闭，请求被拒） | 本机网络、团队域名 |
 

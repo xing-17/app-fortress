@@ -72,7 +72,7 @@ ChatGPT                         Cloudflare                      用户
 
 ## 6. 配置（`services.yaml`）
 
-团队与人员在顶层 `access` 只写一次，各 host 只写自己的 `audience`（每个 Access 应用的 AUD 不同）：
+团队与人员在顶层 `access` 只写一次，每个 Host 使用对应应用的 `audience`。下方只列认证字段，请将它们合并到已有的服务配置中，保留各自的 `nodes` 和服务令牌。
 
 ```yaml
 access:
@@ -86,25 +86,28 @@ mcphost:
   audience: <AUD 标签>                # 该应用的 AUD，至少 16 字符
 
 webhost:
+  public_hosts: [web.fortressfront.app]
   audience: <另一个应用的 AUD 标签>
 ```
 
 - 调用者名与令牌名同格式（`^[a-z0-9][a-z0-9-]{0,31}$`）。
 - 团队域名与 AUD 是公开标识，不是凭证。
 - 不用 Cloudflare 时，把 `team_domain` 换成 `issuer` 和 `jwks_url`（都必须是 https，`issuer` 与令牌里的 `iss` 逐字比较，包括结尾的斜杠），其余写法一样。`team_domain` 等价于 `issuer: https://<team_domain>` 加 `jwks_url: https://<team_domain>/cdn-cgi/access/certs`。JWT 除了 `Cf-Access-Jwt-Assertion` 头，也会从 `Authorization: Bearer` 读（见第 10 节）。
-- `access` 只在启动时读取，修改后需要重启 host（不像令牌那样热加载）。
-- host 未配置 `audience` 时，断言头被忽略，只走 Bearer。
+- Access 和静态令牌配置都在启动时读取，修改后重启相关服务。
+- MCPHost 未配置共享或独立 Access 时只校验静态 Bearer。WebHost 未配置 Access 时仅允许本机回环访问。
 - 也可以在 host 下写完整的 `access`（`team_domain`、`audience`、`users` 列表），但不能和 `audience` 同时写不同的值。
 
 ## 7. 与 Bearer 的关系
 
-| | Access 断言 | Bearer 令牌 |
+配置 Access 后，先校验断言头。没有断言时，形似 JWT 的 Bearer 按 OIDC 验证，失败后直接拒绝。其余 Bearer 值交给 MCPHost 的静态令牌验证器。
+
+| | Access 断言 | 静态 Bearer 令牌 |
 |---|---|---|
 | 谁用 | ChatGPT（经 Cloudflare） | Codex、VS Code（本机直连） |
-| 优先级 | 请求带断言头时唯一生效 | 无断言头时使用 |
+| 优先级 | 请求带断言头时唯一生效 | 无断言且未匹配 JWT 时使用 |
 | 身份来源 | 邮箱 → `users[].name` | 令牌名 |
 | 能否使用 `X-Fortress-Caller` | 不能（`delegation denied`） | 仅 `delegate: true` 的令牌 |
-| 是否热加载 | 否 | 是 |
+| 配置是否热加载 | 否 | 否 |
 
 ## 8. 使用与验证
 

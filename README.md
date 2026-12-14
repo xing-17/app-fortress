@@ -20,14 +20,14 @@ app/
   internal/         Infrastructure (logging, utilities, data models, ...)
 settings/           Setting files (system.yaml, services.yaml; gitignored)
 local/              Runtime data: .auth keys, .logs, vault, store, provision (gitignored)
-docs/               Design docs (auth / cluster / network / node)
+docs/               Design docs (auth / cluster / deploy / network / node)
 ```
 
 ## Setup
 
 ### 1. Environment
 
-Requires Python 3.11 (the highest version Aliyun supports) and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.11 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 make env       # install uv if missing, create/sync .venv (Python 3.11)
@@ -45,13 +45,14 @@ Optional extras:
 
 | extra | contents |
 |---|---|
+| `aws` | AWS Identity / S3 Vault / S3 Store / Lambda (boto3) |
 | `aliyun` | OSS / FC / Aliyun credentials (needed for OSS vault/store) |
 | `tushare` | Tushare data source |
 | `rba` | RBA data source |
 | `node` | Run the Node (duckdb, starlette, uvicorn, psutil) |
 | `mcphost` | Run the MCP Host (includes `node`) |
 | `webhost` | Run the Web Host (includes `node`) |
-| `dev` | Development and testing (pytest, ruff, moto, ...; includes `tushare`) |
+| `dev` | Development and testing (pytest, ruff, moto, ...; includes `tushare` and `aws`) |
 
 For example, to run every service: `uv sync --extra aliyun --extra rba --extra mcphost --extra webhost`.
 
@@ -66,7 +67,7 @@ The setting directory defaults to `settings/` (override with `--setting-path`). 
 ```yaml
 alias: Fortress
 node: snt                    # node name
-version: 0.6.6
+version: 0.7.0
 timezone: Australia/Sydney
 
 log:
@@ -74,7 +75,7 @@ log:
   level: DEBUG
   file_path: "./local/.logs/system"
 
-# Credentials (only needed for Aliyun OSS)
+# Optional OSS identity. Omit the identities block for local data.
 identities:
   - name: my_aliyun
     platform: aliyun
@@ -90,11 +91,11 @@ sources:
     timezone: Australia/Sydney
     vault:
       name: snt_local_abs
-      filesystem: local      # local or oss
+      filesystem: local      # local, oss or s3
       path: ./local/vault/source/abs/
     store:
       name: snt_local_abs
-      storesystem: file      # file or oss
+      storesystem: file      # file, oss or s3
       path: ./local/store/source/abs/
     log:
       name: snt_local_abs
@@ -106,10 +107,10 @@ Notes:
 
 - `provider: tushare` requires `key` (the Tushare token).
 - For OSS, use `filesystem: oss` / `storesystem: oss` and provide `identity`, `bucket`, `region`, `prefix`, `in_vpc`.
-- For AWS (install the `aws` extra), use an identity with `platform: aws` (`type: chain` for the boto3 credential chain, or `type: ak` with `access_key_id` / `secret_access_key` / optional `session_token`), then `filesystem: s3` / `storesystem: s3` with `identity`, `bucket`, `region`, `prefix` and optional `endpoint_url` for S3-compatible services. Computes use `platform: aws` / `runtime: lambda` with `function_name`, `region`, `qualifier`.
+- For AWS (install the `aws` extra), use an identity with `platform: aws` (`type: chain` for the boto3 credential chain, or `type: ak` with `access_key_id` / `secret_access_key` / optional `session_token`), then `filesystem: s3` / `storesystem: s3` with `identity`, `bucket`, `region`, `prefix` and optional `endpoint_url` for S3-compatible services. Computes use `platform: aws` / `runtime: lambda` with `function_name`, `region` and an optional `qualifier` (default `$LATEST`).
 - The top level also accepts standalone `identities` / `stores` / `vaults` / `computes` that sources can reference by name.
 
-**`settings/services.yaml`** (optional; needed for authentication or the hosts): one block per service: `machine` / `node` / `mcphost` / `webhost`.
+**`settings/services.yaml`** selects services and configures authentication. This example enables all three services. Replace the hostnames, email, audiences and secrets. Generate each distinct secret with `fortress auth new`.
 
 ```yaml
 access:                                   # Cloudflare Access team and people, shared by the hosts
@@ -126,13 +127,15 @@ node:
 mcphost:
   enabled: true
   port: 8801
+  public_hosts: [mcp.example.com]
   audience: <AUD of its Access application>
   auth: { tokens: { codex: <secret> } }
   nodes:
     - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_mcphost}
 webhost:
   enabled: true
-  port: 8803
+  port: 8802
+  public_hosts: [web.example.com]
   audience: <AUD of its own Access application>
   nodes:
     - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_webhost}
@@ -153,21 +156,28 @@ Rotate: replace the secret and restart. Revoke: remove the entry and restart. `s
 ### Start the services
 
 ```bash
-fortress start [--setting-path DIR]    # or `make start`
+fortress start --setting-path settings
 ```
 
-`fortress start` runs every service with `enabled: true` in `services.yaml` (all default to true; set `enabled: false` to skip one). The Node starts first and the hosts after its port is ready. If any process exits, all are stopped.
+`make start` uses the default `settings/` directory. Even a host-only deployment needs `system.yaml`. All three services default to enabled. For a node-only deployment, keep the node tokens and set these top-level entries in `services.yaml`.
+
+```yaml
+mcphost: {enabled: false}
+webhost: {enabled: false}
+```
+
+The launcher waits up to 30 seconds for the local node port before starting the enabled hosts. With the local node disabled, hosts connect directly to their configured nodes. If any child exits, the others stop. Machine sampling runs inside the node process.
 
 ### Node HTTP API
 
 Everything except `GET /health` requires `Authorization: Bearer <token>`.
 
 ```bash
-TOKEN=<the secret of an entry in node.auth.tokens>
+: "${TOKEN:?Set TOKEN to a node.auth.tokens secret}"
 
 curl localhost:8800/health
 curl -H "Authorization: Bearer $TOKEN" localhost:8800/internal/sources
-curl -H "Authorization: Bearer $TOKEN" localhost:8800/internal/datasets?source=snt_local_abs
+curl -H "Authorization: Bearer $TOKEN" "localhost:8800/internal/datasets?source=snt_local_abs"
 
 # Submit a dataset run (returns 202, then poll runs/{id})
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -209,7 +219,7 @@ handler(
 # -> {"ok": True, "results": [{"source": ..., "dataset": ..., "assetfiles": [...]}]}
 ```
 
-For batches use `app.entrypoint.run_datasets` with payload `{"items": [{"source", "dataset", "params"}, ...]}`.
+For batches use `app.entrypoint.run_datasets` with payload `{"items": [{"source": "snt_local_abs", "dataset": "labour_force_month", "params": {}}]}`.
 
 ### Available sources and datasets
 
@@ -239,3 +249,14 @@ make clean             # remove build artifacts and caches
 - [docs/auth/](docs/auth/): tokens and access control
 - [docs/cluster/architecture.md](docs/cluster/architecture.md): cluster architecture
 - [docs/network/cloudflare.md](docs/network/cloudflare.md): Cloudflare tunnel
+
+## Packaging and deployment
+
+`make build` builds a wheel, `make bundle` creates a Linux ZIP and `make image` builds a container image. The default target is x86_64. Include AWS explicitly and retain the sources and services you use when overriding the extras.
+
+```bash
+make bundle ARCH=x86_64 BUNDLE_EXTRAS="aws tushare"
+make image ARCH=aarch64 IMAGE_EXTRAS="aws tushare node mcphost webhost"
+```
+
+The image runs `fortress start --setting-path /opt/fortress/settings`. Mount the settings directory read-only at that path and grant the container user read access. See [EC2](docs/deploy/ec2.md), [mainland nodes](docs/deploy/mainland.md) and [node architecture](docs/node/architecture.md) (Chinese).

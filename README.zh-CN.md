@@ -20,14 +20,14 @@ app/
   internal/         基础设施（日志、工具、数据模型等）
 settings/           配置文件目录（system.yaml、services.yaml，已 gitignore）
 local/              运行时数据：.auth 密钥、.logs 日志、vault、store、provision（已 gitignore）
-docs/               设计文档（auth / cluster / network / node）
+docs/               设计文档（auth / cluster / deploy / network / node）
 ```
 
 ## Setup
 
 ### 1. 环境
 
-需要 Python 3.11（阿里云支持的最高版本）与 [uv](https://docs.astral.sh/uv/)。
+需要 Python 3.11与 [uv](https://docs.astral.sh/uv/)。
 
 ```bash
 make env       # 缺少 uv 时自动安装，创建/同步 .venv（Python 3.11）
@@ -45,13 +45,14 @@ uv sync --extra dev   # 或只装需要的 extra
 
 | extra | 内容 |
 |---|---|
+| `aws` | AWS Identity / S3 Vault / S3 Store / Lambda (boto3) |
 | `aliyun` | OSS / FC / 阿里云凭证（使用 OSS vault/store 时需要） |
 | `tushare` | Tushare 数据源 |
 | `rba` | RBA 数据源 |
 | `node` | 运行 Node（duckdb、starlette、uvicorn、psutil） |
 | `mcphost` | 运行 MCP Host（含 `node`） |
 | `webhost` | 运行 Web Host（含 `node`） |
-| `dev` | 开发与测试（pytest、ruff、moto 等，含 `tushare`） |
+| `dev` | 开发与测试（pytest、ruff、moto 等，含 `tushare` 和 `aws`） |
 
 例如运行完整服务：`uv sync --extra aliyun --extra rba --extra mcphost --extra webhost`。
 
@@ -66,7 +67,7 @@ uv sync --extra dev   # 或只装需要的 extra
 ```yaml
 alias: 伽蓝
 node: snt                    # 节点名
-version: 0.6.6
+version: 0.7.0
 timezone: Australia/Sydney
 
 log:
@@ -74,7 +75,7 @@ log:
   level: DEBUG
   file_path: "./local/.logs/system"
 
-# 凭证（仅使用阿里云 OSS 时需要）
+# 可选的 OSS 凭证示例。本地数据源可删除整个 identities 段。
 identities:
   - name: my_aliyun
     platform: aliyun
@@ -90,11 +91,11 @@ sources:
     timezone: Australia/Sydney
     vault:
       name: snt_local_abs
-      filesystem: local      # local 或 oss
+      filesystem: local      # local、oss 或 s3
       path: ./local/vault/source/abs/
     store:
       name: snt_local_abs
-      storesystem: file      # file 或 oss
+      storesystem: file      # file、oss 或 s3
       path: ./local/store/source/abs/
     log:
       name: snt_local_abs
@@ -106,10 +107,10 @@ sources:
 
 - `provider: tushare` 需要 `key`（Tushare token）。
 - 使用 OSS 时，vault/store 写 `filesystem: oss` / `storesystem: oss`，并提供 `identity`、`bucket`、`region`、`prefix`、`in_vpc`。
-- 使用 AWS 时（需安装 `aws` extra），identity 写 `platform: aws`（`type: chain` 走 boto3 凭证链，或 `type: ak` 并提供 `access_key_id` / `secret_access_key` / 可选 `session_token`），vault/store 写 `filesystem: s3` / `storesystem: s3`，并提供 `identity`、`bucket`、`region`、`prefix`，兼容 S3 的服务可加 `endpoint_url`；compute 写 `platform: aws` / `runtime: lambda`，并提供 `function_name`、`region`、`qualifier`。
+- 使用 AWS 时（需安装 `aws` extra），identity 写 `platform: aws`（`type: chain` 走 boto3 凭证链，或 `type: ak` 并提供 `access_key_id` / `secret_access_key` / 可选 `session_token`），vault/store 写 `filesystem: s3` / `storesystem: s3`，并提供 `identity`、`bucket`、`region`、`prefix`，兼容 S3 的服务可加 `endpoint_url`；compute 写 `platform: aws` / `runtime: lambda`，并提供 `function_name` 和 `region`。`qualifier` 默认为 `$LATEST`。
 - 顶层还支持 `identities` / `stores` / `vaults` / `computes` 独立声明，供 source 按名称引用。
 
-**`settings/services.yaml`**（可选，只跑 Node 以外的服务或要鉴权时需要）：按服务分块 `machine` / `node` / `mcphost` / `webhost`。
+**`settings/services.yaml`** 控制服务选择和认证。以下示例启用三个服务。替换域名、邮箱、AUD 和密钥，每个独立令牌用 `fortress auth new` 生成。
 
 ```yaml
 access:                                   # Cloudflare Access 的团队与允许的人，各 host 共用
@@ -126,13 +127,15 @@ node:
 mcphost:
   enabled: true
   port: 8801
+  public_hosts: [mcp.example.com]
   audience: <该 Access 应用的 AUD>
   auth: { tokens: { codex: <密钥> } }
   nodes:
     - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_mcphost}
 webhost:
   enabled: true
-  port: 8803
+  port: 8802
+  public_hosts: [web.example.com]
   audience: <另一个 Access 应用的 AUD>
   nodes:
     - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_webhost}
@@ -153,21 +156,28 @@ fortress auth new     # 打印一串随机密钥，写进 tokens
 ### 启动服务
 
 ```bash
-fortress start [--setting-path DIR]    # 或 `make start`
+fortress start --setting-path settings
 ```
 
-`fortress start` 启动 `services.yaml` 中所有 `enabled: true` 的服务（默认都是 true，不需要的写 `enabled: false`）。先启动 Node，端口就绪后再启动各 Host；任一进程退出则全部停止。
+`make start` 使用默认的 `settings/`。即使只跑 Host，也要提供 `system.yaml`。三个服务默认启用，省略配置块不会禁用服务。只跑 Node 时在 `services.yaml` 顶层添加以下两项，保留 Node 的令牌配置。
+
+```yaml
+mcphost: {enabled: false}
+webhost: {enabled: false}
+```
+
+启动器先等待本机 Node 监听端口（最多 30 秒），再启动启用的 Host。若 Node 已禁用，Host 直接连接配置的远端节点。任一子进程退出，其余进程也会停止。Machine 在 Node 进程内采样。
 
 ### Node HTTP 接口
 
 除 `GET /health` 外都需要 `Authorization: Bearer <token>`。
 
 ```bash
-TOKEN=<the secret of an entry in node.auth.tokens>
+: "${TOKEN:?Set TOKEN to a node.auth.tokens secret}"
 
 curl localhost:8800/health
 curl -H "Authorization: Bearer $TOKEN" localhost:8800/internal/sources
-curl -H "Authorization: Bearer $TOKEN" localhost:8800/internal/datasets?source=snt_local_abs
+curl -H "Authorization: Bearer $TOKEN" "localhost:8800/internal/datasets?source=snt_local_abs"
 
 # 提交一次数据集运行（返回 202，随后轮询 runs/{id}）
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -209,7 +219,7 @@ handler(
 # -> {"ok": True, "results": [{"source": ..., "dataset": ..., "assetfiles": [...]}]}
 ```
 
-批量运行用 `app.entrypoint.run_datasets`，payload 为 `{"items": [{"source", "dataset", "params"}, ...]}`。
+批量运行用 `app.entrypoint.run_datasets`，payload 为 `{"items": [{"source": "snt_local_abs", "dataset": "labour_force_month", "params": {}}]}`。
 
 ### 已有数据源与数据集
 
@@ -239,3 +249,14 @@ make clean             # 清理构建与缓存
 - [docs/auth/](docs/auth/)：令牌与访问控制
 - [docs/cluster/architecture.md](docs/cluster/architecture.md)：集群架构
 - [docs/network/cloudflare.md](docs/network/cloudflare.md)：Cloudflare 隧道
+
+## 打包与部署
+
+`make build` 生成 wheel，`make bundle` 生成 Linux ZIP，`make image` 构建容器镜像。默认目标是 x86_64。AWS 依赖需要显式加入，覆盖 extras 时保留实际使用的数据源和服务。
+
+```bash
+make bundle ARCH=x86_64 BUNDLE_EXTRAS="aws tushare"
+make image ARCH=aarch64 IMAGE_EXTRAS="aws tushare node mcphost webhost"
+```
+
+容器默认执行 `fortress start --setting-path /opt/fortress/settings`。运行时将配置目录只读挂载到该路径，确保容器用户能读取配置。详见 [EC2 部署](docs/deploy/ec2.md)、[大陆节点部署](docs/deploy/mainland.md) 和 [Node 架构](docs/node/architecture.md)。

@@ -73,7 +73,7 @@ node:
   auth:
     tokens:
       mcphost: {token: &node_mcphost <密钥>, delegate: true}
-      webhost: &node_webhost <密钥>
+webhost: {enabled: false}
 mcphost:
   auth:
     tokens:

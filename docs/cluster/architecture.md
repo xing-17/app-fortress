@@ -3,7 +3,7 @@
 一句话：**数据留在它所在的地方，问题和答案在网络上流动。**
 
 Fortress 不是把全球数据搬到一个中心库，而是在每块数据旁边放一个 **node**（数据节点），
-再在前面放若干个 **host**（协议适配器：mcphost、未来的 webhost），让任何
+再在前面放若干个 **host**（协议适配器：mcphost、webhost），让任何
 **接入者**（ChatGPT、Codex、VS Code、人）通过统一的契约问到数据。
 
 ## 1. 先说清楚：哪些已经有，哪些是蓝图
@@ -15,9 +15,9 @@ Fortress 不是把全球数据搬到一个中心库，而是在每块数据旁�
 | mcphost：把 node 暴露成 MCP 工具（list_datasets、get_schema、get_quality、query） | 已实现 | [service/mcphost](../../app/service/mcphost) |
 | 三层认证：Cloudflare Access、mcphost、node 各验各的 | 已实现 | [auth/module.md](../auth/module.md) |
 | 公网入口：Cloudflare Tunnel，只出不进 | 已实现 | [network/cloudflare.md](../network/cloudflare.md) |
-| mcphost 配置多个节点（`nodes` 列表，名字唯一） | 已实现，默认全部服务，`--node` 只服务指定的一个 | [service.py](../../app/service/mcphost/service/service.py) |
+| mcphost 配置多个节点（`nodes` 列表，名字唯一） | 已实现，启动时读取 `mcphost.nodes`，只服务一个节点时列表只填一项 | [service.py](../../app/service/mcphost/service/service.py) |
 | mcphost 同时路由 / 聚合多个节点 | 已实现：`list_nodes`、`list_datasets` 扇出，其余按数据集自动路由（见第 5.3 节） | [tools.py](../../app/service/mcphost/service/tools.py) |
-| webhost（人用的网页入口） | 骨架（`ServiceKind.WEBHOST`，node 上已预留 `webhost` 令牌），无逻辑 | [service/webhost](../../app/service/webhost) |
+| webhost（人用的网页入口） | 已实现，可浏览目录、提交运行和查询数据 | [service/webhost](../../app/service/webhost) |
 | 节点之间直接互相调用 | 刻意不做（见第 5.4、7 节） | - |
 
 下文凡是标注「设计」的部分，都是在已实现契约之上的延伸，不是现状。
@@ -48,9 +48,9 @@ flowchart TB
   end
   LOCAL["LocalNodeClient<br/>同进程，无 HTTP"] --> CORE
   MCP[mcphost] -->|HttpNodeClient| HTTP
-  WEB[webhost 设计] -->|HttpNodeClient| HTTP
+  WEB[webhost] -->|HttpNodeClient| HTTP
   CORE --> RES["app.resource<br/>Source / Vault / Store / Identity"]
-  DRA --> DATA[("本机文件 或 OSS 等对象存储")]
+  DRA --> DATA[("本地文件、OSS 或 S3")]
 ```
 
 要点：
@@ -74,7 +74,7 @@ sequenceDiagram
   participant CF as Cloudflare Access + Tunnel
   participant M as mcphost :8801
   participant N as node :8800
-  participant D as 数据 (OSS 或本机)
+  participant D as 数据 (本地、OSS 或 S3)
 
   C->>CF: HTTPS / + OAuth 访问令牌
   CF->>CF: 校验令牌与邮箱策略
@@ -111,7 +111,7 @@ flowchart LR
 
   subgraph Hosts[Host 层，无状态适配器]
     MCP[mcphost]
-    WEB["webhost (设计)"]
+    WEB["webhost"]
   end
 
   subgraph Nodes[Node 层，数据在这里]
@@ -145,9 +145,8 @@ flowchart LR
   拥有哪些 identities、sources、vaults、stores。
 - host 侧登记：`services.yaml` 的 `mcphost.nodes[]` 里写 `name`、`endpoint`、`token`，名字应
   与该节点自己的 `node` 一致，且在列表内唯一。
-- 接入一个新节点 = 在新机器上跑 `fortress start`（services.yaml 里只开 node），在 `nodes[]` 里加一条。不改代码。
-- 令牌隔离：每个 node 有自己的主密钥，host 持有的是**该 node 签发的令牌**。一个节点的主密钥
-  泄露，只影响这一个节点，不会波及别的节点。
+- 接入一个新节点 = 在新机器上跑 `fortress start`（services.yaml 里只开 node），在各 Host 的 `nodes[]` 里加一条并重启对应服务。
+- 为每个节点与 Host 的组合生成独立静态密钥。节点在 `node.auth.tokens` 中登记，Host 在自己的 `nodes[].token` 中引用。
 
 ### 5.3 mcphost 连接多个节点的方式
 
@@ -158,7 +157,9 @@ mcphost 在其上做「路由」：
 |---|---|
 | `list_nodes` | 列出所有节点，带 `reachable` 与各自的 source；掉线的节点 `reachable: false` 并附 `error` |
 | `list_datasets` | 并发扇出到所有节点，数据集带 `node` 字段合并，`nodes` 列出各节点是否应答；`node` 参数只问一个节点 |
-| `get_schema` / `get_quality` | 按数据集自动找到持有它的节点；同一数据集在多个节点上时要求传 `node`；结果带 `node` |
+| `list_logs` | 按 source 定位节点，重名时指定 `node` |
+| `list_machine_snapshots` | 按节点返回采样结果，可传 `node` 和 `hours` |
+| `get_schema` / `get_quality` / `list_runs` / `get_dataset_run` | 按数据集自动找到持有它的节点；同一数据集在多个节点上时要求传 `node`；结果带 `node` |
 | `query` | **必须落在一个节点上**：多节点时由 `node` 参数指定，节点内用原有的 `<source>.<dataset>` 命名 |
 
 几个刻意的取舍：
@@ -213,11 +214,11 @@ mcphost:
 
 | 接入者 | 经过 | 认证 | 当前状态 |
 |---|---|---|---|
-| ChatGPT（网页与手机） | Cloudflare Access + Tunnel -> mcphost | OAuth（Cloudflare 签发断言，mcphost 验证） | 已实现，端到端工具发现待验证 |
+| ChatGPT（网页与手机） | Cloudflare Access + Tunnel -> mcphost | OAuth（Cloudflare 签发断言，mcphost 验证） | 已实现，部署后用 `list_nodes` 和 `query` 验收 |
 | Codex | 本机直连 mcphost | 静态 Bearer（`codex` 令牌） | 已实现 |
 | VS Code | 本机直连 mcphost | 静态 Bearer | 已实现 |
 | 脚本、CLI、测试 | `LocalNodeClient` 同进程，或 `HttpNodeClient` | 进程内无需令牌 / Bearer | 已实现 |
-| 人（网页） | webhost -> node | webhost 令牌（node 上已预留，不可委托） | 骨架 |
+| 人（网页） | webhost -> node | 本机回环或 Access，访问 node 用独立的非委托令牌 | 已实现 |
 | 其他 MCP 客户端、未来的 agent | mcphost | Bearer 或 Access | 加一条令牌即可 |
 
 新增一类接入者的成本：
@@ -239,7 +240,7 @@ mcphost:
 所有人对所有节点只说一套话：`NodeClient`（一组固定的目录与查询方法）与四个 MCP 工具。窄腰的好处是两头都能
 独立演化：
 
-- 新 host（webhost、将来别的协议）只面对 `NodeClient`，不用关心数据在 OSS 还是本地。
+- WebHost 和新接入的协议适配器只面对 `NodeClient`，不用关心数据在本地、OSS 还是 S3。
 - 新节点只需实现同一契约，不用关心上面是 ChatGPT 还是人。
 - 加 M 种接入者与 N 个节点，成本是 M + N，而不是 M x N。
 
@@ -249,13 +250,14 @@ mcphost:
 |---|---|---|
 | Cloudflare | 谁能走到 mcphost（OAuth 登录 + 邮箱策略） | 仍被 mcphost 再验一次 |
 | mcphost | 断言签名、`iss`、`aud`、白名单邮箱，或 Bearer | 只拿到有限的 MCP 工具，不接触凭证 |
-| node | 只认 mcphost 的服务令牌 + 委托 | 数据凭证仍只在 node 本机 |
+| node | 校验静态令牌及可选的调用者委托 | 数据凭证仍只在 node 本机 |
 | 沙箱 | 单条 SELECT、范围锁定、配置锁死、资源上限 | 即使问题恶意，也只能读且只能读有限的量 |
 
-另外：公网入口只有隧道（本机主动外连，不开入站端口）；node 永远不监听公网；令牌由主密钥
-推导、不落盘，轮换和吊销热生效。
+在上述隧道部署中，Node 只监听回环地址。静态密钥保存在 `services.yaml`，轮换时同步更新两端并重启相关服务。
 
-### 7.4 身份贯穿全链路
+### 7.4 调用者身份与会话
+
+WebHost 使用独立的非委托令牌，控制台用户在同一节点共享该令牌对应的 DRA 会话。区分个人操作时查看 WebHost 日志。以下描述适用于开启委托的 MCPHost。
 
 ChatGPT 上是谁在问，一路变成 node 上的主体 `mcphost:xingxing`，每个调用者独占一个沙箱会话。
 审计不是事后拼凑，而是调用链的副产品。多节点下这点更重要：每个节点各自留审计，host 的日志把
@@ -269,8 +271,9 @@ node、采集、计算都是同一份 Fortress 代码，由 `system.yaml`（身�
 
 ### 7.6 失败被隔离
 
-host 是无状态的（没有数据，只有令牌与连接），可以随便重启和复制；节点相互独立，一个宕机不影响
-其他节点的数据；单条查询超时由节点自己中断并返回 408，而不是拖住 host。
+独立部署时，一个远端 Node 离线不影响其他节点的数据。MCPHost 启动时至少需要一个可用节点，WebHost 可以在所有节点离线时启动。单条查询超时由节点中断。
+
+同一个 `fortress start` 启动的进程共享生命周期，任一子进程退出会带停其余进程。如需单独重启，使用不同的配置目录和服务单元分别启动。
 
 ### 7.7 为什么不是别的方案
 
@@ -286,15 +289,16 @@ host 是无状态的（没有数据，只有令牌与连接），可以随便重
 
 | 项 | 说明 |
 |---|---|
-| webhost | 实现协议转换，复用 `NodeClient`；用独立令牌（不可委托）或沿用 Access 身份 |
 | 数据集级授权 | 目前任何通过认证的人能读节点上所有数据集；需要「调用者 -> 可见数据集」白名单 |
 | 云端凭证只读 | 节点使用的云端 identity 应收敛为只读权限 |
 | 失败告警 | 认证失败与节点不可达目前只有日志，没有告警和自动封禁 |
 
 ## 9. 相关文档
 
+- [Node 架构](../node/architecture.md) · [EC2 部署](../deploy/ec2.md) · [大陆节点部署](../deploy/mainland.md)
+
 - [auth/module.md](../auth/module.md)：认证体系总览与三层信任链
 - [auth/access(oauth).md](../auth/access(oauth).md)：ChatGPT 的 OAuth 如何工作
-- [auth/auth(token).md](../auth/auth(token).md)：Bearer 令牌的推导、轮换与吊销
+- [auth/auth(token).md](../auth/auth(token).md)：Bearer 令牌的生成、轮换与吊销
 - [network/cloudflare.md](../network/cloudflare.md)：如何把 service 安全地接入公网
 

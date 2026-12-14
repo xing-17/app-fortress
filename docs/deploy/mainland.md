@@ -37,9 +37,9 @@ flowchart LR
 ## 3. 大陆机器：部署 node
 
 ```bash
-# Python 3.11 及以上
-python3 -m venv .venv
-.venv/bin/pip install ".[node,aliyun]"     # 按数据源再加 tushare 等
+# 以服务用户在项目根目录运行，先按 EC2 文档安装 uv
+uv python install 3.11
+uv sync --frozen --python 3.11 --extra node --extra aliyun  # 按需追加 --extra tushare 或 --extra aws
 ```
 
 `settings/system.yaml`：同本机，`node` 名字记下来，EC2 侧要写成一致。数据在阿里云 OSS 时，identity 在这里配置，凭证只留在大陆机器上。
@@ -68,7 +68,7 @@ Wants=network-online.target
 User=fortress
 WorkingDirectory=/opt/fortress
 ExecStart=/opt/fortress/.venv/bin/fortress start --setting-path /opt/fortress/settings
-Restart=on-failure
+Restart=always
 RestartSec=5
 
 [Install]
@@ -143,6 +143,8 @@ EC2 的部署步骤同 [ec2.md](ec2.md)，区别：没有本地 node，`services
 `services.yaml`（EC2）：
 
 ```yaml
+node: {enabled: false}
+webhost: {enabled: false}
 access:
   team_domain: <team>.cloudflareaccess.com
   users:
@@ -160,7 +162,7 @@ mcphost:
 
 两台机器是两个文件，YAML 锚点用不了，同一个密钥要在两处各写一次。
 
-systemd 的 `ExecStart` 换成：
+即使只启用 MCP Host，也要提供 `settings/system.yaml`，可只写 `node: gateway`。服务选择来自 `services.yaml`，省略服务块会沿用启用状态。systemd 的 `[Service]` 中使用以下设置。
 
 ```ini
 ExecStart=/opt/fortress/.venv/bin/fortress start --setting-path /opt/fortress/settings
@@ -168,7 +170,7 @@ Restart=always
 RestartSec=10
 ```
 
-mcphost 启动时至少要有一个节点在线（会用令牌调用一次 node），隧道没通会启动失败，所以用 `Restart=always` 让它重试。EC2 上同时还有本地数据时，再在 `nodes` 里加一个本地 node 即可，见 [cluster/architecture.md](../cluster/architecture.md) 第 5.3.1 节。
+mcphost 启动时至少要有一个节点在线（会用令牌调用一次 node），隧道没通会启动失败，所以用 `Restart=always` 让它重试。EC2 上同时还有本地数据时，需重新启用本地 Node，配置令牌，并在 `mcphost.nodes` 里登记它，见 [cluster/architecture.md](../cluster/architecture.md) 第 5.3.1 节。
 
 Cloudflare 一侧的步骤（Tunnel、Access、Managed OAuth）与 [ec2.md](ec2.md) 的第 7 节相同。
 

@@ -97,7 +97,7 @@ flowchart TB
 |---|---|
 | 域名 | `fortressfront.app`（Active） |
 | Tunnel | 控制台托管，`cloudflared` 作为 macOS 服务运行 |
-| Public Hostname | `mcp.fortressfront.app` -> `http://127.0.0.1:8801`（mcphost）；`web.fortressfront.app` -> `http://127.0.0.1:8803`（webhost） |
+| Public Hostname | `mcp.fortressfront.app` -> `http://127.0.0.1:8801`（mcphost）；`web.fortressfront.app` -> `http://127.0.0.1:8803`（WebHost 示例显式设置 `webhost.port: 8803`，默认端口为 8802。隧道目标须与配置一致） |
 | Access 应用 | 每个主机名一个，Self-hosted，Destination 不填 Path（整个主机名），各有自己的 AUD |
 | Policy | Allow；Include 只放具体邮箱（与 `access.users` 一致）；One-time PIN 登录；Session 6 小时 |
 | Managed OAuth | 已开启；Allowed redirect URIs 为 ChatGPT 的回调地址 |

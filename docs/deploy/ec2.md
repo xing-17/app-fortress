@@ -1,6 +1,6 @@
 # 在海外 EC2 部署
 
-目的：把 node 和 mcphost 常驻在一台海外 EC2 上，经 Cloudflare Tunnel 对公网开放，让 ChatGPT、Claude 通过 OAuth 访问，不开放任何入站端口。
+目的：把 node 和 mcphost 常驻在一台海外 EC2 上，经 Cloudflare Tunnel 对公网开放，让 ChatGPT、Claude 通过 OAuth 访问，不开放应用入站端口。
 
 Cloudflare 一侧（域名、Tunnel、Access、Managed OAuth）的原理和控制台步骤见 [network/cloudflare.md](../network/cloudflare.md)，本文只写 EC2 上要做的事和与之不同的地方。
 
@@ -32,7 +32,7 @@ flowchart LR
 
 | 项目 | 建议 |
 |---|---|
-| 系统 | Ubuntu 24.04 LTS（自带 Python 3.12，项目要求 3.11 及以上） |
+| 系统 | Ubuntu 24.04 LTS（用 uv 安装 Python 3.11，系统自带的 3.12 不满足项目约束） |
 | 规格 | `t3.small` 起，查询引擎默认 `memory_limit_mb: 1024`，内存太小会被系统杀掉 |
 | 磁盘 | 按本地数据量定，只读云端数据时 20 GB 够用 |
 | 安全组入站 | 只开 22，来源限定为自己的 IP。不开 80、443、8800、8801 |
@@ -43,17 +43,20 @@ Region 选哪里都可以，选离数据源和自己近的。
 ## 4. 安装
 
 ```bash
-sudo apt update && sudo apt install -y python3-venv python3-pip git
+sudo apt update && sudo apt install -y git curl ca-certificates
 sudo useradd -r -m -d /opt/fortress -s /bin/bash fortress
 sudo -iu fortress
 
 # 把代码放到 /opt/fortress（git clone 或 rsync 都可以）
 cd /opt/fortress
-python3 -m venv .venv
-.venv/bin/pip install ".[mcphost,webhost]"
+# 以 fortress 用户安装 uv（已有 uv 时跳过第一行）
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv python install 3.11
+uv sync --frozen --python 3.11 --extra mcphost --extra webhost
 ```
 
-extras 按需追加：用阿里云 OSS 加 `aliyun`，用 tushare 加 `tushare`，如 `".[aliyun,tushare,mcphost,webhost]"`。不用网页控制台可以去掉 `webhost`。
+按实际配置追加 `--extra aliyun`、`--extra aws`、`--extra tushare` 或 `--extra rba`。后续升级保持相同的 extras。只跑 MCP Host 时可省略 WebHost 依赖，并在配置中禁用 Node 和 WebHost。
 
 ## 5. 配置文件
 
@@ -78,7 +81,9 @@ access:
     xingxing: me@example.com
     family-1: family@example.com
 
+webhost: {enabled: false}
 node:
+  enabled: true
   auth:
     tokens:
       # 密钥用 `fortress auth new` 生成
@@ -94,7 +99,7 @@ mcphost:
 - `public_hosts` 不配会返回 421 或 403。
 - `audience` 在 Access 应用概览页，是公开标识，不是密钥。
 - 同一个文件内用 YAML 锚点（`&` 和 `*`）让 node 和 mcphost 共用一个密钥，写一次即可。
-- 用网页控制台时，再加 `node.auth.tokens.webhost` 和 `webhost.public_hosts`、`webhost.audience`，见 [auth/module.md](../auth/module.md)。网页控制台要另一个主机名（如 `web.example.com` -> `http://127.0.0.1:8802`）和另一个 Access 应用，AUD 与 mcphost 不同。
+- 用网页控制台时，把上面的 `webhost` 块改为 `enabled: true`，配置 `webhost.nodes`、`node.auth.tokens.webhost`、 `webhost.public_hosts`、`webhost.audience`，见 [auth/module.md](../auth/module.md)。网页控制台要另一个主机名（如 `web.example.com` -> `http://127.0.0.1:8802`）和另一个 Access 应用，AUD 与 mcphost 不同。
 
 ## 6. 用 systemd 常驻
 
@@ -110,7 +115,7 @@ Wants=network-online.target
 User=fortress
 WorkingDirectory=/opt/fortress
 ExecStart=/opt/fortress/.venv/bin/fortress start --setting-path /opt/fortress/settings
-Restart=on-failure
+Restart=always
 RestartSec=5
 
 [Install]
@@ -125,7 +130,7 @@ sudo systemctl enable --now fortress
 journalctl -u fortress -f
 ```
 
-`fortress start` 先起 node，等端口通了再起 mcphost，任何一个进程退出就全部停止，由 systemd 重启。
+`fortress start` 先等待 Node 端口就绪，再启动 Host。任一子进程退出会带停其余进程。启动器只汇总正退出码，子进程因信号退出时可能返回 0，因此常驻示例使用 `Restart=always`。
 
 ## 7. 安装 cloudflared
 
@@ -154,8 +159,8 @@ curl -s http://127.0.0.1:8800/health
 # 任意机器：应由 Cloudflare 返回 401，并带 OAuth 发现信息
 curl -i https://mcp.example.com/
 
-# Cloudflare 提供的资源元数据，应返回 200，authorization_servers 是团队域名
-curl -s https://mcp.example.com/.well-known/oauth-protected-resource
+# 从上一步 WWW-Authenticate 中复制 resource_metadata 地址，检查 authorization_servers
+curl -s "${METADATA_URL:?Set METADATA_URL from the challenge}"
 ```
 
 不要配置 `mcphost.resource`：它是不用 Cloudflare 时 mcphost 自己提供发现文档用的，这里由 Cloudflare 提供。
@@ -166,7 +171,9 @@ curl -s https://mcp.example.com/.well-known/oauth-protected-resource
 
 ```bash
 sudo -iu fortress
-cd /opt/fortress && git pull && .venv/bin/pip install ".[mcphost,webhost]"
+export PATH="$HOME/.local/bin:$PATH"
+# 追加与首次安装相同的平台和数据源 extras
+cd /opt/fortress && git pull --ff-only && uv sync --frozen --python 3.11 --extra mcphost --extra webhost
 exit
 sudo systemctl restart fortress
 ```
