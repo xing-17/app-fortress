@@ -244,7 +244,11 @@ aliyun = [
     { name = "alibabacloud-oss-v2" },
     { name = "alibabacloud-tea-openapi" },
 ]
+aws = [
+    { name = "boto3" },
+]
 dev = [
+    { name = "boto3" },
     { name = "httpx" },
     { name = "moto", extra = ["server"] },
     { name = "pandas" },
@@ -293,10 +297,12 @@ requires-dist = [
     { name = "alibabacloud-fc20230330", marker = "extra == 'aliyun'" },
     { name = "alibabacloud-oss-v2", marker = "extra == 'aliyun'" },
     { name = "alibabacloud-tea-openapi", marker = "extra == 'aliyun'" },
+    { name = "app-fortress", extras = ["aws"], marker = "extra == 'dev'" },
     { name = "app-fortress", extras = ["machine"], marker = "extra == 'node'" },
     { name = "app-fortress", extras = ["node"], marker = "extra == 'mcphost'" },
     { name = "app-fortress", extras = ["node"], marker = "extra == 'webhost'" },
     { name = "app-fortress", extras = ["tushare"], marker = "extra == 'dev'" },
+    { name = "boto3", marker = "extra == 'aws'" },
     { name = "duckdb", marker = "extra == 'node'" },
     { name = "httpx", marker = "extra == 'dev'" },
     { name = "httpx", marker = "extra == 'mcphost'" },
@@ -322,7 +328,7 @@ requires-dist = [
     { name = "tushare", marker = "extra == 'tushare'" },
     { name = "uvicorn", marker = "extra == 'node'" },
 ]
-provides-extras = ["tushare", "rba", "aliyun", "dev", "machine", "node", "mcphost", "webhost"]
+provides-extras = ["tushare", "rba", "aliyun", "aws", "dev", "machine", "node", "mcphost", "webhost"]
 
 [[package]]
 name = "apscheduler"

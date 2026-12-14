@@ -106,6 +106,7 @@ sources:
 
 - `provider: tushare` 需要 `key`（Tushare token）。
 - 使用 OSS 时，vault/store 写 `filesystem: oss` / `storesystem: oss`，并提供 `identity`、`bucket`、`region`、`prefix`、`in_vpc`。
+- 使用 AWS 时（需安装 `aws` extra），identity 写 `platform: aws`（`type: chain` 走 boto3 凭证链，或 `type: ak` 并提供 `access_key_id` / `secret_access_key` / 可选 `session_token`），vault/store 写 `filesystem: s3` / `storesystem: s3`，并提供 `identity`、`bucket`、`region`、`prefix`，兼容 S3 的服务可加 `endpoint_url`；compute 写 `platform: aws` / `runtime: lambda`，并提供 `function_name`、`region`、`qualifier`。
 - 顶层还支持 `identities` / `stores` / `vaults` / `computes` 独立声明，供 source 按名称引用。
 
 **`settings/services.yaml`**（可选，只跑 Node 以外的服务或要鉴权时需要）：按服务分块 `machine` / `node` / `mcphost` / `webhost`。

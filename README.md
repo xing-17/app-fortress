@@ -106,6 +106,7 @@ Notes:
 
 - `provider: tushare` requires `key` (the Tushare token).
 - For OSS, use `filesystem: oss` / `storesystem: oss` and provide `identity`, `bucket`, `region`, `prefix`, `in_vpc`.
+- For AWS (install the `aws` extra), use an identity with `platform: aws` (`type: chain` for the boto3 credential chain, or `type: ak` with `access_key_id` / `secret_access_key` / optional `session_token`), then `filesystem: s3` / `storesystem: s3` with `identity`, `bucket`, `region`, `prefix` and optional `endpoint_url` for S3-compatible services. Computes use `platform: aws` / `runtime: lambda` with `function_name`, `region`, `qualifier`.
 - The top level also accepts standalone `identities` / `stores` / `vaults` / `computes` that sources can reference by name.
 
 **`settings/services.yaml`** (optional; needed for authentication or the hosts): one block per service: `machine` / `node` / `mcphost` / `webhost`.

@@ -1,0 +1,4 @@
+# Allow-list: settings/ and local/ carry secrets and must never enter the build context
+*
+!dist/*.whl
+!build/requirements.image.txt

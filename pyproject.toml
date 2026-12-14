@@ -32,8 +32,10 @@ aliyun = [
     "alibabacloud-tea-openapi",
     "alibabacloud-credentials>=1.0,<2"
 ]
+aws = ["boto3"]
 dev = [
     "app-fortress[tushare]",
+    "app-fortress[aws]",
     "pandas",
     "pytest",
     "pytest-benchmark",
@@ -74,7 +76,7 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["app*"]
-exclude = ["logs*", "tests*"]
+exclude = ["logs*", "tests*", "*.tests", "*.tests.*"]
 
 [tool.setuptools.package-data]
 "app.service.webhost.service" = ["templates/*.html", "static/*", "logo/*"]

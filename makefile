@@ -5,6 +5,24 @@ APP_VERS := $(shell grep '^version' pyproject.toml | head -1 | cut -d '"' -f2)
 APP_PATH := $(abspath .)
 TAG := [$(APP_NAME)@$(APP_ALIAS)]
 
+# ==== Packaging ====
+# ARCH: x86_64 | aarch64, the target runtime (not this machine)
+ARCH ?= x86_64
+# glibc floor of the target: numpy/pyarrow wheels need 2_28, older runtimes (AL2, glibc 2.26) can't load them
+MANYLINUX ?= manylinux_2_28
+BUNDLE_EXTRAS ?= aliyun tushare rba
+IMAGE_EXTRAS ?= aliyun tushare rba node mcphost webhost
+IMAGE ?= $(APP_NAME)
+DOCKER_PLATFORM := linux/$(if $(filter aarch64,$(ARCH)),arm64,amd64)
+
+.PHONY: build bundle image
+
+# $(call export_requirements,<extras>,<out>)
+define export_requirements
+@mkdir -p build
+@uv export --frozen --no-hashes --no-emit-project $(foreach e,$(1),--extra $(e)) -o $(2) >/dev/null
+endef
+
 # ==== Python environment ====
 env:
 	@echo "$(TAG) syncing .venv (pyproject.toml + uv.lock) ..."
@@ -52,3 +70,28 @@ start:
 	@echo "$(TAG) starting node ..."
 	@uv run fortress up
 	@echo "$(TAG) node started ✅ "
+
+# ==== Packaging ====
+build:
+	@rm -rf dist build *.egg-info
+	@uv build --wheel --out-dir dist
+	@echo "$(TAG) wheel built: $$(ls dist/*.whl) ✅ "
+
+# Zip for FC / Lambda / Glue: locked deps resolved for the target platform + the wheel
+bundle: build
+	@rm -rf build/bundle
+	$(call export_requirements,$(BUNDLE_EXTRAS),build/requirements.bundle.txt)
+	@uv pip install --quiet --target build/bundle --python-version 3.11 --python-platform $(ARCH)-$(MANYLINUX) \
+		--no-deps -r build/requirements.bundle.txt dist/*.whl
+	@# sdist-only packages (alibabacloud-tea) are built here, so refuse anything compiled for this machine
+	@if find build/bundle \( -name "*darwin*" -o -name "*.dylib" \) | grep -q .; then \
+		echo "$(TAG) bundle has native code built for macOS, pin a wheel for it" >&2; exit 1; fi
+	@find build/bundle -type d -name "__pycache__" -exec rm -rf {} +
+	@rm -f build/$(APP_NAME)-$(APP_VERS)-$(ARCH).zip
+	@cd build/bundle && zip -qr ../$(APP_NAME)-$(APP_VERS)-$(ARCH).zip .
+	@echo "$(TAG) bundle: build/$(APP_NAME)-$(APP_VERS)-$(ARCH).zip, $$(du -sh build/bundle | cut -f1) unpacked (extras: $(BUNDLE_EXTRAS)) ✅ "
+
+image: build
+	$(call export_requirements,$(IMAGE_EXTRAS),build/requirements.image.txt)
+	@docker build --platform $(DOCKER_PLATFORM) -t $(IMAGE):$(APP_VERS) -t $(IMAGE):latest .
+	@echo "$(TAG) image: $(IMAGE):$(APP_VERS) $(DOCKER_PLATFORM) (extras: $(IMAGE_EXTRAS)) ✅ "
