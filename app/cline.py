@@ -7,6 +7,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from app.setting.service import McpHostServiceSetting, NodeServiceSetting, WebHostServiceSetting
 
+# Start order of `fortress up`: hosts come after the node they front
+_SERVICES = ("node", "mcphost", "webhost")
+
 
 def _load_node_setting(args: argparse.Namespace) -> NodeServiceSetting:
     # Imported here so `--help` does not load the resource layer
@@ -132,6 +135,17 @@ def _webhost_start(args: argparse.Namespace) -> int:
 # --------------------------------------------------
 
 
+def _selected_services(args: argparse.Namespace) -> list[str]:
+    from app.resource._global.setting import GlobalSetting
+
+    # `--only` overrides the `enabled` flags of services.yaml
+    if args.only:
+        return [_s for _s in _SERVICES if _s in args.only]
+    GlobalSetting.load(args.setting_path)
+    _services = GlobalSetting.get_services()
+    return [_s for _s in _SERVICES if getattr(_services, _s).enabled]
+
+
 def _up(args: argparse.Namespace) -> int:
     import signal
     import socket
@@ -160,15 +174,22 @@ def _up(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
 
-    _node_setting = _load_node_setting(args)
-    _procs.append(subprocess.Popen([*_base, "node", "start", *_common]))
-    if not _wait_port(_node_setting.host, _node_setting.port):
-        _stop()
-        print("node did not come up", file=sys.stderr)
+    _names = _selected_services(args)
+    if not _names:
+        print("no service to start, enable one in services.yaml or pass --only", file=sys.stderr)
         return 1
-    _procs.append(subprocess.Popen([*_base, "mcphost", "start", *_common]))
-    if _load_webhost_setting(args).enabled:
-        _procs.append(subprocess.Popen([*_base, "webhost", "start", *_common]))
+
+    # Hosts reach the node over HTTP, so a local node has to be listening first
+    if "node" in _names:
+        _node_setting = _load_node_setting(args)
+        _procs.append(subprocess.Popen([*_base, "node", "start", *_common]))
+        if not _wait_port(_node_setting.host, _node_setting.port):
+            _stop()
+            print("node did not come up", file=sys.stderr)
+            return 1
+    for _name in _names:
+        if _name != "node":
+            _procs.append(subprocess.Popen([*_base, _name, "start", *_common]))
 
     # 任何一个退出就带停另一个
     while all(_p.poll() is None for _p in _procs):
@@ -318,6 +339,13 @@ def _build_cline() -> argparse.ArgumentParser:
         "up",
         parents=[_common],
         help="start all services together",
+    )
+    _up_cmd.add_argument(
+        "--only",
+        nargs="+",
+        choices=_SERVICES,
+        default=None,
+        help="start just these services, default the ones enabled in services.yaml",
     )
     _up_cmd.set_defaults(handler=_up)
 
