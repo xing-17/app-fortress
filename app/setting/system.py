@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.internal.abstract.setting import IAbstractSetting
 from app.setting._compute import UnionComputeSetting
+from app.setting._derive import derive_source_locations, derive_source_log
 from app.setting._identity import UnionIdentitySetting
 from app.setting._log import LogSetting
 from app.setting._source import UnionSourceSetting
@@ -94,3 +95,33 @@ class SystemSetting(IAbstractSetting):
         default_factory=list,
         description="[Optional] System compute configurations",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_source_locations(cls, data):
+        if isinstance(data, dict) and isinstance(data.get("sources"), list):
+            _sources = []
+            for _s in data["sources"]:
+                _sources.append(derive_source_locations(_s))
+
+            data = {
+                **data,
+                "sources": _sources,
+            }
+        return data
+
+    @model_validator(mode="after")
+    def _derive_source_logs(self):
+        for _source in self.sources:
+            _log = derive_source_log(
+                system_log=self.log,
+                name=_source.name,
+                timezone=_source.timezone,
+            )
+            # An exported setting carries the derived log,
+            # so the same value is fine
+            if _source.log is not None and _source.log != _log:
+                _msg = f"source '{_source.name}': log is derived from the system log, remove it"
+                raise ValueError(_msg)
+            object.__setattr__(_source, "log", _log)
+        return self
