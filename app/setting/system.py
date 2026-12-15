@@ -34,9 +34,6 @@ class SystemSetting(IAbstractSetting):
 
     Attributes:
         name (str): System name
-        alias (str): System alias
-        version (str): System version
-        timezone (str | None): System timezone
         log (LogSetting): System log configuration, defaults to SystemLogSetting
         identities (list[UnionIdentitySetting]): System identity configurations
         stores (list[UnionStoreSetting]): System metadata store configurations
@@ -51,23 +48,9 @@ class SystemSetting(IAbstractSetting):
         default="fortress",
         description="[Optional] System name",
     )
-    alias: str = Field(
-        default="伽蓝",
-        description="[Optional] System alias",
-    )
     node: str = Field(
         default="centre",
         description="[Optional] System node name",
-    )
-
-    # System-level configuration attributes
-    version: str = Field(
-        default="0.0.1",
-        description="[Optional] System version",
-    )
-    timezone: str | None = Field(
-        default=None,
-        description="[Optional] System timezone",
     )
 
     # Nested attributes

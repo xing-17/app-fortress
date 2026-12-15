@@ -65,10 +65,7 @@ The setting directory defaults to `settings/` (override with `--setting-path`). 
 **`settings/system.yaml`** (required): node info and resource definitions.
 
 ```yaml
-alias: Fortress
 node: snt                    # node name
-version: 0.7.0
-timezone: Australia/Sydney
 
 log:
   name: system

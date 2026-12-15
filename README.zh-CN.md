@@ -65,10 +65,7 @@ uv sync --extra dev   # 或只装需要的 extra
 **`settings/system.yaml`**（必需）：节点基本信息与资源定义。
 
 ```yaml
-alias: 伽蓝
 node: snt                    # 节点名
-version: 0.7.0
-timezone: Australia/Sydney
 
 log:
   name: system

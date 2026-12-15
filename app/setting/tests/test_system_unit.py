@@ -36,8 +36,6 @@ class TestSystemSetting:
     def test_defaults(self):
         _s = SystemSetting()
         assert _s.name == "fortress"
-        assert _s.version == "0.0.1"
-        assert _s.timezone is None
         assert isinstance(_s.log, SystemLogSetting)
         assert _s.log.name == "system"
         assert _s.identities == []
@@ -86,21 +84,20 @@ class TestSystemSetting:
 
     def test_from_yaml(self, tmp_path):
         _f = tmp_path / "system.yaml"
-        _f.write_text("version: 1.2.3\nstores:\n  - name: s\n    storesystem: file\n", encoding="utf-8")
+        _f.write_text("stores:\n  - name: s\n    storesystem: file\n", encoding="utf-8")
         _s = SystemSetting.from_yaml(_f)
-        assert _s.version == "1.2.3"
         assert _s.stores[0].name == "s"
 
     def test_from_yaml_expands_env(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("FT_VERSION", "9.9.9")
+        monkeypatch.setenv("FT_NAME", "fort")
         _f = tmp_path / "system.yaml"
-        _f.write_text("version: v${FT_VERSION}\n", encoding="utf-8")
-        assert SystemSetting.from_yaml(_f).version == "v9.9.9"
+        _f.write_text("name: x-${FT_NAME}\n", encoding="utf-8")
+        assert SystemSetting.from_yaml(_f).name == "x-fort"
 
     def test_from_yaml_unset_env_names_variable(self, tmp_path, monkeypatch):
         monkeypatch.delenv("FT_MISSING", raising=False)
         _f = tmp_path / "system.yaml"
-        _f.write_text("version: ${FT_MISSING}\n", encoding="utf-8")
+        _f.write_text("name: ${FT_MISSING}\n", encoding="utf-8")
         with pytest.raises(ValueError, match="system.yaml: environment variable FT_MISSING is not set"):
             SystemSetting.from_yaml(_f)
 
@@ -120,4 +117,4 @@ class TestSystemSetting:
 
     def test_describe_is_sorted_json(self):
         _text = SystemSetting().describe()
-        assert _text.index('"alias"') < _text.index('"name"')
+        assert _text.index('"log"') < _text.index('"name"')
