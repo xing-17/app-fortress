@@ -81,9 +81,14 @@ def _serve_process(name: str, setting_path: str | None) -> None:
 
 def _start(args: argparse.Namespace) -> int:
     import multiprocessing
+    import os
     import signal
     import socket
     import time
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        print("refusing to start as root, run as a normal user (the service user)", file=sys.stderr)
+        return 1
 
     from app.resource._global.setting import GlobalSetting
 

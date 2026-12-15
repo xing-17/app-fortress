@@ -10,12 +10,12 @@ TAG := [$(APP_NAME)@$(APP_ALIAS)]
 ARCH ?= x86_64
 # glibc floor of the target: numpy/pyarrow wheels need 2_28, older runtimes (AL2, glibc 2.26) can't load them
 MANYLINUX ?= manylinux_2_28
-BUNDLE_EXTRAS ?= aliyun tushare rba
-IMAGE_EXTRAS ?= aliyun tushare rba node mcphost webhost
+BUNDLE_EXTRAS ?= aliyun aws tushare rba
+IMAGE_EXTRAS ?= aliyun aws tushare rba node mcphost webhost
 IMAGE ?= $(APP_NAME)
 DOCKER_PLATFORM := linux/$(if $(filter aarch64,$(ARCH)),arm64,amd64)
 
-.PHONY: build bundle image
+.PHONY: build bundle image up setup restart status logs
 
 # $(call export_requirements,<extras>,<out>)
 define export_requirements
@@ -66,10 +66,26 @@ lint:
 	@uv run ruff check .
 	@echo "$(TAG) 'library' lint checked ✅"
 
-start:
-	@echo "$(TAG) starting node ..."
+# ==== Run ====
+# up runs in the foreground as yourself; the always-on service is setup / restart / status / logs
+up:
+	@[ "$$(id -u)" -ne 0 ] || { echo "$(TAG) refusing to run as root, run 'make up' as a normal user" >&2; exit 1; }
+	@echo "$(TAG) starting services ..."
 	@uv run fortress start
-	@echo "$(TAG) node started ✅ "
+
+# ==== Service on a Linux machine (systemd); setup and restart need root ====
+# Env for setup: EXTRAS (uv extras, default all but dev), CLOUDFLARED_TOKEN (skips cloudflared when unset)
+setup:
+	@bash deploy/setup.sh
+
+restart:
+	@bash deploy/restart.sh
+
+status:
+	@bash deploy/status.sh
+
+logs:
+	@journalctl -u fortress -f
 
 # ==== Packaging ====
 build:

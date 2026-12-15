@@ -120,10 +120,7 @@ node:
   enabled: true
   host: 127.0.0.1
   port: 8800
-  auth:
-    tokens:                               # `fortress auth new` makes a secret
-      mcphost: {token: &node_mcphost <secret>, delegate: true}
-      webhost: &node_webhost <secret>
+  secret: <secret>                        # `fortress auth new`, the host tokens of this node are derived from it
 mcphost:
   enabled: true
   port: 8801
@@ -131,15 +128,17 @@ mcphost:
   audience: <AUD of its Access application>
   auth: { tokens: { codex: <secret> } }
   nodes:
-    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_mcphost}
+    - {name: snt, endpoint: "http://127.0.0.1:8800", secret: <same secret as the node>}
 webhost:
   enabled: true
   port: 8802
   public_hosts: [web.example.com]
   audience: <AUD of its own Access application>
   nodes:
-    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_webhost}
+    - {name: snt, endpoint: "http://127.0.0.1:8800", secret: <same secret as the node>}
 ```
+
+Use a different `secret` for every node. `mcphost` and `webhost` get different tokens from it. To write the host tokens by hand instead, put `auth.tokens` on the node and `token` on `nodes[]`.
 
 ### 4. Create tokens
 
@@ -159,7 +158,7 @@ Rotate: replace the secret and restart. Revoke: remove the entry and restart. `s
 fortress start --setting-path settings
 ```
 
-`make start` uses the default `settings/` directory. Even a host-only deployment needs `system.yaml`. All three services default to enabled. For a node-only deployment, keep the node tokens and set these top-level entries in `services.yaml`.
+`make up` uses the default `settings/` directory. Even a host-only deployment needs `system.yaml`. All three services default to enabled. For a node-only deployment, keep the node tokens and set these top-level entries in `services.yaml`.
 
 ```yaml
 mcphost: {enabled: false}

@@ -120,10 +120,7 @@ node:
   enabled: true
   host: 127.0.0.1
   port: 8800
-  auth:
-    tokens:                               # `fortress auth new` 生成密钥
-      mcphost: {token: &node_mcphost <密钥>, delegate: true}
-      webhost: &node_webhost <密钥>
+  secret: <密钥>                          # `fortress auth new` 生成，该 node 的 host 令牌由它派生
 mcphost:
   enabled: true
   port: 8801
@@ -131,15 +128,17 @@ mcphost:
   audience: <该 Access 应用的 AUD>
   auth: { tokens: { codex: <密钥> } }
   nodes:
-    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_mcphost}
+    - {name: snt, endpoint: "http://127.0.0.1:8800", secret: <与 node 相同的密钥>}
 webhost:
   enabled: true
   port: 8802
   public_hosts: [web.example.com]
   audience: <另一个 Access 应用的 AUD>
   nodes:
-    - {name: snt, endpoint: "http://127.0.0.1:8800", token: *node_webhost}
+    - {name: snt, endpoint: "http://127.0.0.1:8800", secret: <与 node 相同的密钥>}
 ```
+
+每个 node 用不同的 `secret`；`mcphost` 与 `webhost` 由它派生出各自不同的令牌。想手写 host 令牌，就在 node 写 `auth.tokens`、在 `nodes[]` 写 `token`。
 
 ### 4. 生成令牌
 
@@ -159,7 +158,7 @@ fortress auth new     # 打印一串随机密钥，写进 tokens
 fortress start --setting-path settings
 ```
 
-`make start` 使用默认的 `settings/`。即使只跑 Host，也要提供 `system.yaml`。三个服务默认启用，省略配置块不会禁用服务。只跑 Node 时在 `services.yaml` 顶层添加以下两项，保留 Node 的令牌配置。
+`make up` 使用默认的 `settings/`。即使只跑 Host，也要提供 `system.yaml`。三个服务默认启用，省略配置块不会禁用服务。只跑 Node 时在 `services.yaml` 顶层添加以下两项，保留 Node 的令牌配置。
 
 ```yaml
 mcphost: {enabled: false}

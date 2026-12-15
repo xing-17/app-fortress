@@ -60,7 +60,22 @@ mcphost 用户令牌（mcphost.auth）          node 服务令牌（node.auth）
    例：codex                                 例：mcphost（delegate: true）、webhost
 ```
 
-node 的 `mcphost` 令牌的密钥同时写在 `mcphost.nodes[].token`（`SecretStr`，repr 与导出不显示）；同一个 `services.yaml` 里用 YAML 锚点只写一次（`&node_mcphost` 与 `*node_mcphost`）。mcphost 启动时会调用一次 node 的 `list_sources` 来证明令牌有效（`/health` 不要令牌，不能证明）。
+推荐只给每个 node 一个密钥（`node.secret`），host 的令牌由它派生：node 和 host 各写同一个值（`mcphost.nodes[].secret`），不用再写 `tokens` 和 YAML 锚点。
+
+- 派生：`HMAC-SHA256(secret, "fortress:v1:host:<服务名>")` 的十六进制，`mcphost` 与 `webhost` 各得到不同的令牌；node 自动加上这两个条目，`mcphost` 带 `delegate`。
+- node.auth.tokens 里已有同名条目时以它为准；host 的 `nodes[].token` 不为空时以它为准。
+- 每个 node 用不同的密钥，这样一个 node 泄露不影响另一个。换密钥会让该 node 的所有 host 令牌同时失效，重启该 node 和它的 host。
+- `fortress auth new` 生成密钥，至少 32 字符。
+
+```yaml
+node:
+  secret: <密钥>
+mcphost:
+  nodes:
+    - {name: snt, endpoint: "http://127.0.0.1:8800", secret: <同一个密钥>}
+```
+
+也可以不派生，手写令牌：node 的 `mcphost` 令牌的密钥同时写在 `mcphost.nodes[].token`（`SecretStr`，repr 与导出不显示）；同一个 `services.yaml` 里用 YAML 锚点只写一次（`&node_mcphost` 与 `*node_mcphost`）。mcphost 启动时会调用一次 node 的 `list_sources` 来证明令牌有效（`/health` 不要令牌，不能证明）。
 
 ## 7. 命令与用法
 

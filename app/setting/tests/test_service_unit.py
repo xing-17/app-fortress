@@ -256,6 +256,55 @@ class TestNodeEndpointToken:
         assert "abc123" not in str(_s.export())
 
 
+_SECRET = "s" * 40
+
+
+class TestNodeSecret:
+    def _node_tokens(self, **extra):
+        _node = NodeServiceSetting(secret=_SECRET, **extra)
+        return {t.name: t for t in _node.auth.tokens}
+
+    def test_node_gets_a_token_per_host(self):
+        _t = self._node_tokens()
+        assert set(_t) == {"mcphost", "webhost"}
+        assert _t["mcphost"].delegate is True
+        assert _t["webhost"].delegate is False
+        assert _t["mcphost"].token != _t["webhost"].token
+
+    def test_host_derives_the_token_the_node_accepts(self):
+        _t = self._node_tokens()
+        for _cls, _name in ((McpHostServiceSetting, "mcphost"), (WebHostServiceSetting, "webhost")):
+            _host = _cls(nodes=[{"name": "snt", "endpoint": "http://a", "secret": _SECRET}])
+            assert _host.nodes[0].token == _t[_name].token
+
+    def test_another_secret_gives_other_tokens(self):
+        _host = McpHostServiceSetting(nodes=[{"name": "snt", "endpoint": "http://a", "secret": "t" * 40}])
+        assert _host.nodes[0].token != self._node_tokens()["mcphost"].token
+
+    def test_explicit_entry_and_token_win(self):
+        _t = self._node_tokens(auth={"tokens": {"mcphost": "m" * 32}})
+        assert _t["mcphost"].token.get_secret_value() == "m" * 32
+        assert _t["mcphost"].delegate is False
+        _host = McpHostServiceSetting(nodes=[{"name": "snt", "endpoint": "http://a", "secret": _SECRET, "token": "x"}])
+        assert _host.nodes[0].token.get_secret_value() == "x"
+
+    def test_short_secret_raises(self):
+        with pytest.raises(ValidationError):
+            NodeServiceSetting(secret="short")
+        with pytest.raises(ValidationError):
+            NodeEndpointSetting(name="snt", endpoint="http://a", secret="short")
+
+    def test_secret_is_hidden(self):
+        _s = ServicesSetting.from_dict(
+            {
+                "node": {"secret": _SECRET},
+                "mcphost": {"nodes": [{"name": "snt", "endpoint": "http://a", "secret": _SECRET}]},
+            }
+        )
+        assert _SECRET not in repr(_s)
+        assert _SECRET not in str(_s.export())
+
+
 class TestServicesSetting:
     def test_defaults(self):
         _s = ServicesSetting()

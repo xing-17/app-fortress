@@ -7,7 +7,12 @@ from app.service._common.auth import (
     Principal,
     TokenAuth,
 )
-from app.setting.service import AuthSetting
+from app.setting.service import (
+    AuthSetting,
+    McpHostServiceSetting,
+    NodeServiceSetting,
+    WebHostServiceSetting,
+)
 
 _CHATGPT = "c" * 40
 _MAC = "m" * 32
@@ -41,6 +46,24 @@ class TestToken:
     def test_setting_is_kept(self):
         _s = _setting()
         assert TokenAuth(_s).setting is _s
+
+
+class TestDerivedHostTokens:
+    def test_node_verifies_the_token_a_host_derives(self):
+        _secret = "s" * 40
+        _auth = TokenAuth(NodeServiceSetting(secret=_secret).auth)
+        _mcp = McpHostServiceSetting(nodes=[{"name": "n", "endpoint": "http://a", "secret": _secret}])
+        _web = WebHostServiceSetting(nodes=[{"name": "n", "endpoint": "http://a", "secret": _secret}])
+        assert _auth.verify(_mcp.nodes[0].token.get_secret_value()) == Principal(
+            name="mcphost", description="derived from the node secret", delegate=True
+        )
+        assert _auth.verify(_web.nodes[0].token.get_secret_value()).delegate is False
+
+    def test_token_of_another_node_is_rejected(self):
+        _auth = TokenAuth(NodeServiceSetting(secret="s" * 40).auth)
+        _other = McpHostServiceSetting(nodes=[{"name": "n", "endpoint": "http://a", "secret": "t" * 40}])
+        with pytest.raises(AuthError):
+            _auth.verify(_other.nodes[0].token.get_secret_value())
 
 
 class TestVerify:
@@ -109,3 +132,12 @@ class TestCli:
         _auth_new(None)
         _first, _second = capsys.readouterr().out.split()
         assert _first != _second
+
+    def test_start_refuses_to_run_as_root(self, monkeypatch, capsys):
+        import os
+
+        from app.cline import _start
+
+        monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+        assert _start(None) == 1
+        assert "root" in capsys.readouterr().err

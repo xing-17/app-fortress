@@ -59,7 +59,8 @@ A token is the secret of an entry in `services.yaml`, a random string of at leas
 - Rotate: replace the secret and restart.
 - Kill: remove the entry and restart.
 - `verify` hashes the request token and every secret with SHA-256 (one length, so the length of a secret does not leak), compares each with `hmac.compare_digest` and does not return early.
-- A host's secret for a node is written once with a YAML anchor: `&node_mcphost` on the node's entry, `*node_mcphost` in `nodes[].token`.
+- A host's token for a node can be derived instead of written: give the node `secret` and the host `nodes[].secret` (the same value). Each host kind gets its own token, `HMAC-SHA256(secret, "fortress:v1:host:<kind>")` in hex: `mcphost` (with `delegate`) and `webhost`. The node adds those two entries to `auth.tokens` unless an entry of that name is already written; a host uses its derived token only when `nodes[].token` is empty. Use a different secret for every node. Rotating the secret replaces every host token of that node at once, restart the node and its hosts.
+- Without `secret`, a host's token is written once with a YAML anchor: `&node_mcphost` on the node's entry, `*node_mcphost` in `nodes[].token`.
 - The old `masterfile` key is rejected with an error, so an old file is not silently read as "no tokens".
 
 ### Delegation

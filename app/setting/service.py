@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import math
 import re
 from typing import Literal
@@ -209,6 +211,32 @@ class TokenSetting(IAbstractSetting):
         return value
 
 
+def derive_host_token(
+    secret: SecretStr,
+    host: ServiceKind,
+) -> SecretStr:
+    """
+    The bearer token a host service uses on a node, derived from the node's secret
+
+    HMAC-SHA256 of the host kind keyed with the secret, so every host gets its own token and the
+    node and the host compute the same one from the same secret.
+    """
+    _mac = hmac.new(
+        secret.get_secret_value().encode(),
+        f"fortress:v1:host:{host.value}".encode(),
+        hashlib.sha256,
+    )
+    return SecretStr(_mac.hexdigest())
+
+
+def _check_secret(
+    value: SecretStr | None,
+) -> SecretStr | None:
+    if value is not None and len(value.get_secret_value()) < _MIN_TOKEN_LENGTH:
+        raise ValueError(f"secret must be at least {_MIN_TOKEN_LENGTH} characters, create one with `fortress auth new`")
+    return value
+
+
 class AuthSetting(IAbstractSetting):
     """
     Bearer token auth
@@ -264,6 +292,10 @@ class NodeServiceSetting(AbstractServiceSetting):
         port (int): Listen port
         dra (DRASetting): Query sandbox limits
         auth (AuthSetting): Bearer token auth
+        secret (SecretStr | None): Secret of this node, at least 32 characters (`fortress auth new`). The tokens of
+            `mcphost` (may delegate) and `webhost` are derived from it, so no entry is needed in `auth`;
+            a host gives the same secret in its `nodes[].secret`. An entry of the same name in `auth`
+            wins. Use a different secret for every node.
 
     """
 
@@ -291,6 +323,33 @@ class NodeServiceSetting(AbstractServiceSetting):
         default_factory=AuthSetting,
         description="[Optional] Bearer token auth",
     )
+    secret: SecretStr | None = Field(
+        default=None,
+        description="[Optional] Secret the host tokens of this node are derived from",
+    )
+
+    @field_validator("secret")
+    @classmethod
+    def _validate_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        return _check_secret(value)
+
+    @model_validator(mode="after")
+    def _derive_host_tokens(self):
+        if self.secret is None:
+            return self
+        _known: set[str] = {t.name for t in self.auth.tokens}
+        for _host, _delegate in ((ServiceKind.MCPHOST, True), (ServiceKind.WEBHOST, False)):
+            if _host.value in _known:
+                continue
+            self.auth.tokens.append(
+                TokenSetting(
+                    name=_host.value,
+                    token=derive_host_token(self.secret, _host),
+                    description="derived from the node secret",
+                    delegate=_delegate,
+                )
+            )
+        return self
 
 
 class NodeEndpointSetting(IAbstractSetting):
@@ -303,6 +362,8 @@ class NodeEndpointSetting(IAbstractSetting):
         endpoint (str): Base URL of the node service
         token (SecretStr | None): Bearer token of this host on the node (the secret of its entry in the node's `auth`),
             held as SecretStr so repr and export never show it
+        secret (SecretStr | None): The `secret` of the node, the host derives its token from it when `token` is
+            not set
         headers (dict[str, SecretStr]): Extra request headers, for a node behind Cloudflare Access
             (`CF-Access-Client-Id`, `CF-Access-Client-Secret`), held as SecretStr like the token
 
@@ -322,10 +383,19 @@ class NodeEndpointSetting(IAbstractSetting):
         default=None,
         description="[Optional] Bearer token of this host on the node",
     )
+    secret: SecretStr | None = Field(
+        default=None,
+        description="[Optional] Secret of the node, the host token is derived from it when `token` is not set",
+    )
     headers: dict[str, SecretStr] = Field(
         default_factory=dict,
         description="[Optional] Extra request headers sent to the node, e.g. Cloudflare Access service token",
     )
+
+    @field_validator("secret")
+    @classmethod
+    def _validate_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        return _check_secret(value)
 
 
 def _default_nodes() -> list[NodeEndpointSetting]:
@@ -357,6 +427,9 @@ class AbstractHostServiceSetting(AbstractServiceSetting):
         _names = [n.name for n in self.nodes]
         if len(_names) != len(set(_names)):
             raise ValueError(f"{self.kind}: duplicate node names: {_names}")
+        for _node in self.nodes:
+            if _node.token is None and _node.secret is not None:
+                _node.token = derive_host_token(_node.secret, self.kind)
         return self
 
 

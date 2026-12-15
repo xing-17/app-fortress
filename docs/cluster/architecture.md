@@ -141,7 +141,7 @@ flowchart LR
 
 ### 5.2 一个节点如何被识别、被接入
 
-- 节点身份：每个 node 的 `system.yaml` 里有 `node: <名字>`（现在是 `snt`），它声明了这个节点
+- 节点身份：每个 node 的 `system.yaml` 里有 `node: <名字>`（如 `snt`），它声明了这个节点
   拥有哪些 identities、sources、vaults、stores。
 - host 侧登记：`services.yaml` 的 `mcphost.nodes[]` 里写 `name`、`endpoint`、`token`，名字应
   与该节点自己的 `node` 一致，且在列表内唯一。
