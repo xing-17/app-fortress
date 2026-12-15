@@ -806,3 +806,24 @@ class ServicesSetting(IAbstractSetting):
                 raise ValueError(f"{_host.kind}: set either audience or access, not both")
             object.__setattr__(_host, "access", _resolved)
         return self
+
+    def bind_local_node(
+        self,
+        name: str,
+    ) -> None:
+        """A host that gives no `nodes` reaches the node of this machine (`node`), named `name` like in system.yaml."""
+        _host_name: str = "127.0.0.1" if self.node.host in ("0.0.0.0", "::") else self.node.host
+        for _host in (self.mcphost, self.webhost):
+            if "nodes" in _host.model_fields_set:
+                continue
+            _token: SecretStr | None = None
+            if self.node.secret is not None:
+                _token = derive_host_token(self.node.secret, _host.kind)
+            _host.nodes = [
+                NodeEndpointSetting(
+                    name=name,
+                    endpoint=f"http://{_host_name}:{self.node.port}",
+                    secret=self.node.secret,
+                    token=_token,
+                )
+            ]

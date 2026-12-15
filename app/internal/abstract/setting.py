@@ -1,12 +1,35 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from pathlib import Path
-from typing import Self, get_args
+from typing import Any, Self, get_args
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
 from pydantic_core import PydanticUndefined
+
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_env(value: Any) -> Any:
+    """Replace `${NAME}` in every string of a loaded YAML, a name that is not set is an error."""
+    if isinstance(value, str):
+
+        def _sub(match: re.Match[str]) -> str:
+            _name = match.group(1)
+            _env = os.environ.get(_name)
+            if _env is None:
+                raise ValueError(f"environment variable {_name} is not set")
+            return _env
+
+        return _ENV_REF.sub(_sub, value)
+    if isinstance(value, list):
+        return [_expand_env(_v) for _v in value]
+    if isinstance(value, dict):
+        return {_k: _expand_env(_v) for _k, _v in value.items()}
+    return value
 
 
 class IAbstractSetting(BaseModel):
@@ -46,6 +69,11 @@ class IAbstractSetting(BaseModel):
                 data = yaml.safe_load(f)
         except yaml.YAMLError as e:
             raise ValueError(f"Failed to read YAML: {e}") from e
+
+        try:
+            data = _expand_env(data)
+        except ValueError as e:
+            raise ValueError(f"{resolved.name}: {e}") from e
 
         return cls(**data)
 

@@ -91,6 +91,19 @@ class TestSystemSetting:
         assert _s.version == "1.2.3"
         assert _s.stores[0].name == "s"
 
+    def test_from_yaml_expands_env(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("FT_VERSION", "9.9.9")
+        _f = tmp_path / "system.yaml"
+        _f.write_text("version: v${FT_VERSION}\n", encoding="utf-8")
+        assert SystemSetting.from_yaml(_f).version == "v9.9.9"
+
+    def test_from_yaml_unset_env_names_variable(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("FT_MISSING", raising=False)
+        _f = tmp_path / "system.yaml"
+        _f.write_text("version: ${FT_MISSING}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="system.yaml: environment variable FT_MISSING is not set"):
+            SystemSetting.from_yaml(_f)
+
     def test_from_yaml_missing_file(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             SystemSetting.from_yaml(tmp_path / "missing.yaml")

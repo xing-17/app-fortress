@@ -39,6 +39,34 @@ class TestGlobalSettingLoad:
             GlobalSetting.load(setting_path=tmp_path)
 
 
+class TestGlobalSettingLoadDotenvAndNode:
+    def test_load_reads_dotenv_next_to_the_yaml(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("FT_NODE_SECRET", raising=False)
+        (tmp_path / ".env").write_text(f"FT_NODE_SECRET={'s' * 32}\n", encoding="utf-8")
+        (tmp_path / "system.yaml").write_text("node: edge\n", encoding="utf-8")
+        (tmp_path / "services.yaml").write_text("node:\n  secret: ${FT_NODE_SECRET}\n", encoding="utf-8")
+        GlobalSetting.load(setting_path=tmp_path)
+        assert GlobalSetting.services_setting.node.secret.get_secret_value() == "s" * 32
+        monkeypatch.delenv("FT_NODE_SECRET")
+
+    def test_hosts_without_nodes_reach_the_local_node(self, tmp_path):
+        (tmp_path / "system.yaml").write_text("node: edge\n", encoding="utf-8")
+        (tmp_path / "services.yaml").write_text(f"node:\n  port: 9100\n  secret: {'s' * 32}\n", encoding="utf-8")
+        GlobalSetting.load(setting_path=tmp_path)
+        for _host in (GlobalSetting.services_setting.mcphost, GlobalSetting.services_setting.webhost):
+            assert [(n.name, n.endpoint) for n in _host.nodes] == [("edge", "http://127.0.0.1:9100")]
+            assert _host.nodes[0].token is not None
+
+    def test_hosts_with_nodes_are_kept(self, tmp_path):
+        (tmp_path / "system.yaml").write_text("node: edge\n", encoding="utf-8")
+        (tmp_path / "services.yaml").write_text(
+            "webhost:\n  nodes:\n    - name: far\n      endpoint: https://far.example.com\n", encoding="utf-8"
+        )
+        GlobalSetting.load(setting_path=tmp_path)
+        assert [n.name for n in GlobalSetting.services_setting.webhost.nodes] == ["far"]
+        assert [n.name for n in GlobalSetting.services_setting.mcphost.nodes] == ["edge"]
+
+
 class TestGlobalSettingLoadServices:
     def test_load_without_services_file_uses_defaults(self, tmp_path):
         (tmp_path / "system.yaml").write_text("name: test_system\n", encoding="utf-8")

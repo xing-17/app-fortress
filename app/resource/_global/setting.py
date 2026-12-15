@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
+from app.internal.util.environ import IEnviron
 from app.internal.util.path import IPath
 from app.setting.service import ServicesSetting
 from app.setting.system import SystemSetting
@@ -74,6 +75,9 @@ class GlobalSetting:
             validate=True,
         )
 
+        # Local only: the cloud has no .env, its variables come from the environment
+        IEnviron.load_dotenv(_setting_path / ".env")
+
         # Resolve the system setting path and system setting
         _system_setting_path = IPath.validate_yaml(
             value=_setting_path / cls.system_file_name,
@@ -90,6 +94,7 @@ class GlobalSetting:
         else:
             _services_setting_path = None
             _services_setting = ServicesSetting()
+        _services_setting.bind_local_node(_system_setting.node)
 
         # Update the class attributes
         with cls._lock:
