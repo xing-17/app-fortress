@@ -196,6 +196,21 @@ class TestDRASessionS3Sandbox:
 
 
 class TestDRASessionS3Secrets:
+    def test_ca_bundle_is_allowed_but_other_files_are_not(self, s3_endpoint, tmp_path, monkeypatch):
+        _bundle = tmp_path / "ca.pem"
+        _bundle.write_text("pem")
+        _other = tmp_path / "other.csv"
+        _other.write_text("a\n1\n")
+        monkeypatch.setattr("app.service.node.dra.session._CA_BUNDLES", (str(_bundle), str(tmp_path / "missing.pem")))
+        with DRASession({"cloud.ds": _mount(s3_endpoint)}) as _session:
+            _allowed = _session._con.execute(
+                "SELECT value FROM duckdb_settings() WHERE name='allowed_paths'"
+            ).fetchone()
+            assert str(_bundle) in _allowed[0]
+            assert "missing.pem" not in _allowed[0]
+            with pytest.raises(DRAQueryError):
+                _session.query(f"SELECT * FROM read_csv('{_other}')")
+
     def test_secret_values_are_redacted_in_engine(self, session):
         _rows = session._con.execute("SELECT * FROM duckdb_secrets()").fetchall()
         assert _rows

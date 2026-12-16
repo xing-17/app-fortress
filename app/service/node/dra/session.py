@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 import time
 from collections.abc import Mapping
@@ -25,6 +26,16 @@ from .result import (
 )
 
 _BATCH_ROWS = 1024
+
+# The CA bundles of the common Linux distributions, the ones DuckDB itself names in its error.
+# The S3 client reads one over TLS, which the locked engine refuses unless it is allowed.
+_CA_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+)
 
 # Arrow hands these back as Decimal(38, 0), a JSON string
 # but they are plain integers (SUM of integers)
@@ -220,6 +231,15 @@ class DRASession:
             # INSTALL is a no-op once the extension is on disk; a fresh node has none and autoinstall is off
             _con.execute("INSTALL httpfs")
             _con.execute("LOAD httpfs")
+
+            # Add bundle paths to allowed_paths
+            _bundle_paths: list[str] = []
+            for _path in _CA_BUNDLES:
+                if os.path.isfile(_path):
+                    _bundle_paths.append(DRAGuard.stringify_sql(_path))
+            _bundles = ", ".join(_bundle_paths)
+            if _bundles:
+                _con.execute(f"SET allowed_paths=[{_bundles}]")
             for _secret, _m in secrets.items():
                 _con.execute(self._secret_sql(_secret, _m))
         # No spilling: with external access off the engine
