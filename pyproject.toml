@@ -44,6 +44,7 @@ dev = [
     "ruff"
 ]
 machine = ["psutil"]
+mac = ["rumps; sys_platform == 'darwin'"]
 node = [
     "app-fortress[machine]",
     "duckdb", 

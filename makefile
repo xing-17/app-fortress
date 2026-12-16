@@ -15,7 +15,7 @@ IMAGE_EXTRAS ?= aliyun aws tushare rba node mcphost webhost
 IMAGE ?= $(APP_NAME)
 DOCKER_PLATFORM := linux/$(if $(filter aarch64,$(ARCH)),arm64,amd64)
 
-.PHONY: build bundle image up setup restart status logs
+.PHONY: build bundle image up setup restart status logs mac-install mac-uninstall mac-status
 
 # $(call export_requirements,<extras>,<out>)
 define export_requirements
@@ -86,6 +86,16 @@ status:
 
 logs:
 	@journalctl -u fortress -f
+
+# ==== Menu bar shell on this Mac (LaunchAgent, starts at login) ====
+mac-install:
+	@bash deploy/mac/launchagent.sh install
+
+mac-uninstall:
+	@bash deploy/mac/launchagent.sh uninstall
+
+mac-status:
+	@bash deploy/mac/launchagent.sh status
 
 # ==== Packaging ====
 build:
