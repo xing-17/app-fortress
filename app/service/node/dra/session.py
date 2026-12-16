@@ -217,6 +217,8 @@ class DRASession:
         _con = duckdb.connect(":memory:")
         if secrets:
             # The extension and the secrets must be in place before external access is turned off.
+            # INSTALL is a no-op once the extension is on disk; a fresh node has none and autoinstall is off
+            _con.execute("INSTALL httpfs")
             _con.execute("LOAD httpfs")
             for _secret, _m in secrets.items():
                 _con.execute(self._secret_sql(_secret, _m))
