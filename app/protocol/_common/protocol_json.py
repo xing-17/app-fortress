@@ -26,20 +26,31 @@ def from_iso(value: str) -> datetime:
 
 
 # Every metadata file is an array of objects that hold scalars only
-def dump_rows(rows: list[dict[str, Any]]) -> bytes:
+def dump_rows(
+    rows: list[dict[str, Any]], 
+    indent: int | None = None,
+) -> bytes:
     for _row in rows:
-        _bad = [_k for _k, _v in _row.items() if not isinstance(_v, _SCALARS)]
+        # Collect keys with non-scalar values in the current row
+        _bad: list[str] = []
+        for _k, _v in _row.items():
+            if not isinstance(_v, _SCALARS):
+                _bad.append(_k)
         if _bad:
-            raise ValueError(f"protocol_json: non-scalar values in {_bad}")
-    return json.dumps(
-        rows, 
+            _msg: str = f"protocol_json: non-scalar values in {_bad}"
+            raise ValueError(_msg)
+    
+    _dumped: str = json.dumps(
+        rows,
         ensure_ascii=False,
-    ).encode("utf-8")
+        indent=indent,
+    )
+    return _dumped.encode("utf-8")
 
 
 def load_rows(data: bytes) -> list[dict[str, Any]]:
-    _rows = json.loads(data.decode("utf-8"))
+    _rows: Any = json.loads(data.decode("utf-8"))
     if not isinstance(_rows, list) or not all(isinstance(_r, dict) for _r in _rows):
-        _msg = f"protocol_json: expected an array of objects, got {_rows!r}"
+        _msg: str = f"protocol_json: expected an array of objects, got {_rows!r}"
         raise ValueError(_msg)
     return _rows
