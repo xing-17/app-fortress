@@ -16,7 +16,7 @@ def _none_means_default(cls: type) -> frozenset[str]:
     result = set()
 
     for field in dataclasses.fields(cls):
-        # Condition 1: Does this field have a default value?
+        # Condition 1: Does this field have a default value
         # default is a regular default value (e.g., x: int = 5)
         # default_factory is a factory function (e.g., x: list = field(default_factory=list))
         # Both being MISSING means no default is provided
@@ -24,8 +24,9 @@ def _none_means_default(cls: type) -> frozenset[str]:
         has_default_factory = field.default_factory is not dataclasses.MISSING
         has_any_default = has_default or has_default_factory
 
-        # Condition 2: Does this field's type accept None?
-        # Optional[int] is equivalent to Union[int, None], get_args returns (int, NoneType)
+        # Condition 2: Does this field's type accept None
+        # Optional[int] is equivalent to Union[int, None], 
+        # get_args returns (int, NoneType)
         # Regular int, get_args returns an empty tuple ()
         field_type = type_hints.get(field.name, Any)
         type_args = get_args(field_type)
