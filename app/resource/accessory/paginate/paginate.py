@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
-
-from pydantic import Field, PrivateAttr, model_validator
+from dataclasses import dataclass, field
 
 from app.resource.accessory._common._base import BaseAccessory
 
@@ -41,6 +39,7 @@ class PaginatePage:
         return self.size * self.number
 
 
+@dataclass(kw_only=True)
 class Paginate(BaseAccessory):
     """
     Page controller for managing pagination state.
@@ -81,35 +80,30 @@ class Paginate(BaseAccessory):
 
     # [Inherited] id: str
     # [Inherited] logstream: LogStream | None
-    # [Inherited] tags: dict[str, str]
-    page_size: int = Field(
-        ...,
-        description="number of items per page.",
-        ge=1,  # page size must be at least 1
-    )
-    end_page: int | None = Field(
-        default=None,
-        description="end page number to fetch, default is None (unlimited).",
-        ge=1,  # end_page must be at least 1 if specified
-    )
-    start_page: int = Field(
+    page_size: int
+    end_page: int | None = None
+    start_page: int = 0
+
+    _current_page: int = field(
         default=0,
-        description="start page number to fetch, must be >= 0 and < end_page if specified.",
-        ge=0,  # start page must be non-negative and less than end_page if specified
+        init=False,
+        repr=False,
+        compare=False,
     )
 
-    # Private instance attributes
-    _current_page: int = PrivateAttr(default=0)
-
-    # Idempotent, so safe to re-run on validate_assignment.
-    @model_validator(mode="after")
-    def _check_page_range(self) -> Paginate:
+    def __post_init__(self) -> None:
+        if self.page_size < 1:
+            _msg: str = "page_size must be at least 1"
+            raise ValueError(_msg)
+        if self.end_page is not None and self.end_page < 1:
+            _msg: str = "end_page must be at least 1 if specified"
+            raise ValueError(_msg)
+        if self.start_page < 0:
+            _msg: str = "start_page must be non-negative"
+            raise ValueError(_msg)
         if self.end_page is not None and self.start_page >= self.end_page:
-            raise ValueError("start_page must be less than end_page if specified")
-        return self
-
-    # Runs once at construction; a validator would reset progress on every assignment.
-    def model_post_init(self, __context: Any) -> None:
+            _msg: str = "start_page must be less than end_page if specified"
+            raise ValueError(_msg)
         self._current_page = self.start_page
 
     @property

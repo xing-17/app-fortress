@@ -10,7 +10,6 @@ import pytest
 from app.internal.constant.servicekind import ServiceKind
 from app.internal.constant.servicestate import ServiceState
 from app.internal.logstream import LogStream
-from app.resource._global.logstreams import GlobalLogStreams
 from app.service.machine.service import service as machine_module
 from app.service.machine.service.service import MachineService
 from app.service.machine.service.snapshot import MachineSnapshot
@@ -20,7 +19,7 @@ from app.setting.service import MachineServiceSetting
 @pytest.fixture
 def log(monkeypatch):
     _log = MagicMock(spec=LogStream)
-    monkeypatch.setattr(GlobalLogStreams, "resolve", lambda value, default: _log)
+    monkeypatch.setattr(LogStream, "from_setting", classmethod(lambda cls, setting: _log))
     return _log
 
 

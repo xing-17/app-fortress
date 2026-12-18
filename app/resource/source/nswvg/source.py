@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
-from typing import ClassVar
-
-from pydantic import Field
+from dataclasses import dataclass
+from typing import Any, ClassVar
 
 from app.internal.constant.geocountry import GeoCountry
 from app.internal.constant.sourceboard import SourceBoard
@@ -12,13 +10,14 @@ from app.internal.constant.sourceprovider import (
     SourceProvider,
     SourceProviderType,
 )
-from app.resource.asset._common._asset import BaseAsset
+from app.internal.logstream import LogStream
+from app.protocol.storage.storage import Storage
 from app.resource.source._common._source import BaseSource
 from app.resource.source.nswvg.dataset import NSWVGDataset
-from app.resource.store._common._database import BaseDatabase
 from app.setting._source import NSWVGSourceSetting
 
 
+@dataclass(kw_only=True)
 class NSWVGSource(BaseSource):
     """
     NSW Valuer General data source for AU property sales information (PSI)
@@ -27,11 +26,6 @@ class NSWVGSource(BaseSource):
     one sub-directory per dataset.
 
     URL: https://valuation.property.nsw.gov.au/embed/propertySalesInformation
-
-    Attributes:
-    ----------
-        frn (str):
-            Source FRN (Fortress resource identifier)
 
     Args:
     ----------
@@ -49,26 +43,19 @@ class NSWVGSource(BaseSource):
             Source name, e.g. "prod_nswvg"
         description (str):
             Source description, default is "NSW Valuer General data source for properties."
-        timezone (str):
-            IANA timezone of the source, default is "UTC"
         provision_path (Path | str | None):
             Path holding the manually downloaded files, e.g. "local/provision/source/nswvg/"
-        vault (BaseVault | AbstractVaultSetting | str):
-            Source landing vault, resolved through GlobalVaults
-        store (BaseStore | AbstractStoreSetting | str):
-            Source semi-structured data store, resolved through GlobalStores
-        log_stream (LogStream | LogSetting | str | None):
-            Source log stream, resolved through GlobalLogStreams,
-            a stream named after the source is used when omitted
-        tags (dict[str, str]):
-            Source tags
+        log_stream (LogStream | None):
+            Source log stream, a stream named after the source is used when omitted
+        storage (Storage | None):
+            Where the vault of the source is, handed to its datasets, default is None
+        owner (str | None):
+            Who runs the datasets, the node name, default is the source name
 
     Methods:
     ----------
         from_setting(setting: NSWVGSourceSetting) -> NSWVGSource:
             Build the source from its setting.
-        dataset(name: str) -> NSWVGDataset:
-            Construct a dataset by name with its provision directory, asset and database.
 
     """
 
@@ -84,62 +71,36 @@ class NSWVGSource(BaseSource):
 
     # Enforced public instance variables
     # [Inherited] name: str
-    # [Inherited] vault: BaseVault
-    # [Inherited] store: BaseStore
     # [Inherited] log_stream: LogStream
     # [Inherited] max_threads: int
     # [Inherited] provision_path: Path | str | None
-    # [Inherited] timezone: str
-    # [Inherited] tags: dict[str, str]
-    description: str = Field(
-        default="NSW Valuer General data source for properties. More information: https://valuation.property.nsw.gov.au/embed/propertySalesInformation",
-        description="[Optional] Source description.",
-    )
+    description: str = "NSW Valuer General data source for properties. More information: https://valuation.property.nsw.gov.au/embed/propertySalesInformation"
 
     # Private instance variables
     # [Inherited] _dataset_classes: list[type[BaseDataset]] | None
-    # [Inherited] _datasets: list[BaseDataset] | None
+    # [Inherited] _datasets: dict[str, BaseDataset]
     # [Inherited] _lock: threading.RLock
 
     @classmethod
     def from_setting(
         cls,
         setting: NSWVGSourceSetting,
+        log_stream: LogStream | None = None,
+        storage: Storage | None = None,
+        owner: str | None = None,
     ) -> NSWVGSource:
         return cls(
             name=setting.name,
             provision_path=setting.provision_path,
             description=setting.description,
-            timezone=setting.timezone,
             max_threads=setting.max_threads,
-            vault=setting.vault,
-            store=setting.store,
-            log_stream=setting.log,
-            tags=setting.tags,
+            log_stream=log_stream,
+            storage=storage,
+            owner=owner,
         )
 
-    def dataset(
+    def _dataset_kwargs(
         self,
-        name: str,
-    ) -> NSWVGDataset:
-        _klass: type[NSWVGDataset] | None = self.get_dataset_class(name)
-        if not _klass:
-            raise ValueError(f"Dataset '{name}' not found.")
-        _klass_name: str = _klass.name
-        _asset: BaseAsset = self.vault.asset(
-            rel=f"{_klass_name}",
-            filekind=_klass.filekind,
-            partitions=_klass.partitions,
-        )
-        _database: BaseDatabase = self.store.database(f"{_klass_name}")
-        _provision_path: Path = self.provision_path / f"{_klass_name}"
-        _instance: NSWVGDataset = _klass(
-            provision_path=_provision_path,
-            timezone=self.timezone,
-            asset=_asset,
-            database=_database,
-            log_stream=self.log_stream,
-            tags=self.tags,
-            _authorized=True,
-        )
-        return _instance
+        klass: type[NSWVGDataset],
+    ) -> dict[str, Any]:
+        return {"provision_path": self.provision_path / klass.name}

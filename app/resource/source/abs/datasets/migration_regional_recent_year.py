@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -33,25 +33,25 @@ class MigrationRegionalRecentYearDataset(ABSDataset):
         "so joining the two leaves a gap and needs boundary and measure checks."
     )
     dataflow_id: ClassVar[str] = "ABS_REGIONAL_MIGRATION"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MIG_TYPE",
             description="Kind of migration: 6 Net Internal Migration, 9 Net Overseas Migration.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGIONTYPE",
             description="Type of the geography in ASGS_2016, e.g. AUS Australia, STE States and Territories, GCCSA Greater Capital City Statistical Areas, SA4, SA3 and SA2 Statistical Area Levels 4, 3 and 2.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="ASGS_2016",
             description="Region code in ASGS 2016, its length follows REGIONTYPE: 0 Australia, 1-digit state or territory (1 New South Wales), 3-digit SA4 (101), 5-digit SA3 (10102), 9-digit SA2 (101021007).",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="AGE",
             description="Age: single years such as 6, five-year groups coded A<first age> such as A04 for 0-4 and A10 for 10-14, and 6599 for 65 and over.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQUENCY",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),

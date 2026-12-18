@@ -4,7 +4,8 @@
 
 全球数据资产、元数据与算力的统一管理和交互终端。
 
-- 管理数据源（Source）下的数据集（Dataset）：抓取、落盘（Vault/Asset）、元数据与质量（Store）。
+- 管理数据源（Source）下的数据集（Dataset）：抓取数据，连同 definition、run、event、health 一起以 parquet 与 JSON 文件写入 **vault**（一个数据湖），全部由路径协议表达（见 [docs/upgrade.md](docs/upgrade.md)）。
+- 既是 library（写入、compact、在 FC / Lambda / Glue 等 Compute 上运行），也是 server（在其上增加查询与服务）。
 - 以 **Node** 的形式对外提供 HTTP 接口，查询数据集、提交运行、执行只读 SQL。
 - 在 Node 前面可选挂 **MCP Host**（给 ChatGPT/Codex 等连接）和 **Web Host**（浏览器控制台）。
 
@@ -13,14 +14,16 @@
 ```
 app/
   cline.py          CLI 入口（fortress 命令）
-  entrypoint/       Compute（如阿里云 FC）调用的 handler：run_dataset / run_datasets
-  resource/         资源层：identity / vault+asset / store / source(+dataset) / 全局单例
+  entrypoint/       Compute（FC、Lambda、Glue）调用的 handler：run_dataset / compact_dataset / glue_job
+  protocol/         Fortress Lake Protocol：路径、run、metadata、asset 读写与 compact（自包含）
+  resource/         资源层：identity / vault / source(+dataset) / compute / accessory / _client
   service/          服务层：machine / node / mcphost / webhost
   setting/          Pydantic 配置模型（system.yaml / services.yaml 的结构）
-  internal/         基础设施（日志、工具、数据模型等）
-settings/           配置文件目录（system.yaml、services.yaml，已 gitignore）
-local/              运行时数据：.auth 密钥、.logs 日志、vault、store、provision（已 gitignore）
-docs/               设计文档（auth / cluster / deploy / network / node）
+  internal/         基础设施（日志、工具等）
+settings/           配置文件目录（system.yaml、services.yaml、.env，已 gitignore）
+local/              运行时数据：.auth 密钥、.logs 日志、vault、provision（已 gitignore）
+deploy/             服务器与 macOS 菜单栏部署脚本
+docs/               设计文档（升级路线图、auth / cluster / deploy / network / node）
 ```
 
 ## Setup
@@ -45,67 +48,64 @@ uv sync --extra dev   # 或只装需要的 extra
 
 | extra | 内容 |
 |---|---|
-| `aws` | AWS Identity / S3 Vault / S3 Store / Lambda (boto3) |
-| `aliyun` | OSS / FC / 阿里云凭证（使用 OSS vault/store 时需要） |
-| `tushare` | Tushare 数据源 |
-| `rba` | RBA 数据源 |
-| `node` | 运行 Node（duckdb、starlette、uvicorn、psutil） |
+| `p_aws` | AWS Identity / S3 Vault / Lambda / Glue (boto3) |
+| `p_aliyun` | OSS / FC / 阿里云凭证（使用 OSS vault 时需要） |
+| `s_tushare` | Tushare 数据源 |
+| `s_rba` | RBA 数据源 |
+| `s_abs` | ABS 数据源（无额外依赖） |
+| `node` | 运行 Node（duckdb、pyarrow、starlette、uvicorn、psutil） |
 | `mcphost` | 运行 MCP Host（含 `node`） |
 | `webhost` | 运行 Web Host（含 `node`） |
-| `dev` | 开发与测试（pytest、ruff、moto 等，含 `tushare` 和 `aws`） |
+| `dev` | 开发与测试（以上全部，加 pytest、ruff、moto 等） |
 
-例如运行完整服务：`uv sync --extra aliyun --extra rba --extra mcphost --extra webhost`。
+旧名字 `aws`、`aliyun`、`tushare`、`rba`、`abs` 仍作为别名可用。核心安装（polars、pydantic、pyyaml、requests、mashumaro）不需要 duckdb、pyarrow、mcp。
+
+例如运行完整服务：`uv sync --extra p_aliyun --extra s_rba --extra mcphost --extra webhost`。
 
 > 服务器部署：`uv sync --frozen --extra <extras>`（不带 `--all-extras`/dev）。依赖统一写在 `pyproject.toml`，并提交 `uv.lock`。
 
 ### 3. 配置
 
-配置目录默认为 `settings/`（可用 `--setting-path` 覆盖）。`system.yaml` 与 `services.yaml` 含密钥/令牌，已被 `.gitignore` 排除，需要自己创建。
+配置目录默认为 `settings/`（可用 `--setting-path` 覆盖）。`system.yaml`、`services.yaml` 与 `.env` 含密钥/令牌，已被 `.gitignore` 排除，需要自己创建。密钥在配置里写成 `${NAME}` 引用，本地由 `settings/.env` 填充，云端由环境变量填充。
 
-**`settings/system.yaml`**（必需）：节点基本信息与资源定义。
+**`settings/system.yaml`**（必需）：节点基本信息与 vault。
 
 ```yaml
 node: snt                    # 节点名
 
 log:
-  name: system
-  level: DEBUG
-  file_path: "./local/.logs/system"
+  level: INFO
+  timezone: Australia/Sydney
+  console_format: COLORTEXT
+  file_path: ./.logs/system  # 不写则只输出到控制台
 
-# 可选的 OSS 凭证示例。本地数据源可删除整个 identities 段。
+# 可选的 OSS 凭证示例。本地 vault 可删除整个 identities 段。
 identities:
   - name: my_aliyun
     platform: aliyun
     type: ak
-    access_key_id: <ACCESS_KEY_ID>
-    access_key_secret: <ACCESS_KEY_SECRET>
+    access_key_id: ${FORTRESS_ALIYUN_ACCESS_KEY_ID}
+    access_key_secret: ${FORTRESS_ALIYUN_ACCESS_KEY_SECRET}
     region: cn-shanghai
 
-# 数据源：每个 source 自带 vault（文件）、store（元数据）、log
-sources:
-  - name: snt_local_abs
-    provider: abs            # abs / nswvg / rba / tushare
-    timezone: Australia/Sydney
-    vault:
-      name: snt_local_abs
-      filesystem: local      # local、oss 或 s3
-      path: ./local/vault/source/abs/
-    store:
-      name: snt_local_abs
-      storesystem: file      # file、oss 或 s3
-      path: ./local/store/source/abs/
-    log:
-      name: snt_local_abs
-      level: DEBUG
-      file_path: "./local/.logs/source/abs"
+# vault 是一个独立数据湖的根，所有路径由它推导。
+# source 声明在它所写入的 vault 之下。
+vaults:
+  - name: snt_local
+    filesystem: local        # local、oss 或 s3
+    path: ./local/vault
+    sources:
+      - name: snt_local_abs
+        provider: abs        # abs / nswvg / rba / tushare
 ```
 
 要点：
 
 - `provider: tushare` 需要 `key`（Tushare token）。
-- 使用 OSS 时，vault/store 写 `filesystem: oss` / `storesystem: oss`，并提供 `identity`、`bucket`、`region`、`prefix`、`in_vpc`。
-- 使用 AWS 时（需安装 `aws` extra），identity 写 `platform: aws`（`type: chain` 走 boto3 凭证链，或 `type: ak` 并提供 `access_key_id` / `secret_access_key` / 可选 `session_token`），vault/store 写 `filesystem: s3` / `storesystem: s3`，并提供 `identity`、`bucket`、`region`、`prefix`，兼容 S3 的服务可加 `endpoint_url`；compute 写 `platform: aws` / `runtime: lambda`，并提供 `function_name` 和 `region`。`qualifier` 默认为 `$LATEST`。
-- 顶层还支持 `identities` / `stores` / `vaults` / `computes` 独立声明，供 source 按名称引用。
+- 使用 OSS 时，vault 写 `filesystem: oss`，并提供 `identity`、`bucket`、`region`、`prefix`、`in_vpc`。
+- 使用 AWS 时（需安装 `p_aws` extra），identity 写 `platform: aws`（`type: chain` 走 boto3 凭证链，或 `type: ak` 并提供 `access_key_id` / `secret_access_key` / 可选 `session_token`），vault 写 `filesystem: s3`，并提供 `identity`、`bucket`、`region`、`prefix`，兼容 S3 的服务可加 `endpoint_url`；compute 写 `platform: aws`，`runtime` 为 `lambda` 或 `glue`，字段见 `app/setting/_compute.py`。
+- vault 名在系统内唯一，source 名在所属 vault 内唯一。顶层还支持 `identities` / `computes` 独立声明，供 vault 和 compute 按名称引用。
+- 本地 vault 的目录：`<root>/sources/<source>/datasets/<dataset>/{origin,compact,definitions,runs}/`，详见 [docs/upgrade.md](docs/upgrade.md)。
 
 **`settings/services.yaml`** 控制服务选择和认证。以下示例启用三个服务。替换域名、邮箱、AUD 和密钥，每个独立令牌用 `fortress auth new` 生成。
 
@@ -193,38 +193,40 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | GET | `/internal/sources[/{source}[/logs]]` | 数据源及日志 |
 | GET | `/internal/datasets[?source=]` | 数据集列表 |
 | GET | `/internal/datasets/{source}/{dataset}` | 数据集详情 |
-| GET | `.../{dataset}/assetfiles｜metadatas｜qualities｜definitions` | 文件、元数据、质量、定义（支持 `since`/`until`） |
-| GET/POST | `.../{dataset}/runs`、`.../runs/{id}` | 查询 / 提交运行 |
+| GET | `.../{dataset}/assetfiles｜qualities` | 数据文件、质量报告（支持 `since`/`until`） |
+| GET | `.../{dataset}/definitions` | 定义的各个版本 |
+| GET/POST | `.../{dataset}/runs`、`.../runs/{id}` | 查询 / 提交运行（状态 `running`、`success`、`failed`） |
 | GET | `/internal/machine/snapshots[?hours=]` | 机器快照 |
 | POST | `/internal/query` | SQL 查询 |
 
 ### 直接以代码运行数据集
 
-不经过 Node，直接用 `entrypoint` 里的 handler（也是部署到 FC 等 Compute 时使用的入口）：
+不经过 Node，直接用 `entrypoint` 里的 handler（也是部署到 FC、Lambda、Glue 等 Compute 时使用的入口）。system 配置取自环境变量 `FORTRESS_SYSTEM_SETTING` 指向的文件（默认 `./system.yaml`）：
 
 ```python
 from app.entrypoint.run_dataset import handler
 
 handler(
     {
+        "vault": "snt_local",
         "source": "snt_local_abs",
         "dataset": "labour_force_month",
         "params": {},
     }
 )
-# -> {"ok": True, "results": [{"source": ..., "dataset": ..., "assetfiles": [...]}]}
+# -> {"ok": True, "vault": ..., "source": ..., "dataset": ..., "run_id": ..., "status": "success", "file_count": ..., "row_count": ...}
 ```
 
-批量运行用 `app.entrypoint.run_datasets`，payload 为 `{"items": [{"source": "snt_local_abs", "dataset": "labour_force_month", "params": {}}]}`。
+`app.entrypoint.compact_dataset` 的 payload 与上面相同（不含 `params`），把 origin 里的小文件合并成少量大文件（写入 `compact/`）。`app.entrypoint.glue_job` 是 AWS Glue job 的脚本，`--payload` 的 JSON 里用 `action` 选择 `run_dataset` 或 `compact_dataset`。
 
 ### 已有数据源与数据集
 
 | provider | 数据集示例 |
 |---|---|
 | `abs` | `labour_force_month`、`price_index_cpi_quarter`、`population_erp_quarter` 等 |
-| `rba` | `g1_cpi_quarter`、`f6_lending_rates_housing_month` 等（需 `rba` extra） |
-| `nswvg` | `psi_week`、`psi_year` |
-| `tushare` | `tradedates`、`etf_list`（需 `tushare` extra 和 key） |
+| `rba` | `g1_cpi_quarter`、`f6_lending_rates_housing_month` 等（需 `s_rba` extra） |
+| `nswvg` | `psi_week`、`psi_year`（读取放在 `local/provision/source/<source>/` 下的文件） |
+| `tushare` | `tradedates`、`etf_list`（需 `s_tushare` extra 和 key） |
 
 完整列表见 `app/resource/source/<provider>/datasets/`。
 
@@ -237,11 +239,12 @@ make clean             # 清理构建与缓存
 ```
 
 - 单元测试放在各模块 `tests/` 下，命名 `test_*_unit.py`。
-- 新增数据集：在 `app/resource/source/<provider>/datasets/` 下加一个继承该 provider Dataset 基类的类，并设置 `name: ClassVar[str]`。
+- 新增数据集：在 `app/resource/source/<provider>/datasets/` 下加一个继承该 provider Dataset 基类的类，并以 `ClassVar` 设置 `name`、`partitions`、`frequency`、`write_mode`（有守卫测试检查）。
 
 ## 文档
 
 - [docs/summary.md](docs/summary.md)：项目定位
+- [docs/upgrade.md](docs/upgrade.md)：湖协议、分层与 Fortress 2 路线图
 - [docs/auth/](docs/auth/)：令牌与访问控制
 - [docs/cluster/architecture.md](docs/cluster/architecture.md)：集群架构
 - [docs/network/cloudflare.md](docs/network/cloudflare.md)：Cloudflare 隧道
@@ -251,8 +254,8 @@ make clean             # 清理构建与缓存
 `make build` 生成 wheel，`make bundle` 生成 Linux ZIP，`make image` 构建容器镜像。默认目标是 x86_64。AWS 依赖需要显式加入，覆盖 extras 时保留实际使用的数据源和服务。
 
 ```bash
-make bundle ARCH=x86_64 BUNDLE_EXTRAS="aws tushare"
-make image ARCH=aarch64 IMAGE_EXTRAS="aws tushare node mcphost webhost"
+make bundle ARCH=x86_64 BUNDLE_EXTRAS="p_aws s_tushare"
+make image ARCH=aarch64 IMAGE_EXTRAS="p_aws s_tushare node mcphost webhost"
 ```
 
 容器默认执行 `fortress start --setting-path /opt/fortress/settings`。运行时将配置目录只读挂载到该路径，确保容器用户能读取配置。详见 [EC2 部署](docs/deploy/ec2.md)、[大陆节点部署](docs/deploy/mainland.md) 和 [Node 架构](docs/node/architecture.md)。

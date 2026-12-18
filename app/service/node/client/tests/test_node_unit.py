@@ -7,6 +7,7 @@ import polars as pl
 import pytest
 
 from app.internal.logstream import LogStream
+from app.protocol.run.run import Run
 from app.service.node.client.node import NodeClient
 from app.service.node.dra import DRABusyError, DRADataResult, DRAQueryError, DRARejectedError
 from app.service.node.service.errors import (
@@ -16,7 +17,7 @@ from app.service.node.service.errors import (
     NodeSourceNotFoundError,
 )
 
-from .conftest import write_assetfile
+from .conftest import write_dataset_run
 
 
 class TestNodeClientIsAbstract:
@@ -47,10 +48,10 @@ class TestContract:
         with pytest.raises(NodeSourceNotFoundError):
             client.get_source("nope")
 
-    def test_list_logs(self, client, source, tmp_path):
-        # The `log` fixture mocks the stream of the source, give it a real one that writes a file
+    def test_list_logs(self, client, vault, tmp_path):
+        # Give the source a real stream that writes a file
         _stream = LogStream(name="src", file_path=tmp_path / "logs", console_verbose=False)
-        object.__setattr__(source, "log_stream", _stream)
+        object.__setattr__(vault.source("src"), "log_stream", _stream)
         _stream.info("first")
         _stream.info("second")
         assert [e["msg"] for e in client.list_logs("src")] == ["second", "first"]
@@ -81,9 +82,8 @@ class TestContract:
         with pytest.raises(NodeDatasetNotFoundError):
             client.get_dataset("src", "nope")
 
-    def test_list_assetfiles(self, client, source):
-        write_assetfile(source, "beta", "a.parquet", pl.DataFrame({"a": [1]}), {"year": "2023"})
-        write_assetfile(source, "beta", "b.parquet", pl.DataFrame({"a": [1]}), {"year": "2024"})
+    def test_list_assetfiles(self, client, vault):
+        write_dataset_run(vault, "beta", pl.DataFrame({"a": [1, 1], "year": ["2023", "2024"]}))
         _res = client.list_assetfiles("src", "beta")
         assert sorted(f["partitions"]["year"] for f in _res) == ["2023", "2024"]
 
@@ -91,50 +91,50 @@ class TestContract:
         with pytest.raises(NodeDatasetNotFoundError):
             client.list_assetfiles("src", "nope")
 
-    def test_list_assetfiles_window(self, client, source):
-        write_assetfile(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_list_assetfiles_window(self, client, vault):
+        write_dataset_run(vault, "alpha", pl.DataFrame({"a": [1]}))
         _modified = client.list_assetfiles("src", "alpha")[0]["modified_at"]
         assert len(client.list_assetfiles("src", "alpha", since=_modified - 10)) == 1
         assert len(client.list_assetfiles("src", "alpha", since=_modified + 10)) == 0
         assert len(client.list_assetfiles("src", "alpha", until=_modified - 10)) == 0
 
-    def test_list_assetfiles_window_accepts_datetimes(self, client, source):
-        write_assetfile(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_list_assetfiles_window_accepts_datetimes(self, client, vault):
+        write_dataset_run(vault, "alpha", pl.DataFrame({"a": [1]}))
         _now = datetime.now(timezone.utc)
         assert len(client.list_assetfiles("src", "alpha", since=_now - timedelta(days=1))) == 1
         assert len(client.list_assetfiles("src", "alpha", since=_now + timedelta(days=1))) == 0
 
-    def test_list_metadatas(self, client, source):
-        write_assetfile(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
-        write_assetfile(source, "alpha", "bare.parquet", pl.DataFrame({"a": [1]}), metadata=False)
-        _by_name = {m["assetfile"]["name"]: m["metadata"] for m in client.list_metadatas("src", "alpha")}
-        assert set(_by_name["a.parquet"]) == {"quality", "definition"}
-        assert _by_name["bare.parquet"] is None
-
-    def test_list_qualities(self, client, source):
-        write_assetfile(source, "alpha", "a.parquet", pl.DataFrame({"a": [1, 2, 3]}))
+    def test_list_qualities(self, client, vault):
+        write_dataset_run(vault, "alpha", pl.DataFrame({"a": [1, 2, 3]}))
         _res = client.list_qualities("src", "alpha")
         assert _res[0]["quality"]["height"] == 3
 
-    def test_list_definitions(self, client, source):
-        write_assetfile(source, "beta", "a.parquet", pl.DataFrame({"a": [1]}), {"year": "2022"})
-        write_assetfile(source, "beta", "b.parquet", pl.DataFrame({"a": [1]}), {"year": "2023"})
-        write_assetfile(source, "beta", "c.parquet", pl.DataFrame({"a": [1], "b": [2]}), {"year": "2024"})
-        _by_size = {len(g["columns"]): g for g in client.list_definitions("src", "beta")}
-        assert sorted(p["year"] for p in _by_size[1]["partitions"]) == ["2022", "2023"]
-        assert [p["year"] for p in _by_size[2]["partitions"]] == ["2024"]
+    def test_list_definitions(self, client, vault):
+        write_dataset_run(
+            vault, "beta", pl.DataFrame({"a": [1], "year": ["2022"]}), Run(run_id="20240101T000000Z-00000001")
+        )
+        write_dataset_run(
+            vault, "beta", pl.DataFrame({"a": [1], "year": ["2023"]}), Run(run_id="20240102T000000Z-00000002")
+        )
+        write_dataset_run(
+            vault, "beta", pl.DataFrame({"a": [1], "b": [2], "year": ["2024"]}), Run(run_id="20240103T000000Z-00000003")
+        )
+        _res = client.list_definitions("src", "beta")
+        assert [len(g["columns"]) for g in _res] == [2, 3]
+        assert sorted(p["year"] for p in _res[0]["partitions"]) == ["2022", "2023"]
+        assert [p["year"] for p in _res[1]["partitions"]] == ["2024"]
 
-    def test_list_runs(self, client, source):
-        source.dataset("alpha").run(params={"date": "2024-01-01"})
+    def test_list_runs(self, client, vault):
+        vault.dataset("src", "alpha").run()
         _res = client.list_runs("src", "alpha")
         assert len(_res) == 1
-        assert _res[0]["status"] == "completed"
-        assert _res[0]["params"] == {"date": "2024-01-01"}
+        assert _res[0]["status"] == "success"
+        assert _res[0]["owner"] == "centre"
 
-    def test_list_runs_filters(self, client, source):
-        _dataset = source.dataset("alpha")
-        _dataset.run()
-        _dataset.run()
+    def test_list_runs_filters(self, client, vault):
+        _dataset = vault.dataset("src", "alpha")
+        _dataset.run(run=Run(run_id="20240101T000000Z-00000001"))
+        _dataset.run(run=Run(run_id="20240102T000000Z-00000002"))
         assert len(client.list_runs("src", "alpha", limit=1)) == 1
         assert client.list_runs("src", "alpha", status="failed") == []
 
@@ -148,18 +148,19 @@ class TestContract:
 
     def test_submit_dataset_run_and_get_it_back(self, client):
         _run = client.submit_dataset_run("src", "alpha", {"date": "2024-01-01"})
-        assert _run["params"] == {"date": "2024-01-01"}
+        assert _run["status"] == "running"
         for _ in range(200):
             _res = client.get_dataset_run("src", "alpha", _run["id"])
-            if _res["status"] != "started":
+            if _res["status"] != "running":
                 break
             time.sleep(0.05)
         assert _res["id"] == _run["id"]
-        assert _res["status"] == "completed"
+        assert _res["status"] == "success"
+        assert _res["events"] == []
         assert [r["id"] for r in client.list_runs("src", "alpha")] == [_run["id"]]
 
     def test_submit_dataset_run_without_params(self, client):
-        assert not client.submit_dataset_run("src", "alpha")["params"]
+        assert client.submit_dataset_run("src", "alpha")["status"] == "running"
 
     def test_submit_dataset_run_of_unknown_dataset_raises(self, client):
         with pytest.raises(NodeDatasetNotFoundError):
@@ -167,29 +168,28 @@ class TestContract:
 
     def test_get_unknown_dataset_run_raises(self, client):
         with pytest.raises(NodeRunNotFoundError):
-            client.get_dataset_run("src", "alpha", "run-missing")
+            client.get_dataset_run("src", "alpha", "20240101T000000Z-00000000")
 
     def test_get_dataset_run_of_unknown_dataset_raises(self, client):
         with pytest.raises(NodeDatasetNotFoundError):
             client.get_dataset_run("src", "nope", "x")
 
-    def test_query(self, client, source):
-        write_assetfile(source, "alpha", "a.parquet", pl.DataFrame({"a": [1, 2, 3]}))
+    def test_query(self, client, vault):
+        write_dataset_run(vault, "alpha", pl.DataFrame({"a": [1, 2, 3]}))
         _res = client.query("SELECT max(a) AS top FROM src.alpha")
         assert isinstance(_res, DRADataResult)
         assert _res.columns == ["top"]
         assert _res.rows == [[3]]
         assert _res.truncated is False
 
-    def test_sum_of_integers_is_a_number(self, client, source):
-        write_assetfile(source, "alpha", "a.parquet", pl.DataFrame({"a": [1, 2, 3]}))
+    def test_sum_of_integers_is_a_number(self, client, vault):
+        write_dataset_run(vault, "alpha", pl.DataFrame({"a": [1, 2, 3]}))
         _res = client.query("SELECT sum(a) AS total FROM src.alpha")
         assert _res.rows == [[6]]
         assert type(_res.rows[0][0]) is int
 
-    def test_query_with_partitions(self, client, source):
-        write_assetfile(source, "beta", "a.parquet", pl.DataFrame({"a": [1]}), {"year": "2023"})
-        write_assetfile(source, "beta", "b.parquet", pl.DataFrame({"a": [5]}), {"year": "2024"})
+    def test_query_with_partitions(self, client, vault):
+        write_dataset_run(vault, "beta", pl.DataFrame({"a": [1, 5], "year": ["2023", "2024"]}))
         _res = client.query("SELECT max(a) FROM src.beta WHERE year = '2024'")
         assert _res.rows == [[5]]
 
@@ -197,8 +197,8 @@ class TestContract:
         with pytest.raises(DRARejectedError):
             client.query("DROP TABLE x")
 
-    def test_failed_query_raises(self, client, source):
-        write_assetfile(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_failed_query_raises(self, client, vault):
+        write_dataset_run(vault, "alpha", pl.DataFrame({"a": [1]}))
         with pytest.raises(DRAQueryError):
             client.query("SELECT nope FROM src.alpha")
 

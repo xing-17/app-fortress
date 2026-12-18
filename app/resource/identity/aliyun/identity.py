@@ -3,12 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from alibabacloud_credentials.client import Client as CredentialClient
 from alibabacloud_credentials.client import CredentialModel
 from alibabacloud_credentials.models import Config as CredentialConfig
-from pydantic import Field
 
 from app.internal.constant.aliyunidentitytype import AliyunIdentityType
 from app.internal.constant.platform import Platform
@@ -18,6 +18,7 @@ from app.resource.identity.aliyun.identitysecret import AliyunIdentitySecret
 from app.setting._identity import AliyunIdentitySetting
 
 
+@dataclass(kw_only=True)
 class AliyunIdentity(BaseIdentity):
     """
     Aliyun Identity 身份认证
@@ -41,8 +42,6 @@ class AliyunIdentity(BaseIdentity):
             阿里云Access Key Secret(默认None)
         region (str | None):
             阿里云地区(默认None)
-        tags (dict[str, str]):
-            权限标签(默认空字典)
 
     Methods:
     ----------
@@ -51,7 +50,7 @@ class AliyunIdentity(BaseIdentity):
         get_credential() -> CredentialModel:
             获取Aliyun身份的凭证信息，底层CredentialClient按身份缓存复用并自行刷新临时凭证。
         as_secret() -> AliyunIdentitySecret:
-            实时获取凭证并转换为AliyunSecret，密钥以SecretStr持有，可能访问网络，不要缓存返回值。
+            实时获取凭证并转换为AliyunSecret，可能访问网络，不要缓存返回值。
         describe() -> str:
             返回Access的描述信息，敏感信息会被掩码。
         sha256() -> str:
@@ -64,7 +63,6 @@ class AliyunIdentity(BaseIdentity):
         ...     type="ak",
         ...     access_key_id="your_access_key_id",
         ...     access_key_secret="your_access_key_secret",
-        ...     tags={"env": "production"},
         ... )
         >>> print(aliyun_identity.name)
         my_aliyun_identity
@@ -81,23 +79,10 @@ class AliyunIdentity(BaseIdentity):
 
     # Enforced instance variables
     # [Inherited] name: str
-    # [Inherited] tags: dict[str, str]
-    type: AliyunIdentityType = Field(
-        default=AliyunIdentityType.CHAIN,
-        description="Aliyun 身份类型",
-    )
-    access_key_id: str | None = Field(
-        default=None,
-        description="阿里云 Access Key ID",
-    )
-    access_key_secret: str | None = Field(
-        default=None,
-        description="阿里云 Access Key Secret",
-    )
-    region: str | None = Field(
-        default=None,
-        description="阿里云 region",
-    )
+    type: AliyunIdentityType = AliyunIdentityType.CHAIN
+    access_key_id: str | None = None
+    access_key_secret: str | None = None
+    region: str | None = None
 
     @classmethod
     def from_setting(
@@ -119,7 +104,6 @@ class AliyunIdentity(BaseIdentity):
                 name=getattr(setting, "osenv_region"),
                 default=getattr(setting, "region"),
             ),
-            tags=getattr(setting, "tags"),
         )
 
     @classmethod
@@ -137,7 +121,8 @@ class AliyunIdentity(BaseIdentity):
             return CredentialClient()
         elif self.type == AliyunIdentityType.AK:
             if not self.access_key_id or not self.access_key_secret:
-                raise ValueError("Access key ID and Secret must be provided for AK identity")
+                _msg: str = "Access key ID and Secret must be provided for AK identity"
+                raise ValueError(_msg)
             _config = CredentialConfig(
                 type="access_key",
                 access_key_id=self.access_key_id,
@@ -145,7 +130,8 @@ class AliyunIdentity(BaseIdentity):
             )
             return CredentialClient(_config)
         else:
-            raise ValueError(f"Unsupported Aliyun identity type: {self.type}")
+            _msg: str = f"Unsupported Aliyun identity type: {self.type}"
+            raise ValueError(_msg)
 
     def get_credential(self) -> CredentialModel:
         _key: str = self.sha256()

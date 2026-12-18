@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -37,13 +37,13 @@ class BuildingApprovalsGCCSAMonthDataset(ABSDataset):
         "Catalogue number: 8731.0"
     )
     dataflow_id: ClassVar[str] = "BA_GCCSA"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description="What is measured: 1 number of dwelling units, 2 value of building jobs, 3 number of building jobs valued $50,000 or more.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="VALUE",
             description=(
                 "Dimension, not the observation: value band of the building job (the figure is in OBS_VALUE): 1 Total, 2 $50 million and over, 3 $20 million to less than $50 million, "
@@ -51,11 +51,11 @@ class BuildingApprovalsGCCSAMonthDataset(ABSDataset):
                 "6 $250,000 to less than $1 million, 7 $50,000 to less than $250,000."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="SECTOR",
             description="Ownership of the building: 9 Total Sectors, 1 Private Sector, 5 Public Sector.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="WORK_TYPE",
             description=(
                 "Type of building work: TOT Total Work, 1 New, 2 Alterations and additions, "
@@ -64,7 +64,7 @@ class BuildingApprovalsGCCSAMonthDataset(ABSDataset):
                 "8 Alterations and additions including conversions."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="BUILDING_TYPE",
             description=(
                 "Type of building: TOT All Buildings, 100 Total Residential, 110 Houses, "
@@ -73,11 +73,11 @@ class BuildingApprovalsGCCSAMonthDataset(ABSDataset):
                 "Codes below a total split it, e.g. 131 apartments in a one or two storey block, 210 retail and wholesale trade buildings."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="TSEST",
             description="Adjustment type of the series: 10 Original, 20 Seasonally Adjusted, 30 Trend, 40 Sensitivity Upper, 50 Sensitivity Lower.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description=(
                 "State or Greater Capital City Statistical Area (GCCSA). "
@@ -87,11 +87,11 @@ class BuildingApprovalsGCCSAMonthDataset(ABSDataset):
                 "100 weighted average of eight capital cities, 150 weighted average of rest of state."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="UNIT_MULT",
             description="Power-of-ten multiplier of OBS_VALUE, the figure in UNIT_MEASURE is OBS_VALUE x 10^UNIT_MULT, e.g. 0 units, 3 thousands, 6 millions.",
         ),

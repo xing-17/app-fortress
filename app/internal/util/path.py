@@ -12,6 +12,7 @@ class IPath(IAbstractUtility):
     Path Utility for local system operations.
 
     Methods:
+    ----------
         resolve(value: Path | str) -> Path:
             Resolve the given value to a Path object.
         validate_exists(value: Path | str) -> Path:

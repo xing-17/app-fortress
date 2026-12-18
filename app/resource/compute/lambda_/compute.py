@@ -3,24 +3,22 @@ from __future__ import annotations
 import json
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import Any, ClassVar
-
-from pydantic import Field, PrivateAttr, model_validator
 
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.platform import Platform
-from app.internal.util.frn import IFrn
+from app.internal.logstream.stream import LogStream
 from app.internal.util.id import IID
 from app.resource._client.lambda_.client import LambdaClient
-from app.resource._global.identities import GlobalIdentities
 from app.resource.compute._common._compute import BaseCompute
 from app.resource.compute._common._run import ComputeRun
 from app.resource.identity._common._identity import BaseIdentity
 from app.resource.identity.aws import AWSIdentity
 from app.setting._compute import LambdaComputeSetting
-from app.setting._identity import AbstractIdentitySetting
 
 
+@dataclass(kw_only=True)
 class LambdaCompute(BaseCompute):
     """
     AWS Lambda compute, invokes a deployed function through the Invoke API.
@@ -43,8 +41,6 @@ class LambdaCompute(BaseCompute):
             Platform type, fixed as Platform.AWS
         client (LambdaClient):
             Lambda client cached by region/identity/endpoint_url/timeout_seconds
-        frn (str):
-            Compute FRN
 
     Args:
     ----------
@@ -66,10 +62,6 @@ class LambdaCompute(BaseCompute):
             AWS identity, default AWSIdentity.default()
         description (str):
             Description
-        store (BaseStore | AbstractStoreSetting | str | None):
-            Store recording the run results
-        tags (dict[str, str]):
-            Tags
 
     Methods:
     ----------
@@ -81,7 +73,7 @@ class LambdaCompute(BaseCompute):
         submit(payload: dict[str, Any] | None = None, raise_on_error: bool = False) -> ComputeRun:
             Invoke the function on a local thread pool and return the run at once,
             run.external_id is the token for local tracking.
-        refresh(run: ComputeRun | str) -> ComputeRun:
+        refresh(run: ComputeRun) -> ComputeRun:
             Update the run to COMPLETED or FAILED once the invocation ended, the result is the returned JSON object.
         export() -> dict[str, Any]:
             Export as a dictionary, identity keeps only its name.
@@ -101,58 +93,52 @@ class LambdaCompute(BaseCompute):
     # Enforced instance variables
     # [Inherited] name: str
     # [Inherited] description: str
-    # [Inherited] tags: dict[str, str]
-    function_name: str = Field(
-        ...,
-        description="[Required] Lambda function name or ARN",
-        min_length=1,
-    )
-    region: str = Field(
-        ...,
-        description="[Required] Region of the function",
-    )
-    qualifier: str = Field(
-        default="$LATEST",
-        description="[Optional] Function version or alias",
-    )
-    endpoint_url: str | None = Field(
-        default=None,
-        description="[Optional] Custom endpoint, default AWS",
-    )
-    timeout_seconds: float = Field(
-        default=600,
-        description="[Optional] Read timeout of an invocation in seconds",
-        gt=0,
-    )
-    max_workers: int = Field(
-        default=8,
-        description="[Optional] Max local concurrent invocations of submit",
-        ge=1,
-    )
-    identity: AWSIdentity | AbstractIdentitySetting | str | None = Field(
-        default=None,
-        description="[Optional] AWS identity used to invoke the function",
-    )
+    # [Inherited] log_stream: LogStream | None
+    function_name: str
+    region: str
+    qualifier: str = "$LATEST"
+    endpoint_url: str | None = None
+    timeout_seconds: float = 600
+    max_workers: int = 8
+    identity: AWSIdentity | None = None
 
     # Enforced private instance variables
-    _pool: ThreadPoolExecutor | None = PrivateAttr(default=None)
-    _futures: dict[str, Future[dict[str, Any]]] = PrivateAttr(default_factory=dict)
-    _lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+    _pool: ThreadPoolExecutor | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _futures: dict[str, Future[dict[str, Any]]] = field(
+        default_factory=dict,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
 
-    @model_validator(mode="after")
-    def _derive_identity(self) -> "LambdaCompute":
-        _identity: BaseIdentity = GlobalIdentities.resolve(
-            value=self.identity,
-            default=AWSIdentity.default(),
-            platform=Platform.AWS,
-        )
-        object.__setattr__(self, "identity", _identity)
-        return self
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.function_name:
+            raise ValueError("function_name must not be empty")
+        if self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be greater than 0")
+        if self.max_workers < 1:
+            raise ValueError("max_workers must be at least 1")
+        if self.identity is None:
+            self.identity = AWSIdentity.default()
 
     @classmethod
     def from_setting(
         cls,
         setting: LambdaComputeSetting,
+        identity: BaseIdentity | None = None,
+        log_stream: LogStream | None = None,
     ) -> LambdaCompute:
         return cls(
             name=setting.name,
@@ -162,12 +148,9 @@ class LambdaCompute(BaseCompute):
             endpoint_url=setting.endpoint_url,
             timeout_seconds=setting.timeout_seconds,
             max_workers=setting.max_workers,
-            identity=setting.identity,
+            identity=cls._load_identity(setting.identity, identity),
             description=setting.description,
-            store=setting.store,
-            log_stream=setting.log,
-            max_run_records=setting.max_run_records,
-            tags=setting.tags,
+            log_stream=log_stream,
         )
 
     @property
@@ -177,19 +160,6 @@ class LambdaCompute(BaseCompute):
             identity=self.identity,
             endpoint_url=self.endpoint_url,
             timeout_seconds=self.timeout_seconds,
-        )
-
-    @property
-    def frn(self) -> str:
-        return IFrn.resolve(
-            [
-                "compute",
-                f"platform={self.platform}",
-                f"runtime={self.runtime}",
-                f"region={self.region}",
-                f"function={self.function_name}",
-                f"name={self.name}",
-            ]
         )
 
     def _execute(
@@ -205,7 +175,8 @@ class LambdaCompute(BaseCompute):
         )
         _reserr: str | None = _res.get("error")
         if _reserr:
-            raise RuntimeError(f"Lambda function '{_name}' failed: {_reserr}")
+            _msg: str = f"Lambda function '{_name}' failed: {_reserr}"
+            raise RuntimeError(_msg)
         _body: dict[str, Any] = _res.get("body", {})
         return _body
 
@@ -225,9 +196,10 @@ class LambdaCompute(BaseCompute):
 
     def refresh(
         self,
-        run: ComputeRun | str,
+        run: ComputeRun,
     ) -> ComputeRun:
-        # poll and record under one lock, so concurrent refreshes cannot record conflicting outcomes
+        # poll and record under one lock,
+        # so concurrent refreshes cannot record conflicting outcomes
         with self._lock:
             return super().refresh(run)
 
@@ -238,9 +210,6 @@ class LambdaCompute(BaseCompute):
         _external_id: str = run.external_id
         _future: Future[dict[str, Any]] | None = self._futures.get(_external_id)
         if _future is None:
-            _stored: ComputeRun | None = self.lookup(run.id)
-            if _stored is not None and _stored.is_finished:
-                return _stored
             # not submitted by this instance or lost across a restart
             run.fail(error="Invocation not found")
             return run

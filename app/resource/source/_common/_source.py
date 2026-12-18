@@ -5,14 +5,12 @@ import inspect
 import pkgutil
 import threading
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any, ClassVar
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, PrivateAttr, field_validator, model_validator
-
-from app.internal.abstract.domain import IAbstractTaggedDomain
+from app.internal.abstract.domain import IAbstractDomain
 from app.internal.constant.geocountry import GeoCountry
 from app.internal.constant.sourceboard import SourceBoard
 from app.internal.constant.sourceprovider import (
@@ -21,32 +19,18 @@ from app.internal.constant.sourceprovider import (
     SourceProviderType,
 )
 from app.internal.logstream import LogStream
-from app.internal.util.frn import IFrn
-from app.resource._global.logstreams import GlobalLogStreams
-from app.resource._global.stores import GlobalStores
-from app.resource._global.vaults import GlobalVaults
-from app.resource.asset._common._vault import BaseVault
-from app.resource.asset.local.vault import LocalVault
+from app.protocol.storage.storage import Storage
 from app.resource.source._common._dataset import BaseDataset
-from app.resource.store._common._store import BaseStore
-from app.resource.store.file.store import FileStore
-from app.setting._log import LogSetting
 from app.setting._source import UnionSourceSetting
-from app.setting._store import AbstractStoreSetting
-from app.setting._vault import AbstractVaultSetting
 
 
+@dataclass(kw_only=True)
 class BaseSource(
-    IAbstractTaggedDomain,
+    IAbstractDomain,
     ABC,
 ):
     """
     Base class for data sources, each source owns a collection of datasets
-
-    Attributes:
-    ----------
-        frn (str):
-            Source FRN (Fortress resource identifier)
 
     Args:
     ----------
@@ -64,34 +48,33 @@ class BaseSource(
             Source description
         max_threads (int):
             Datasets of the source a node runs at the same time, default is 1
-        timezone (str):
-            IANA timezone of the source, datasets take their `snapshotdate` in it,
-            default is "UTC" (None is treated as "UTC"), an unknown name raises ValueError
-        vault (BaseVault | AbstractVaultSetting | str):
-            Source landing vault, resolved through GlobalVaults
-        store (BaseStore | AbstractStoreSetting | str):
-            Source semi-structured data store, resolved through GlobalStores
-        log_stream (LogStream | LogSetting | str | None):
-            Source log stream, resolved through GlobalLogStreams,
-            a stream named after the source is used when omitted
-        tags (dict[str, str]):
-            Source tags
+        provision_path (Path | str | None):
+            Folder of manual downloads, default is ./local/provision/source/<name>
+        log_stream (LogStream | None):
+            Source log stream, a stream named after the source is used when omitted
+        storage (Storage | None):
+            Where the vault of the source is, handed to its datasets, default is None (the datasets cannot run)
+        owner (str | None):
+            Who runs the datasets: the node name, or a label of the compute, default is the source name
 
     Methods:
     ----------
         list_dataset_classes() -> list[type[BaseDataset]]:
             Discover dataset classes under the subclass `_datasets_module`,
             raising TypeError if any of them is abstract.
-        from_setting(setting: UnionSourceSetting) -> BaseSource:
+        from_setting(setting: UnionSourceSetting, log_stream: LogStream | None = None, storage: Storage | None = None, owner: str | None = None) -> BaseSource:
             Build the source from its setting.
         list_dataset_names() -> list[str]:
             List the names of all discovered datasets.
         get_dataset_class(name: str) -> type[BaseDataset] | None:
             Get a discovered dataset class by name, None if not found.
         dataset(name: str) -> BaseDataset:
-            Construct a dataset by name with the source vault, store and log stream.
+            Construct a dataset by name (once, then cached) with the source log stream, storage, name,
+            owner and the provider kwargs. One instance per dataset.
         list_datasets() -> list[BaseDataset]:
             Construct (lazily, then cached) all datasets of the source.
+        list_logs(limit: int | None = 500) -> list:
+            Read the records of the source log stream.
         show() -> None:
             Log the source and its dataset names.
         export() -> dict[str, Any]:
@@ -99,121 +82,59 @@ class BaseSource(
 
     """
 
-    # --------------------------------------------------
-    # Class variables section
-    # --------------------------------------------------
-
-    # ---------- Enforced PUBLIC class variables ----------
+    # Enforced public class variables
     provider: ClassVar[SourceProvider]
     type: ClassVar[SourceProviderType]
     board: ClassVar[SourceBoard]
     country: ClassVar[GeoCountry]
     fetch_type: ClassVar[SourceFetchType]
 
-    # ---------- Enforced PRIVATE class variables ----------
+    # Enforced private class variables
     _datasets_module: ClassVar[str]
     _provision_base_path: ClassVar[Path] = Path("./local/provision/source")
 
-    # --------------------------------------------------
-    # Instance variables section
-    # --------------------------------------------------
+    # Enforced public instance variables
+    name: str
+    description: str | None = None
+    max_threads: int = 1
+    provision_path: Path | str | None = None
+    log_stream: LogStream | None = None
+    storage: Storage | None = field(default=None, repr=False)
+    owner: str | None = None
 
-    # ---------- Enforced PUBLIC instance variables ----------
-    name: str = Field(
-        ...,
-        description="[Required] Source name",
+    # Enforced private instance variables
+    _dataset_classes: list[type[BaseDataset]] = field(
+        default_factory=list,
+        init=False,
+        repr=False,
+        compare=False,
     )
-    description: str | None = Field(
-        default=None,
-        description="[Optional] Source description.",
+    _datasets: dict[str, BaseDataset] = field(
+        default_factory=dict,
+        init=False,
+        repr=False,
+        compare=False,
     )
-    max_threads: int = Field(
-        default=1,
-        ge=1,
-        description="[Optional] Datasets of the source run at the same time",
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock,
+        init=False,
+        repr=False,
+        compare=False,
     )
-    timezone: str = Field(
-        default="UTC",
-        description="[Optional] IANA timezone of the source, inherited by its datasets",
-    )
-    provision_path: Path | str | None = Field(
-        default=None,
-        description="[Optional] The provision path for manual downloads.",
-    )
-    vault: BaseVault | AbstractVaultSetting | str | None = Field(
-        default=None,
-        description="[Optional] Source landing vault",
-    )
-    store: BaseStore | AbstractStoreSetting | str | None = Field(
-        default=None,
-        description="[Optional] Source semi-structured data store",
-    )
-    log_stream: LogStream | LogSetting | str | None = Field(
-        default=None,
-        description="[Optional] Source log stream",
-    )
-    # [Inherited] tags: dict[str, str]
 
-    # ---------- Enforced PRIVATE instance variables ----------
-    _dataset_classes: list[type[BaseDataset]] | None = PrivateAttr(default=None)
-    _datasets: list[BaseDataset] | None = PrivateAttr(default=None)
-    _lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
-
-    @field_validator("timezone", mode="before")
-    @classmethod
-    def _validate_timezone(cls, value: Any) -> str:
-        if value is None:
-            return "UTC"
-
-        # ITimezone.resolve falls back to UTC silently
-        # typo must fail here instead
-        try:
-            ZoneInfo(str(value))
-        except (ZoneInfoNotFoundError, ValueError) as e:
-            raise ValueError(f"Unknown timezone: {value!r}") from e
-        return str(value)
-
-    @model_validator(mode="after")
-    def _derive_provision_path(self) -> "BaseSource":
+    def __post_init__(self) -> None:
+        if self.max_threads < 1:
+            raise ValueError("max_threads must be at least 1")
         if self.provision_path is None:
             _path: Path = self._provision_base_path / self.name
         else:
-            _path: Path = Path(self.provision_path)
-        _path: Path = Path(_path).expanduser().resolve()
-        object.__setattr__(self, "provision_path", Path(_path))
-        return self
-
-    @model_validator(mode="after")
-    def _derive_vault(self) -> "BaseSource":
-        _vault: BaseVault = GlobalVaults.resolve(
-            value=self.vault,
-            default=LocalVault.default(name="source"),
-        )
-        object.__setattr__(self, "vault", _vault)
-        return self
-
-    @model_validator(mode="after")
-    def _derive_store(self) -> "BaseSource":
-        _store: BaseStore = GlobalStores.resolve(
-            value=self.store,
-            default=FileStore.default(name="source"),
-        )
-        object.__setattr__(self, "store", _store)
-        return self
-
-    @model_validator(mode="after")
-    def _derive_log_stream(self) -> "BaseSource":
-        _log_stream: LogStream = GlobalLogStreams.resolve(
-            value=self.log_stream,
-            default=LogStream(name=f"{self.name}"),
-        )
-        object.__setattr__(self, "log_stream", _log_stream)
-        return self
-
-    @model_validator(mode="after")
-    def _derive_dataset_classes(self) -> "BaseSource":
+            _path = Path(self.provision_path)
+        self.provision_path = _path.expanduser().resolve()
+        if self.log_stream is None:
+            self.log_stream = LogStream(name=self.name)
+        if self.owner is None:
+            self.owner = self.name
         self._dataset_classes = self.list_dataset_classes()
-        return self
 
     @classmethod
     def list_dataset_classes(cls) -> list[type[BaseDataset]]:
@@ -244,23 +165,20 @@ class BaseSource(
     def from_setting(
         cls,
         setting: UnionSourceSetting,
+        log_stream: LogStream | None = None,
+        storage: Storage | None = None,
+        owner: str | None = None,
     ) -> BaseSource: ...
 
-    @property
-    def frn(self) -> str:
-        return IFrn.resolve(
-            [
-                "source",
-                f"provider={self.provider}",
-                f"name={self.name}",
-            ]
-        )
+    def _dataset_kwargs(
+        self,
+        klass: type[BaseDataset],
+    ) -> dict[str, Any]:
+        # Provider specific fields of the dataset class
+        return {}
 
     def list_dataset_names(self) -> list[str]:
-        res: list[str] = []
-        for _klass in self._dataset_classes:
-            res.append(_klass.name)
-        return res
+        return [_klass.name for _klass in self._dataset_classes]
 
     def get_dataset_class(
         self,
@@ -271,32 +189,36 @@ class BaseSource(
                 return dataset_class
         return None
 
-    @abstractmethod
     def dataset(
         self,
         name: str,
-    ) -> BaseDataset: ...
+    ) -> BaseDataset:
+        with self._lock:
+            if name in self._datasets:
+                return self._datasets[name]
+            _klass: type[BaseDataset] | None = self.get_dataset_class(name)
+            if not _klass:
+                raise ValueError(f"Dataset '{name}' not found.")
+            _dataset: BaseDataset = _klass(
+                log_stream=self.log_stream,
+                storage=self.storage,
+                source=self.name,
+                owner=self.owner,
+                **self._dataset_kwargs(_klass),
+            )
+            self._datasets[name] = _dataset
+            return _dataset
 
     def list_datasets(self) -> list[BaseDataset]:
         with self._lock:
-            _result: list[BaseDataset] = []
-            if self._datasets is None:
-                for _klass in self._dataset_classes:
-                    _klass_name: str = _klass.name
-                    _instance: BaseDataset = self.dataset(name=_klass_name)
-                    _result.append(_instance)
-                self._datasets = _result
-            return list(self._datasets)
+            return [self.dataset(name=_klass.name) for _klass in self._dataset_classes]
 
     def list_logs(
         self,
         limit: int | None = 500,
     ) -> list:
         with self._lock:
-            _result: list = []
-            for _record in self.log_stream.read(limit=limit):
-                _result.append(_record)
-            return _result
+            return list(self.log_stream.read(limit=limit))
 
     def show(self) -> None:
         self.log_stream.info(f"Source {self.provider} {self.name}")
@@ -304,18 +226,14 @@ class BaseSource(
             self.log_stream.info(f" - Dataset {dataset_name}")
 
     def export(self) -> dict[str, Any]:
-        _res: dict[str, Any] = self.model_dump(
-            exclude={"vault", "store", "log_stream"},
-            mode="json",
-            round_trip=True,
-        )
-        # ClassVars are not part of model_dump, so add the identity explicitly
-        _res["frn"] = self.frn
-        _res["provider"] = str(self.provider)
-        _res["type"] = str(self.type)
-        _res["board"] = str(self.board)
-        _res["country"] = str(self.country)
-        _res["fetch_type"] = str(self.fetch_type)
-        _res["vault"] = self.vault.export()
-        _res["store"] = self.store.export()
-        return _res
+        return {
+            "provider": str(self.provider),
+            "type": str(self.type),
+            "board": str(self.board),
+            "country": str(self.country),
+            "fetch_type": str(self.fetch_type),
+            "name": self.name,
+            "description": self.description,
+            "max_threads": self.max_threads,
+            "provision_path": str(self.provision_path),
+        }

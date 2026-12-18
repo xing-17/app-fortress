@@ -5,7 +5,7 @@ from enum import StrEnum
 
 class FrequencyOption(StrEnum):
     """
-    Frequency Options
+    Frequency options.
 
     Values:
     ----------

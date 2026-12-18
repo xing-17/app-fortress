@@ -26,6 +26,11 @@ class TreeFormat(logging.Formatter):
     """
     Tree formatter for logging.
 
+    Methods:
+    ----------
+        format(record: LogEvent) -> str:
+            Render the log event as a header line and an indented tree of its non-empty fields.
+
     """
 
     def __init__(self) -> None:
@@ -126,6 +131,11 @@ class ColorTreeFormat(TreeFormat):
     """
     Colored tree formatter for logging.
 
+    Methods:
+    ----------
+        format(record: LogEvent) -> str:
+            Render the tree, wrapped in the color of the log level.
+
     """
 
     def __init__(self) -> None:
@@ -145,7 +155,12 @@ class ColorTreeFormat(TreeFormat):
 
 class TextFormat(logging.Formatter):
     """
-    Plain console formatter
+    Plain console formatter.
+
+    Methods:
+    ----------
+        format(record: logging.LogRecord) -> str:
+            Render the record as `<time> [<level>]: <message>`.
 
     """
 
@@ -165,7 +180,12 @@ class TextFormat(logging.Formatter):
 
 class ColorTextFormat(TextFormat):
     """
-    Colored console formatter
+    Colored console formatter.
+
+    Methods:
+    ----------
+        format(record: logging.LogRecord) -> str:
+            Render the plain text, wrapped in the color of the log level.
 
     """
 
@@ -189,7 +209,12 @@ class ColorTextFormat(TextFormat):
 
 class FileFormat(logging.Formatter):
     """
-    File JSONlines formatter
+    File JSONlines formatter.
+
+    Methods:
+    ----------
+        format(record: LogEvent) -> str:
+            Render the log event as one JSON line with sorted keys.
 
     """
 
@@ -214,6 +239,18 @@ class FileFormat(logging.Formatter):
 
 
 class FormatFactory:
+    """
+    Registry of formatters by case-insensitive name.
+
+    Methods:
+    ----------
+        add(name: str, klass: logging.Formatter) -> None:
+            Register a formatter under a name.
+        get(name: str | None = None) -> logging.Formatter | None:
+            Return the formatter of a name, the plain text formatter when the name is unknown.
+
+    """
+
     def __init__(self) -> None:
         self._registry: dict[str, logging.Formatter] = {}
         self._default: logging.Formatter = TextFormat()

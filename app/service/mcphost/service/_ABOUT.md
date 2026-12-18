@@ -182,17 +182,17 @@ The AI is guided to the flow `list_datasets` → `get_schema` → `query`, with 
 | `list_nodes()` | `list_sources` (all nodes) | Per node: name, `reachable`, source names, or a fixed `error` text when it is down |
 | `list_datasets(source?, node?)` | `list_datasets` (all nodes, or one) | `datasets` (node, dataset, description, frequency, partition keys) and `nodes` (reachable or not). A node that does not know `source` is skipped; the call fails only when no node knows it |
 | `get_schema(dataset)` | `get_dataset`, `list_definitions` | Description, partition keys, and `definitions`: each distinct schema (columns with type, `description` and `unit`, both empty when the dataset does not declare them) with its `partition_count` and the min/max of each partition key. Sorted by partition count, the most common schema first |
-| `get_quality(dataset, limit=20)` | `list_qualities` | Per partition file, newest first (limit clamped 1..200): rows, complete rows, duplicates, columns with a NULL rate, constant columns, all-NULL columns. `checked: false` when a file has no quality record |
+| `get_quality(dataset, limit=20)` | `list_qualities` | Per partition file, newest first (limit clamped 1..200): rows, complete rows, duplicates, columns with a NULL rate, constant columns, all-NULL columns. `checked: false` when a file has no health record |
 | `list_logs(source, limit=50)` | `get_source` (find the node), `list_logs` | The latest log events of a source, newest first (limit clamped 1..500). Empty when the source keeps no log file |
-| `list_runs(dataset, status?, limit=20)` | `list_runs` | Run records of the dataset, newest first (limit clamped 1..100): status, start/finish time, duration, params, rows/columns written, error of a failed run. `status` is started, completed or failed |
-| `get_dataset_run(dataset, id)` | `get_dataset_run` | The record of one run (id from `list_runs`), `{node, dataset, run}` |
+| `list_runs(dataset, status?, limit=20)` | `list_runs` | Run records of the dataset, newest first (limit clamped 1..100): status, start/finish time, duration, owner, mode, files/rows written, error of a failed run. `status` is running, success or failed |
+| `get_dataset_run(dataset, id)` | `get_dataset_run` | The record of one run (id from `list_runs`) with its `events`, `{node, dataset, run}` |
 | `list_machine_snapshots(hours?)` | `list_machine_snapshots` (all nodes, or one) | Per node, one snapshot per minute, oldest first: cpu, memory, swap, disk, process and network figures. `hours` must be greater than 0 (else a bad request); without it the node returns everything it keeps. A node that is down carries an `error` |
 | `query(sql)` | `query(sql, caller=)` | The rows of ONE read-only SELECT (DuckDB). Capped in rows and size, `truncated` says so |
 
 Notes:
 - `_summarize_quality` reduces the full quality record to key metrics so the answer stays small for the AI.
 - Partition keys are VARCHAR in SQL; the tool descriptions tell the AI to `CAST` them. Columns missing in some partitions read as NULL.
-- Column `description` and `unit` come from the dataset's `ColumnDesc` declarations (`column_descs` on the dataset class, see `app/internal/model/definition/desc.py`). They are static documentation, not stored with the data and not part of the definition fingerprint; an undeclared column reads as empty strings.
+- Column `description` and `unit` come from the definition version the node reads (`list_definitions`): they are the declarations of the dataset when that version was written, not part of the definition hash; an undeclared column reads as empty strings.
 - The tool functions are plain `def`, the MCP SDK runs them in a worker thread so a slow node call does not block the event loop.
 - **Read-only by construction**: there is no write tool (starting a dataset run is not exposed here), and SQL validation, session isolation, row/size caps and timeout are the node's DRA engine's job, not the host's.
 - `query` passes the user's name as `caller`, so the node runs the query in a session of its own and audits it by that name.

@@ -10,8 +10,8 @@ TAG := [$(APP_NAME)@$(APP_ALIAS)]
 ARCH ?= x86_64
 # glibc floor of the target: numpy/pyarrow wheels need 2_28, older runtimes (AL2, glibc 2.26) can't load them
 MANYLINUX ?= manylinux_2_28
-BUNDLE_EXTRAS ?= aliyun aws tushare rba
-IMAGE_EXTRAS ?= aliyun aws tushare rba node mcphost webhost
+BUNDLE_EXTRAS ?= p_aliyun p_aws s_tushare s_rba s_abs
+IMAGE_EXTRAS ?= p_aliyun p_aws s_tushare s_rba s_abs node mcphost webhost
 IMAGE ?= $(APP_NAME)
 DOCKER_PLATFORM := linux/$(if $(filter aarch64,$(ARCH)),arm64,amd64)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import ClassVar
 
 from app.internal.constant.platform import Platform
@@ -8,6 +9,7 @@ from app.resource.identity.local.identitysecret import LocalIdentitySecret
 from app.setting._identity import LocalIdentitySetting
 
 
+@dataclass(kw_only=True)
 class LocalIdentity(BaseIdentity):
     """
     Local access connection (for granularity only)
@@ -20,7 +22,6 @@ class LocalIdentity(BaseIdentity):
     Args:
     ----------
         name (str): Access name
-        tags (dict[str, str]): Access tags
 
     Methods:
     ----------
@@ -35,7 +36,6 @@ class LocalIdentity(BaseIdentity):
     ----------
         >>> local_identity = LocalIdentity(
         ...     name="my_local_identity",
-        ...     tags={"env": "production"},
         ... )
         >>> print(local_identity.name)
         my_local_identity
@@ -47,7 +47,6 @@ class LocalIdentity(BaseIdentity):
 
     # Enforced instance variables
     # [Inherited] name: str
-    # [Inherited] tags: dict[str, str]
 
     @classmethod
     def from_setting(
@@ -56,7 +55,6 @@ class LocalIdentity(BaseIdentity):
     ) -> LocalIdentity:
         return cls(
             name=getattr(setting, "name"),
-            tags=getattr(setting, "tags"),
         )
 
     @classmethod

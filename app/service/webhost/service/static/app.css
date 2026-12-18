@@ -98,8 +98,8 @@ main { width: 100%; max-width: 1320px; margin: 0 auto; padding: 44px 52px 64px; 
 .state.failed { color: var(--red); }
 
 .badge { font: 11.5px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); text-transform: uppercase; }
-.badge.started { color: var(--orange); border-color: var(--orange); }
-.badge.completed { color: var(--green); border-color: var(--green); }
+.badge.running { color: var(--orange); border-color: var(--orange); }
+.badge.success { color: var(--green); border-color: var(--green); }
 .badge.failed { color: var(--red); border-color: var(--red); }
 
 /* Stats, meters, trends */

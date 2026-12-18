@@ -6,7 +6,6 @@ from unittest.mock import MagicMock
 import pytest
 from botocore.credentials import ReadOnlyCredentials
 from botocore.exceptions import NoCredentialsError
-from pydantic import ValidationError
 
 from app.internal.constant.awsidentitytype import AWSIdentityType
 from app.internal.constant.platform import Platform
@@ -53,26 +52,24 @@ class TestAWSIdentityInit:
     def test_platform_is_fixed_to_aws(self):
         assert AWSIdentity(name="n").platform == Platform.AWS
 
-    def test_missing_name_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_missing_name_raises_type_error(self):
+        with pytest.raises(TypeError):
             AWSIdentity()
 
 
 class TestAWSIdentityFromSetting:
-    def test_copies_name_type_region_and_tags(self):
+    def test_copies_name_type_and_region(self):
         setting = AWSIdentitySetting(
             name="n",
             type=AWSIdentityType.AK,
             access_key_id="AKIAEXAMPLE",
             secret_access_key=_SECRET,
             region="us-east-1",
-            tags={"env": "test"},
         )
         identity = AWSIdentity.from_setting(setting)
         assert identity.name == "n"
         assert identity.type == AWSIdentityType.AK
         assert identity.region == "us-east-1"
-        assert identity.tags["env"] == "test"
 
     def test_prefers_env_var_over_static_value(self, monkeypatch):
         monkeypatch.setenv("FORTRESS_TEST_AWS_KEY", "AKIAFROMENV")
@@ -113,10 +110,9 @@ class TestAWSIdentityDefault:
         assert identity.access_key_id is None
         assert identity.secret_access_key is None
 
-    def test_default_name_and_tags(self):
+    def test_default_name(self):
         identity = AWSIdentity.default()
         assert identity.name == "aws_default_identity"
-        assert identity.tags == {"platform": "aws"}
 
     def test_default_returns_new_instance_each_call(self):
         assert AWSIdentity.default() is not AWSIdentity.default()
@@ -274,8 +270,8 @@ class TestAWSIdentityAsSecret:
         secret = AWSIdentity(name="n").as_secret()
         assert isinstance(secret, AWSIdentitySecret)
         assert secret.access_key_id == "AKIA"
-        assert secret.secret_access_key.get_secret_value() == _SECRET
-        assert secret.session_token.get_secret_value() == _TOKEN
+        assert secret.secret_access_key == _SECRET
+        assert secret.session_token == _TOKEN
 
     def test_long_lived_key_has_no_session_token(self, monkeypatch):
         self._patch_credential(monkeypatch, ReadOnlyCredentials("AKIA", _SECRET, None))

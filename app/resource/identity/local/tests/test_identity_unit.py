@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.constant.platform import Platform
 from app.resource.identity.local.identity import LocalIdentity
@@ -15,14 +14,14 @@ class TestLocalIdentityInit:
         identity = LocalIdentity(name="my_local_identity")
         assert identity.platform == Platform.LOCAL
 
-    def test_missing_name_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_missing_name_raises_type_error(self):
+        with pytest.raises(TypeError):
             LocalIdentity()
 
 
 class TestLocalIdentityFromSetting:
-    def test_from_setting_copies_name_and_tags(self):
-        settings = LocalIdentitySetting(name="my_local_identity", tags={"env": "test"})
+    def test_from_setting_copies_name(self):
+        settings = LocalIdentitySetting(name="my_local_identity")
         identity = LocalIdentity.from_setting(settings)
         assert identity.name == "my_local_identity"
 
@@ -37,10 +36,9 @@ class TestLocalIdentityDefault:
         identity = LocalIdentity.default()
         assert isinstance(identity, LocalIdentity)
 
-    def test_default_name_and_tags(self):
+    def test_default_name(self):
         identity = LocalIdentity.default()
         assert identity.name == "local_default_identity"
-        assert identity.tags == {"platform": "local"}
 
     def test_default_platform_is_local(self):
         identity = LocalIdentity.default()
@@ -50,13 +48,10 @@ class TestLocalIdentityDefault:
         first = LocalIdentity.default()
         second = LocalIdentity.default()
         assert first is not second
-        first.tags["env"] = "prod"
-        assert second.tags == {"platform": "local"}
 
 
 class TestLocalIdentityDescribe:
     def test_describe_is_valid_json(self):
-        identity = LocalIdentity(name="my_local_identity", tags={"env": "production"})
+        identity = LocalIdentity(name="my_local_identity")
         result = json.loads(identity.describe())
         assert result["name"] == "my_local_identity"
-        assert result["tags"] == {"env": "production", "platform": Platform.LOCAL.value}

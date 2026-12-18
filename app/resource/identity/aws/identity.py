@@ -3,12 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import boto3
 from botocore.credentials import ReadOnlyCredentials
 from botocore.exceptions import NoCredentialsError
-from pydantic import Field
 
 from app.internal.constant.awsidentitytype import AWSIdentityType
 from app.internal.constant.platform import Platform
@@ -18,6 +18,7 @@ from app.resource.identity.aws.identitysecret import AWSIdentitySecret
 from app.setting._identity import AWSIdentitySetting
 
 
+@dataclass(kw_only=True)
 class AWSIdentity(BaseIdentity):
     """
     AWS Identity
@@ -43,8 +44,6 @@ class AWSIdentity(BaseIdentity):
             AWS session token for temporary credentials (default None)
         region (str | None):
             AWS region (default None)
-        tags (dict[str, str]):
-            Identity tags (default empty)
 
     Methods:
     ----------
@@ -89,27 +88,11 @@ class AWSIdentity(BaseIdentity):
 
     # Enforced instance variables
     # [Inherited] name: str
-    # [Inherited] tags: dict[str, str]
-    type: AWSIdentityType = Field(
-        default=AWSIdentityType.CHAIN,
-        description="AWS identity type",
-    )
-    access_key_id: str | None = Field(
-        default=None,
-        description="AWS access key ID",
-    )
-    secret_access_key: str | None = Field(
-        default=None,
-        description="AWS secret access key",
-    )
-    session_token: str | None = Field(
-        default=None,
-        description="AWS session token",
-    )
-    region: str | None = Field(
-        default=None,
-        description="AWS region",
-    )
+    type: AWSIdentityType = AWSIdentityType.CHAIN
+    access_key_id: str | None = None
+    secret_access_key: str | None = None
+    session_token: str | None = None
+    region: str | None = None
 
     @classmethod
     def from_setting(
@@ -135,7 +118,6 @@ class AWSIdentity(BaseIdentity):
                 name=getattr(setting, "osenv_region"),
                 default=getattr(setting, "region"),
             ),
-            tags=getattr(setting, "tags"),
         )
 
     @classmethod
@@ -150,7 +132,8 @@ class AWSIdentity(BaseIdentity):
             return boto3.Session(region_name=self.region)
         elif self.type == AWSIdentityType.AK:
             if not self.access_key_id or not self.secret_access_key:
-                raise ValueError("Access key ID and secret access key must be provided for AK identity")
+                _msg: str = "Access key ID and secret access key must be provided for AK identity"
+                raise ValueError(_msg)
             return boto3.Session(
                 aws_access_key_id=self.access_key_id,
                 aws_secret_access_key=self.secret_access_key,
@@ -158,7 +141,8 @@ class AWSIdentity(BaseIdentity):
                 region_name=self.region,
             )
         else:
-            raise ValueError(f"Unsupported AWS identity type: {self.type}")
+            _msg: str = f"Unsupported AWS identity type: {self.type}"
+            raise ValueError(_msg)
 
     def get_session(self) -> boto3.Session:
         _key: str = self.sha256()

@@ -2,111 +2,94 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from app.internal.abstract.setting import IAbstractTaggedSetting
+from app.internal.abstract.setting import IAbstractSetting
 from app.internal.constant.assetfilesystem import AssetFilesystem
 from app.internal.constant.platform import Platform
-from app.internal.util.frn import IFrn
 from app.setting._identity import (
     AbstractIdentitySetting,
     AliyunIdentitySetting,
     AWSIdentitySetting,
     LocalIdentitySetting,
 )
+from app.setting._source import UnionSourceSetting
 
 VAULT_NAME_PATTERN: str = r"^[A-Za-z0-9_]+$"
 
 
-class AbstractVaultSetting(IAbstractTaggedSetting):
+class AbstractVaultSetting(IAbstractSetting):
     """
-    An asset vault contains a collection of assets and associated assetfile.
+    A vault, the root of one data lake, every path of the vault is derived from it.
 
     Attributes:
     ----------
-        name (str): Asset vault name
-        filesystem (AssetFilesystem): Asset vault filesystem type
-        platform (Platform): Asset vault operating platform
-        identity (AbstractIdentitySetting | str | None): Identity configuration or name for asset access
-        description (str): Asset vault description information
-        tags (dict[str, str]): Asset tags
+        name (str): Vault name, unique in the system
+        filesystem (AssetFilesystem): Vault filesystem type
+        platform (Platform): Vault operating platform
+        identity (AbstractIdentitySetting | str | None): Identity configuration or name for vault access
+        description (str): Vault description information
+        sources (list[UnionSourceSetting]): Sources that write into this vault, names unique in the vault
 
     """
 
     name: str = Field(
         ...,
-        description="[Required] Asset vault name",
+        description="[Required] Vault name",
         pattern=VAULT_NAME_PATTERN,
     )
     filesystem: AssetFilesystem = Field(
         ...,
-        description="[discriminator] Asset filesystem type",
+        description="[discriminator] Vault filesystem type",
     )
     platform: Platform = Field(
         ...,
-        description="[Required] Asset platform type",
+        description="[Required] Vault platform type",
     )
     identity: AbstractIdentitySetting | str | None = Field(
         default=None,
-        description="[Optional] identity for the asset",
+        description="[Optional] identity for the vault access",
     )
     description: str = Field(
         default="",
-        description="[Optional] description of the asset vault",
+        description="[Optional] description of the vault",
     )
-    tags: dict[str, str] = Field(
-        default_factory=dict,
-        description="[Optional] Asset tags",
+    sources: list[UnionSourceSetting] = Field(
+        default_factory=list,
+        description="[Optional] Sources that write into this vault",
     )
 
-    @property
-    def frn(self) -> str:
-        return IFrn.resolve(
-            [
-                "setting",
-                "vault",
-                f"platform={self.platform}",
-                f"filesystem={self.filesystem}",
-                f"name={self.name}",
-            ]
-        )
-
-    def _non_override_tags(self) -> dict[str, str]:
-        return {
-            "platform": self.platform,
-            "filesystem": self.filesystem,
-            "name": self.name,
-        }
+    @model_validator(mode="after")
+    def _check_source_names(self) -> AbstractVaultSetting:
+        _names = [_s.name for _s in self.sources]
+        _dup = sorted({_n for _n in _names if _names.count(_n) > 1})
+        if _dup:
+            _expr: str = f"{', '.join(_dup)}"
+            _msg: str = f"duplicate source name in vault {self.name}: {_expr}"
+            raise ValueError(_msg)
+        return self
 
 
 class LocalVaultSetting(AbstractVaultSetting):
     """
-    Local vault contains a collection of local assets and associated assetfile.
+    Local vault, the root is a directory.
 
     Attributes:
     ----------
-        name (str): Asset vault name
-        path (str): Local path to a list of assets
-        platform (Literal[Platform.LOCAL]): Asset platform type, fixed as LOCAL
-        filesystem (Literal[AssetFilesystem.LOCAL]): Asset filesystem type, fixed as LOCAL
-        identity (LocalIdentitySetting | str | None): Local identity for the asset access
-        description (str): Asset description information
-        tags (dict[str, str]): Asset vault tags
+        path (str): Root directory of the vault
+        identity (LocalIdentitySetting | str | None): Local identity for the vault access
+        platform (Literal[Platform.LOCAL]): fixed as LOCAL
+        filesystem (Literal[AssetFilesystem.LOCAL]): fixed as LOCAL
 
     """
 
-    # Inherited from AbstractVaultSetting
-    # - platform: Platform
-    # - filesystem: AssetFilesystem
-    # - description: str
-    # - tags: dict[str, str]
     path: str = Field(
         ...,
-        description="[Required] Local path to a list of assets",
+        description="[Required] Root directory of the vault",
     )
     identity: LocalIdentitySetting | str | None = Field(
         default=None,
-        description="[Optional] Local identity for the asset",
+        description="[Optional] Local identity for the vault access",
     )
     platform: Literal[Platform.LOCAL] = Platform.LOCAL
     filesystem: Literal[AssetFilesystem.LOCAL] = AssetFilesystem.LOCAL
@@ -114,53 +97,45 @@ class LocalVaultSetting(AbstractVaultSetting):
 
 class OSSVaultSetting(AbstractVaultSetting):
     """
-    OSS资产库，包含一组OSS资产及其关联的资产文件。
+    OSS vault, the root is a key prefix of a bucket.
 
     Attributes:
     ----------
-        name (str): 资产库名称
-        bucket (str): OSS桶名称
-        region (str): 资产所在的OSS区域
-        prefix (str): 资产的OSS前缀
-        in_vpc (bool): 是否在VPC内访问OSS (默认False)
-        connect_timeout (float): OSS连接超时秒数，同时作为读写超时 (默认120)
-        identity (AliyunIdentitySetting | str | None): 资产访问所使用的阿里云Identity
-        platform (Literal[Platform.ALIYUN]): 资产平台类型，固定为ALIYUN
-        filesystem (Literal[AssetFilesystem.OSS]): 资产文件系统类型，固定为OSS
-        description (str): 资产库描述信息
-        tags (dict[str, str]): 资产标签
+        bucket (str): OSS bucket name
+        region (str): OSS region
+        prefix (str): Key prefix of the vault root
+        in_vpc (bool): Access OSS inside the VPC (default False)
+        connect_timeout (float): Connect and read timeout in seconds (default 120)
+        identity (AliyunIdentitySetting | str | None): Aliyun identity for the vault access
+        platform (Literal[Platform.ALIYUN]): fixed as ALIYUN
+        filesystem (Literal[AssetFilesystem.OSS]): fixed as OSS
 
     """
 
-    # Inherited from AbstractVaultSetting
-    # - platform: Platform
-    # - filesystem: AssetFilesystem
-    # - description: str
-    # - tags: dict[str, str]
     bucket: str = Field(
         ...,
-        description="[Required] OSS桶名称",
+        description="[Required] OSS bucket name",
     )
     region: str = Field(
         ...,
-        description="[Required] 资产所在的OSS区域",
+        description="[Required] OSS region",
     )
     prefix: str = Field(
         default="",
-        description="[Optional] 资产的OSS前缀",
+        description="[Optional] Key prefix of the vault root",
     )
     in_vpc: bool = Field(
         default=False,
-        description="[Optional] 是否在VPC内访问OSS",
+        description="[Optional] Access OSS inside the VPC",
     )
     connect_timeout: float = Field(
         default=120.0,
         gt=0,
-        description="[Optional] OSS连接超时秒数，同时作为读写超时",
+        description="[Optional] Connect and read timeout in seconds",
     )
     identity: AliyunIdentitySetting | str | None = Field(
         default=None,
-        description="[Optional] 阿里云身份用于资产访问",
+        description="[Optional] Aliyun identity for the vault access",
     )
     platform: Literal[Platform.ALIYUN] = Platform.ALIYUN
     filesystem: Literal[AssetFilesystem.OSS] = AssetFilesystem.OSS
@@ -168,29 +143,21 @@ class OSSVaultSetting(AbstractVaultSetting):
 
 class S3VaultSetting(AbstractVaultSetting):
     """
-    S3 vault, contains a collection of S3 assets and associated assetfile.
+    S3 vault, the root is a key prefix of a bucket.
 
     Attributes:
     ----------
-        name (str): Asset vault name
         bucket (str): S3 bucket name
         region (str): S3 bucket region
-        prefix (str): Key prefix of the vault
+        prefix (str): Key prefix of the vault root
         endpoint_url (str | None): Custom endpoint for S3-compatible services, default AWS
         connect_timeout (float): Connect and read timeout in seconds (default 120)
-        identity (AWSIdentitySetting | str | None): AWS identity for the asset access
-        platform (Literal[Platform.AWS]): Asset platform type, fixed as AWS
-        filesystem (Literal[AssetFilesystem.S3]): Asset filesystem type, fixed as S3
-        description (str): Asset vault description information
-        tags (dict[str, str]): Asset tags
+        identity (AWSIdentitySetting | str | None): AWS identity for the vault access
+        platform (Literal[Platform.AWS]): fixed as AWS
+        filesystem (Literal[AssetFilesystem.S3]): fixed as S3
 
     """
 
-    # Inherited from AbstractVaultSetting
-    # - platform: Platform
-    # - filesystem: AssetFilesystem
-    # - description: str
-    # - tags: dict[str, str]
     bucket: str = Field(
         ...,
         description="[Required] S3 bucket name",
@@ -201,7 +168,7 @@ class S3VaultSetting(AbstractVaultSetting):
     )
     prefix: str = Field(
         default="",
-        description="[Optional] Key prefix of the vault",
+        description="[Optional] Key prefix of the vault root",
     )
     endpoint_url: str | None = Field(
         default=None,
@@ -214,7 +181,7 @@ class S3VaultSetting(AbstractVaultSetting):
     )
     identity: AWSIdentitySetting | str | None = Field(
         default=None,
-        description="[Optional] AWS identity for the asset access",
+        description="[Optional] AWS identity for the vault access",
     )
     platform: Literal[Platform.AWS] = Platform.AWS
     filesystem: Literal[AssetFilesystem.S3] = AssetFilesystem.S3

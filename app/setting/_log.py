@@ -2,15 +2,14 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from app.internal.abstract.setting import IAbstractTaggedSetting
+from app.internal.abstract.setting import IAbstractSetting
 from app.internal.constant.logformatoption import LogFormatOption
 from app.internal.constant.logleveloption import LogLevelOption
-from app.internal.util.frn import IFrn
 
 LOG_NAME_PATTERN: str = r"^[A-Za-z0-9_]+$"
 
 
-class LogSetting(IAbstractTaggedSetting):
+class LogSetting(IAbstractSetting):
     """
     Log configuration settings.
 
@@ -20,11 +19,10 @@ class LogSetting(IAbstractTaggedSetting):
         level (LogLevelOption | str | None): Log level
         timezone (str | None): Log timezone
         metadata (dict[str, str] | None): Log metadata
-        tags (dict[str, str]): Log tags
         console_verbose (bool): Whether the console handler prints
         console_format (LogFormatOption | str | None): Console log format
-        file_path (str | None): File log path, eg: ./.log
-        file_max_items (int | None): Maximum number of items in the file log
+        file_path (str | None): File log folder, eg: ./.logs/system, defaults to None (no file log)
+        file_max_items (int | None): Maximum number of items in the file log, defaults to 10000
 
     """
 
@@ -46,10 +44,6 @@ class LogSetting(IAbstractTaggedSetting):
         default=None,
         description="[Optional] Log metadata",
     )
-    tags: dict[str, str] = Field(
-        default_factory=dict,
-        description="[Optional] Log tags",
-    )
 
     # Console attributes: used to config console group handler (e.g., stream handler)
     console_verbose: bool = Field(
@@ -65,25 +59,9 @@ class LogSetting(IAbstractTaggedSetting):
 
     file_path: str | None = Field(
         default=None,
-        description="[Optional] File log path, eg: ./.log",
+        description="[Optional] File log folder, eg: ./.logs/system, None means no file log",
     )
     file_max_items: int | None = Field(
-        default=None,
+        default=10000,
         description="[Optional] Maximum number of items in the file log",
     )
-
-    @property
-    def frn(self) -> str:
-        return IFrn.resolve(
-            [
-                "setting",
-                "log",
-                f"name={self.name}",
-            ]
-        )
-
-    def _non_override_tags(self) -> dict[str, str]:
-        _tags: dict[str, str] = {"name": self.name}
-        if self.timezone is not None:
-            _tags["timezone"] = self.timezone
-        return _tags

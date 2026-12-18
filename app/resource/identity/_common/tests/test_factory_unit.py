@@ -64,7 +64,7 @@ class TestIdentityFactoryDefault:
 
 class TestIdentityFactoryLoad:
     def test_load_returns_local_identity_instance(self):
-        setting = LocalIdentitySetting(name="my_identity", tags={"env": "prod"})
+        setting = LocalIdentitySetting(name="my_identity")
         identity = IdentityFactory.load(setting)
         assert isinstance(identity, LocalIdentity)
         assert identity.name == "my_identity"

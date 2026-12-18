@@ -14,12 +14,14 @@ class IEnviron(IAbstractUtility):
     Utility class for interacting with env vars.
 
     Methods:
-        get_variable(name: str | None, default: str | None = None) -> str | None
+    ----------
+        get_variable(name: str | None, default: str | None = None) -> str | None:
             Retrieves the value of an environment variable, returning the default if not set.
-        set_variable(name: str, value: str) -> None
+        set_variable(name: str, value: str) -> None:
             Sets the value of an environment variable.
-        load_dotenv(path: Path | str) -> int
+        load_dotenv(path: Path | str) -> int:
             Loads `KEY=VALUE` lines of a file into the environment, a variable already set wins.
+            Returns how many variables were set, 0 when the file does not exist (the cloud has none).
 
     """
 
@@ -41,10 +43,7 @@ class IEnviron(IAbstractUtility):
         os.environ[name] = value
 
     @staticmethod
-    def load_dotenv(
-        path: Path | str,
-    ) -> int:
-        """Return how many variables were set, 0 when the file does not exist (the cloud has none)."""
+    def load_dotenv(path: Path | str) -> int:
         _path = Path(path)
         if not _path.is_file():
             return 0

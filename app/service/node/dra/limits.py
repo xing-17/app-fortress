@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from pydantic import ConfigDict, Field
+from dataclasses import dataclass
 
 from app.internal.abstract.domain import IAbstractDomain
 
 
+@dataclass(kw_only=True, frozen=True)
 class DRALimits(IAbstractDomain):
     """
     Resource limits of one DRA session
@@ -24,30 +25,20 @@ class DRALimits(IAbstractDomain):
 
     """
 
-    model_config = ConfigDict(frozen=True)
+    timeout_seconds: float = 120.0
+    max_rows: int = 10_000
+    max_result_mb: float = 128.0
+    memory_limit_mb: int = 1024
+    threads: int = 2
 
-    timeout_seconds: float = Field(
-        default=120.0,
-        description="Wall-clock limit of one query, default is 120",
-        gt=0,
-    )
-    max_rows: int = Field(
-        default=10_000,
-        ge=1,
-        description="Row cap of one result, extra rows are dropped and the result is marked truncated, default is 10_000",
-    )
-    max_result_mb: float = Field(
-        default=128.0,
-        gt=0,
-        description="Size cap of one result in MB, extra rows are dropped and the result is marked truncated, default is 128",
-    )
-    memory_limit_mb: int = Field(
-        default=1024,
-        ge=16,
-        description="Memory limit of the engine, only covers buffer-managed operators, default is 1024",
-    )
-    threads: int = Field(
-        default=2,
-        ge=1,
-        description="Worker threads of the engine, default is 2",
-    )
+    def __post_init__(self) -> None:
+        if not self.timeout_seconds > 0:
+            raise ValueError("DRALimits: timeout_seconds must be greater than 0")
+        if self.max_rows < 1:
+            raise ValueError("DRALimits: max_rows must be at least 1")
+        if not self.max_result_mb > 0:
+            raise ValueError("DRALimits: max_result_mb must be greater than 0")
+        if self.memory_limit_mb < 16:
+            raise ValueError("DRALimits: memory_limit_mb must be at least 16")
+        if self.threads < 1:
+            raise ValueError("DRALimits: threads must be at least 1")

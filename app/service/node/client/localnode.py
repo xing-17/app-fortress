@@ -95,20 +95,6 @@ class LocalNodeClient(NodeClient):
             until=until,
         )
 
-    def list_metadatas(
-        self,
-        source: str,
-        dataset: str,
-        since: datetime | float | None = None,
-        until: datetime | float | None = None,
-    ) -> list[dict[str, Any]]:
-        return self._service.list_metadatas(
-            source=source,
-            dataset=dataset,
-            since=since,
-            until=until,
-        )
-
     def list_qualities(
         self,
         source: str,
@@ -127,14 +113,10 @@ class LocalNodeClient(NodeClient):
         self,
         source: str,
         dataset: str,
-        since: datetime | float | None = None,
-        until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
         return self._service.list_definitions(
             source=source,
             dataset=dataset,
-            since=since,
-            until=until,
         )
 
     def list_runs(

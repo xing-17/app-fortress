@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -33,13 +33,13 @@ class LendingIndicatorsHousingQuarterDataset(ABSDataset):
         "Geographic coverage: Australia/State."
     )
     dataflow_id: ClassVar[str] = "LEND_HOUSING"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description="Kind of figure: FIN_NUM number, FIN_VAL value, FIN_AVG average, FIN_PCT percent, FIN_RATIO ratio.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="DATA_ITEM",
             description=(
                 "Lending indicator, e.g. NEWCOMMITS new loan commitments, NEWAPPLS new applications received, "
@@ -49,7 +49,7 @@ class LendingIndicatorsHousingQuarterDataset(ABSDataset):
                 "A suffix narrows the item, e.g. _SECRP secured by residential property, _FSI serviced by foreign-sourced income."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="LOAN_TYPE",
             description=(
                 "Type of loan: DV8575 Total fixed term loans, revolving credit and other finance, DV8368 Total fixed term loans and revolving credit, "
@@ -57,7 +57,7 @@ class LendingIndicatorsHousingQuarterDataset(ABSDataset):
                 "DV8337 Other revolving credit, DV8375 Other finance, DV8540 Bill acceptances, DV8541 Finance leases."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="LOAN_PURPOSE",
             description=(
                 "Purpose of the loan, e.g. TOTLOANPURP Total purpose including refinancing, TOTLOANPURP_EXCLREFIN Total purpose excluding refinancing, "
@@ -65,11 +65,11 @@ class LendingIndicatorsHousingQuarterDataset(ABSDataset):
                 "DV8545 Purchase of residential land, DV8353 Construction of dwellings, DV8348 External refinancing, DV8349 Internal refinancing."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="LENDER_TYPE",
             description="Type of lender: TOT Total lender type, MAJ_B Major Banks, OTH_ADI Other ADIs, NON_ADI Non-ADIs.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="HOUSING_PURPOSE",
             description=(
                 "Housing purpose of the borrower: TOT Total housing purpose, DV5167 Owner occupier, DV5168 Investor, "
@@ -77,22 +77,22 @@ class LendingIndicatorsHousingQuarterDataset(ABSDataset):
                 "DV5167_NONFHB Owner occupier Non-First Home Buyers, DV8394 Non-resident."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="TSEST",
             description="Adjustment type of the series: 10 Original, 20 Seasonally Adjusted, 30 Trend, 40 Sensitivity Upper, 50 Sensitivity Lower.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description=(
                 "State or territory: AUS Australia, 1 New South Wales, 2 Victoria, 3 Queensland, 4 South Australia, "
                 "5 Western Australia, 6 Tasmania, 7 Northern Territory, 8 Australian Capital Territory, 9 Other Territories."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="UNIT_MULT",
             description="Power-of-ten multiplier of OBS_VALUE, the figure in UNIT_MEASURE is OBS_VALUE x 10^UNIT_MULT, e.g. 0 units, 3 thousands, 6 millions.",
         ),

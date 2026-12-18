@@ -10,11 +10,12 @@ from app.internal.logstream.format import FileFormat, GlbFormatFactory
 
 class ConsoleGroup(logging.StreamHandler):
     """
-    Console Group handler for standard output
+    Console Group handler for standard output.
 
     Args:
-        format (logging.Formatter | None):
-            The formatter to use for the logs. If None, no formatter is set.
+    ----------
+        format (str | None):
+            The name of the formatter to use for the logs, the plain text one when unknown or None.
 
     """
 
@@ -29,9 +30,10 @@ class ConsoleGroup(logging.StreamHandler):
 
 class FileGroup(logging.Handler):
     """
-    File Group handler for local storage
+    File Group handler for local storage.
 
     Args:
+    ----------
         path (str | Path):
             The folder to store the log file in. Must be a directory, not a file path.
         name (str | None):
@@ -40,16 +42,19 @@ class FileGroup(logging.Handler):
             The maximum number of log items to keep, default is 100_000.
 
     Raises:
+    ----------
         ValueError: If `path` points to an existing file rather than a directory.
         ValueError: If `max_items` is provided and is not a positive integer.
 
     Attributes:
+    ----------
         default_name (str):
             The default name for the log file if none is provided. Default is "default".
         default_max_items (int):
             The default maximum number of log items to keep in the log file. Default is 100_000.
 
     Methods:
+    ----------
         emit(event: logging.LogRecord) -> None:
             Formats the event and appends it as a line to the log file, compacting the
             file once the item threshold is exceeded.
@@ -57,7 +62,8 @@ class FileGroup(logging.Handler):
             Reads log events from the log file, newest first, skipping malformed
             lines. If `limit` is given, only the `limit` most recent events are returned.
 
-    Examples:
+    Example:
+    ----------
         >>> file_group = FileGroup(path="/var/log/myapp", name="app")
         >>> file_group.emit(log_event)
         >>> logs = file_group.read(limit=10)
@@ -87,7 +93,7 @@ class FileGroup(logging.Handler):
         name: str | None = None,
     ) -> str:
         if name:
-            return name.lower()
+            return name
         return self.default_name
 
     def _resolve_path(

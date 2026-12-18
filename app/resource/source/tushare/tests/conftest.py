@@ -6,10 +6,7 @@ import pandas as pd
 import pytest
 
 from app.internal.logstream import LogStream
-from app.resource._global.identities import GlobalIdentities
-from app.resource.asset.local.vault import LocalVault
 from app.resource.source.tushare.session import TushareSession
-from app.resource.store.file.store import FileStore
 
 
 class FakeApi:
@@ -36,12 +33,9 @@ class FakeApi:
 
 
 @pytest.fixture(autouse=True)
-def _isolate(monkeypatch):
-    # GlobalIdentities is process-wide state; Retry/Jitter must not really sleep.
-    GlobalIdentities.reset()
+def _no_sleep(monkeypatch):
+    # Retry/Jitter must not really sleep
     monkeypatch.setattr(time, "sleep", lambda _s: None)
-    yield
-    GlobalIdentities.reset()
 
 
 @pytest.fixture
@@ -54,16 +48,6 @@ def api(monkeypatch):
 @pytest.fixture
 def session(api):
     return TushareSession(key="k", ttl_hours=1)
-
-
-@pytest.fixture
-def vault(tmp_path):
-    return LocalVault(name="v", path=tmp_path / "vault")
-
-
-@pytest.fixture
-def store(tmp_path):
-    return FileStore(name="s", path=str(tmp_path / "store"))
 
 
 @pytest.fixture

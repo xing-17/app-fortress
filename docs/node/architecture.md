@@ -30,7 +30,7 @@ webhost: {enabled: false}
 | 提交运行 | 先预留执行名额并创建运行记录，再提交到数据源的线程池 | HTTP 202 和运行记录，可按 ID 轮询 |
 | 机器快照 | MachineService 周期采样，Node 返回保留窗口内的记录 | 本节点的资源使用历史 |
 
-SQL 使用 `<source>.<dataset>` 命名。一条 SQL 只能访问一个 Node 的挂载。数据文件可以位于本地、OSS 或 S3。Store 单独保存元数据，查询数据文件与读取目录走不同路径。
+SQL 使用 `<source>.<dataset>` 命名。一条 SQL 只能访问一个 Node 的挂载。数据文件可以位于本地、OSS 或 S3。目录（source、dataset、definition、health、run）来自配置与 vault 里的协议文件，查询数据文件与读取目录走不同路径。
 
 ## 接入和故障定位
 

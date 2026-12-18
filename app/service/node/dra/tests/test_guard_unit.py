@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import dataclasses
+
 import duckdb
 import pytest
 
-from app.resource.asset import DRAMount
 from app.service.node.dra.errors import DRARejectedError
 from app.service.node.dra.guard import RESERVED_SCHEMAS, DRAGuard
+from app.service.node.dra.mount import DRAMount
 
 
 @pytest.fixture
@@ -197,7 +199,7 @@ class TestCheckMountFile:
 
     def test_unsupported_scheme_is_rejected(self, tmp_path):
         _scope = str(tmp_path.resolve()) + "/"
-        _mount = _file_mount(_scope).model_copy(update={"scheme": "gcs"})
+        _mount = dataclasses.replace(_file_mount(_scope), scheme="gcs")
         with pytest.raises(DRARejectedError, match="not supported"):
             DRAGuard.check_mount(_mount)
 

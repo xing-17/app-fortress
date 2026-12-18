@@ -4,7 +4,8 @@
 
 A unified console for managing and interacting with global data assets, metadata and compute.
 
-- Manages datasets under data sources: fetching, storing files (Vault/Asset), metadata and quality (Store).
+- Manages datasets under data sources: fetching and writing parquet files into a **vault** (a data lake) together with their definitions, runs, events and health, all as plain files under a path protocol (see [docs/upgrade.md](docs/upgrade.md)).
+- Works as a library (write, compact, run in a compute such as FC, Lambda or Glue) and as a server (query and services on top of it).
 - Exposes an HTTP interface through a **Node**: query datasets, submit runs, execute read-only SQL.
 - Optionally fronts the Node with an **MCP Host** (for ChatGPT/Codex etc.) and a **Web Host** (browser console).
 
@@ -13,14 +14,16 @@ A unified console for managing and interacting with global data assets, metadata
 ```
 app/
   cline.py          CLI entry point (the `fortress` command)
-  entrypoint/       Handlers invoked by a compute (e.g. Aliyun FC): run_dataset / run_datasets
-  resource/         Resource layer: identity / vault+asset / store / source(+dataset) / global singletons
+  entrypoint/       Handlers invoked by a compute (FC, Lambda, Glue): run_dataset / compact_dataset / glue_job
+  protocol/         Fortress Lake Protocol: paths, runs, metadata, asset read/write/compact (self-contained)
+  resource/         Resource layer: identity / vault / source(+dataset) / compute / accessory / _client
   service/          Service layer: machine / node / mcphost / webhost
   setting/          Pydantic setting models (schema of system.yaml / services.yaml)
-  internal/         Infrastructure (logging, utilities, data models, ...)
-settings/           Setting files (system.yaml, services.yaml; gitignored)
-local/              Runtime data: .auth keys, .logs, vault, store, provision (gitignored)
-docs/               Design docs (auth / cluster / deploy / network / node)
+  internal/         Infrastructure (logging, utilities, ...)
+settings/           Setting files (system.yaml, services.yaml, .env; gitignored)
+local/              Runtime data: .auth keys, .logs, vault, provision (gitignored)
+deploy/             Server and macOS menu bar deployment scripts
+docs/               Design docs (upgrade roadmap, auth / cluster / deploy / network / node)
 ```
 
 ## Setup
@@ -45,67 +48,64 @@ Optional extras:
 
 | extra | contents |
 |---|---|
-| `aws` | AWS Identity / S3 Vault / S3 Store / Lambda (boto3) |
-| `aliyun` | OSS / FC / Aliyun credentials (needed for OSS vault/store) |
-| `tushare` | Tushare data source |
-| `rba` | RBA data source |
-| `node` | Run the Node (duckdb, starlette, uvicorn, psutil) |
+| `p_aws` | AWS Identity / S3 Vault / Lambda / Glue (boto3) |
+| `p_aliyun` | OSS / FC / Aliyun credentials (needed for an OSS vault) |
+| `s_tushare` | Tushare data source |
+| `s_rba` | RBA data source |
+| `s_abs` | ABS data source (no extra dependencies) |
+| `node` | Run the Node (duckdb, pyarrow, starlette, uvicorn, psutil) |
 | `mcphost` | Run the MCP Host (includes `node`) |
 | `webhost` | Run the Web Host (includes `node`) |
-| `dev` | Development and testing (pytest, ruff, moto, ...; includes `tushare` and `aws`) |
+| `dev` | Development and testing (everything above plus pytest, ruff, moto, ...) |
 
-For example, to run every service: `uv sync --extra aliyun --extra rba --extra mcphost --extra webhost`.
+The old names `aws`, `aliyun`, `tushare`, `rba` and `abs` still work as aliases. The core install (polars, pydantic, pyyaml, requests, mashumaro) does not need duckdb, pyarrow or mcp.
+
+For example, to run every service: `uv sync --extra p_aliyun --extra s_rba --extra mcphost --extra webhost`.
 
 > Server deploy: `uv sync --frozen --extra <extras>` (no `--all-extras`/dev). Dependencies live in `pyproject.toml`; commit `uv.lock`.
 
 ### 3. Configure
 
-The setting directory defaults to `settings/` (override with `--setting-path`). `system.yaml` and `services.yaml` hold secrets and tokens and are gitignored, so you need to create them yourself.
+The setting directory defaults to `settings/` (override with `--setting-path`). `system.yaml`, `services.yaml` and `.env` hold secrets and tokens and are gitignored, so you need to create them yourself. Secrets are written as `${NAME}` references, filled from `settings/.env` (local) or the environment (cloud).
 
-**`settings/system.yaml`** (required): node info and resource definitions.
+**`settings/system.yaml`** (required): node info and the vaults.
 
 ```yaml
 node: snt                    # node name
 
 log:
-  name: system
-  level: DEBUG
-  file_path: "./local/.logs/system"
+  level: INFO
+  timezone: Australia/Sydney
+  console_format: COLORTEXT
+  file_path: ./.logs/system  # omit to log to the console only
 
-# Optional OSS identity. Omit the identities block for local data.
+# Optional OSS identity. Omit it for a local vault.
 identities:
   - name: my_aliyun
     platform: aliyun
     type: ak
-    access_key_id: <ACCESS_KEY_ID>
-    access_key_secret: <ACCESS_KEY_SECRET>
+    access_key_id: ${FORTRESS_ALIYUN_ACCESS_KEY_ID}
+    access_key_secret: ${FORTRESS_ALIYUN_ACCESS_KEY_SECRET}
     region: cn-shanghai
 
-# Sources: each one carries its own vault (files), store (metadata) and log
-sources:
-  - name: snt_local_abs
-    provider: abs            # abs / nswvg / rba / tushare
-    timezone: Australia/Sydney
-    vault:
-      name: snt_local_abs
-      filesystem: local      # local, oss or s3
-      path: ./local/vault/source/abs/
-    store:
-      name: snt_local_abs
-      storesystem: file      # file, oss or s3
-      path: ./local/store/source/abs/
-    log:
-      name: snt_local_abs
-      level: DEBUG
-      file_path: "./local/.logs/source/abs"
+# A vault is the root of one independent data lake, every path is derived from it.
+# Sources are declared under the vault they write into.
+vaults:
+  - name: snt_local
+    filesystem: local        # local, oss or s3
+    path: ./local/vault
+    sources:
+      - name: snt_local_abs
+        provider: abs        # abs / nswvg / rba / tushare
 ```
 
 Notes:
 
 - `provider: tushare` requires `key` (the Tushare token).
-- For OSS, use `filesystem: oss` / `storesystem: oss` and provide `identity`, `bucket`, `region`, `prefix`, `in_vpc`.
-- For AWS (install the `aws` extra), use an identity with `platform: aws` (`type: chain` for the boto3 credential chain, or `type: ak` with `access_key_id` / `secret_access_key` / optional `session_token`), then `filesystem: s3` / `storesystem: s3` with `identity`, `bucket`, `region`, `prefix` and optional `endpoint_url` for S3-compatible services. Computes use `platform: aws` / `runtime: lambda` with `function_name`, `region` and an optional `qualifier` (default `$LATEST`).
-- The top level also accepts standalone `identities` / `stores` / `vaults` / `computes` that sources can reference by name.
+- For OSS, use `filesystem: oss` and provide `identity`, `bucket`, `region`, `prefix`, `in_vpc`.
+- For AWS (install the `p_aws` extra), use an identity with `platform: aws` (`type: chain` for the boto3 credential chain, or `type: ak` with `access_key_id` / `secret_access_key` / optional `session_token`), then `filesystem: s3` with `identity`, `bucket`, `region`, `prefix` and optional `endpoint_url` for S3-compatible services. Computes use `platform: aws` with `runtime: lambda` or `glue`, see `app/setting/_compute.py`.
+- Vault names are unique in the system, source names are unique within a vault. The top level also accepts standalone `identities` / `computes` that vaults and computes reference by name.
+- Local vault layout: `<root>/sources/<source>/datasets/<dataset>/{origin,compact,definitions,runs}/`, see [docs/upgrade.md](docs/upgrade.md).
 
 **`settings/services.yaml`** selects services and configures authentication. This example enables all three services. Replace the hostnames, email, audiences and secrets. Generate each distinct secret with `fortress auth new`.
 
@@ -193,38 +193,40 @@ Main routes:
 | GET | `/internal/sources[/{source}[/logs]]` | Sources and their logs |
 | GET | `/internal/datasets[?source=]` | List datasets |
 | GET | `/internal/datasets/{source}/{dataset}` | Dataset detail |
-| GET | `.../{dataset}/assetfiles｜metadatas｜qualities｜definitions` | Files, metadata, quality, definitions (`since`/`until` supported) |
-| GET/POST | `.../{dataset}/runs`, `.../runs/{id}` | List / submit runs |
+| GET | `.../{dataset}/assetfiles｜qualities` | Data files, quality reports (`since`/`until` supported) |
+| GET | `.../{dataset}/definitions` | Definition versions |
+| GET/POST | `.../{dataset}/runs`, `.../runs/{id}` | List / submit runs (status `running`, `success`, `failed`) |
 | GET | `/internal/machine/snapshots[?hours=]` | Machine snapshots |
 | POST | `/internal/query` | SQL query |
 
 ### Run a dataset from code
 
-Without the Node, call the handler in `entrypoint` directly (it is also the entry used when deployed to a compute such as FC):
+Without the Node, call the handler in `entrypoint` directly (it is also the entry used when deployed to a compute such as FC, Lambda or Glue). The system setting is read from the file in the env `FORTRESS_SYSTEM_SETTING` (default `./system.yaml`):
 
 ```python
 from app.entrypoint.run_dataset import handler
 
 handler(
     {
+        "vault": "snt_local",
         "source": "snt_local_abs",
         "dataset": "labour_force_month",
         "params": {},
     }
 )
-# -> {"ok": True, "results": [{"source": ..., "dataset": ..., "assetfiles": [...]}]}
+# -> {"ok": True, "vault": ..., "source": ..., "dataset": ..., "run_id": ..., "status": "success", "file_count": ..., "row_count": ...}
 ```
 
-For batches use `app.entrypoint.run_datasets` with payload `{"items": [{"source": "snt_local_abs", "dataset": "labour_force_month", "params": {}}]}`.
+`app.entrypoint.compact_dataset` takes the same payload without `params` and merges the small origin files into a few large ones (`compact/`). `app.entrypoint.glue_job` is the script of an AWS Glue job, its `--payload` JSON carries an `action` of `run_dataset` or `compact_dataset`.
 
 ### Available sources and datasets
 
 | provider | example datasets |
 |---|---|
 | `abs` | `labour_force_month`, `price_index_cpi_quarter`, `population_erp_quarter`, ... |
-| `rba` | `g1_cpi_quarter`, `f6_lending_rates_housing_month`, ... (needs the `rba` extra) |
-| `nswvg` | `psi_week`, `psi_year` |
-| `tushare` | `tradedates`, `etf_list` (needs the `tushare` extra and a key) |
+| `rba` | `g1_cpi_quarter`, `f6_lending_rates_housing_month`, ... (needs the `s_rba` extra) |
+| `nswvg` | `psi_week`, `psi_year` (reads files put in `local/provision/source/<source>/`) |
+| `tushare` | `tradedates`, `etf_list` (needs the `s_tushare` extra and a key) |
 
 See `app/resource/source/<provider>/datasets/` for the full list.
 
@@ -237,11 +239,12 @@ make clean             # remove build artifacts and caches
 ```
 
 - Unit tests live in each module's `tests/` directory, named `test_*_unit.py`.
-- To add a dataset: add a class under `app/resource/source/<provider>/datasets/` that extends the provider's Dataset base and sets `name: ClassVar[str]`.
+- To add a dataset: add a class under `app/resource/source/<provider>/datasets/` that extends the provider's Dataset base and sets `name`, `partitions`, `frequency` and `write_mode` as `ClassVar`s (a guard test checks them).
 
 ## Docs
 
 - [docs/summary.md](docs/summary.md): project overview
+- [docs/upgrade.md](docs/upgrade.md): lake protocol, layering and the Fortress 2 roadmap
 - [docs/auth/](docs/auth/): tokens and access control
 - [docs/cluster/architecture.md](docs/cluster/architecture.md): cluster architecture
 - [docs/network/cloudflare.md](docs/network/cloudflare.md): Cloudflare tunnel
@@ -251,8 +254,8 @@ make clean             # remove build artifacts and caches
 `make build` builds a wheel, `make bundle` creates a Linux ZIP and `make image` builds a container image. The default target is x86_64. Include AWS explicitly and retain the sources and services you use when overriding the extras.
 
 ```bash
-make bundle ARCH=x86_64 BUNDLE_EXTRAS="aws tushare"
-make image ARCH=aarch64 IMAGE_EXTRAS="aws tushare node mcphost webhost"
+make bundle ARCH=x86_64 BUNDLE_EXTRAS="p_aws s_tushare"
+make image ARCH=aarch64 IMAGE_EXTRAS="p_aws s_tushare node mcphost webhost"
 ```
 
 The image runs `fortress start --setting-path /opt/fortress/settings`. Mount the settings directory read-only at that path and grant the container user read access. See [EC2](docs/deploy/ec2.md), [mainland nodes](docs/deploy/mainland.md) and [node architecture](docs/node/architecture.md) (Chinese).

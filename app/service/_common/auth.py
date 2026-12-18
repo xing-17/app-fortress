@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-
-from pydantic import ConfigDict, Field
+from dataclasses import dataclass
 
 from app.internal.abstract.domain import IAbstractDomain
 from app.setting.service import AuthSetting, TokenSetting
@@ -28,6 +27,7 @@ class AuthError(Exception):
         self.reason = reason
 
 
+@dataclass(kw_only=True, frozen=True)
 class Principal(IAbstractDomain):
     """
     The caller behind a verified token
@@ -43,20 +43,9 @@ class Principal(IAbstractDomain):
 
     """
 
-    model_config = ConfigDict(frozen=True)  # immutable
-
-    name: str = Field(
-        ...,
-        description="[Required] Token name",
-    )
-    description: str = Field(
-        default="",
-        description="[Optional] What the token is for",
-    )
-    delegate: bool = Field(
-        default=False,
-        description="[Optional] Whether the token may act for another caller",
-    )
+    name: str
+    description: str = ""
+    delegate: bool = False
 
 
 class TokenAuth:

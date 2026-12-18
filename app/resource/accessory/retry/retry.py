@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from enum import StrEnum
 from fnmatch import fnmatchcase
-
-from pydantic import Field, PrivateAttr
 
 from app.resource.accessory._common._base import BaseAccessory
 
@@ -80,6 +80,7 @@ class Attempt:
             return True
 
 
+@dataclass(kw_only=True)
 class Retry(BaseAccessory):
     """
     Retry controller with error classification and exponential backoff.
@@ -116,38 +117,30 @@ class Retry(BaseAccessory):
 
     # [Inherited] id: str
     # [Inherited] logstream: LogStream | None
-    # [Inherited] tags: dict[str, str]
-    max_retries: int = Field(
-        default=1,
-        description="[Optional] Maximum number of retries after the initial call.",
-        ge=0,
-    )
-    interval: float = Field(
-        default=5,
-        description="[Optional] Base interval in seconds for attempt 0.",
-        ge=0,
-        allow_inf_nan=False,
-    )
-    backoff_rate: float = Field(
-        default=1.0,
-        description="[Optional] Growth multiplier applied per retry attempt.",
-        ge=0,
-        allow_inf_nan=False,
-    )
-    raise_on_exception: bool = Field(
-        default=True,
-        description="[Optional] Raise on critical errors or exhausted retries.",
-    )
-    critical_error_exprs: list[str] = Field(
-        default_factory=list,
-        description="[Optional] Critical error patterns matched against error text.",
-    )
-    ignore_error_exprs: list[str] = Field(
-        default_factory=list,
-        description="[Optional] Ignored error patterns matched against error text.",
+    max_retries: int = 1
+    interval: float = 5
+    backoff_rate: float = 1.0
+    raise_on_exception: bool = True
+    critical_error_exprs: list[str] = field(default_factory=list)
+    ignore_error_exprs: list[str] = field(default_factory=list)
+
+    _attempt: int = field(
+        default=0,
+        init=False,
+        repr=False,
+        compare=False,
     )
 
-    _attempt: int = PrivateAttr(default=0)
+    def __post_init__(self) -> None:
+        if self.max_retries < 0:
+            _msg: str = "max_retries must be greater than or equal to 0"
+            raise ValueError(_msg)
+        if not math.isfinite(self.interval) or self.interval < 0:
+            _msg: str = "interval must be a finite number greater than or equal to 0"
+            raise ValueError(_msg)
+        if not math.isfinite(self.backoff_rate) or self.backoff_rate < 0:
+            _msg: str = "backoff_rate must be a finite number greater than or equal to 0"
+            raise ValueError(_msg)
 
     def _classify_error(
         self,

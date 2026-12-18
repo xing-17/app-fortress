@@ -4,7 +4,9 @@ from importlib import import_module
 from types import ModuleType
 
 from app.internal.constant.computeruntime import ComputeRuntime
+from app.internal.logstream.stream import LogStream
 from app.resource.compute._common._compute import BaseCompute
+from app.resource.identity._common._identity import BaseIdentity
 from app.setting._compute import UnionComputeSetting
 
 
@@ -21,7 +23,7 @@ class ComputeFactory:
     ----------
         get(runtime: ComputeRuntime | str) -> type[BaseCompute]:
             Resolve and return the compute class registered for the given runtime
-        load(setting: UnionComputeSetting) -> BaseCompute:
+        load(setting: UnionComputeSetting, identity: BaseIdentity | None = None, log_stream: LogStream | None = None) -> BaseCompute:
             Construct a compute instance from a setting using the resolved class
 
     Raises:
@@ -46,6 +48,7 @@ class ComputeFactory:
         ComputeRuntime.PYENTRYPOINT: "app.resource.compute.pyentrypoint.compute:PyEntrypointCompute",
         ComputeRuntime.FC: "app.resource.compute.fc.compute:FCCompute",
         ComputeRuntime.LAMBDA: "app.resource.compute.lambda_.compute:LambdaCompute",
+        ComputeRuntime.GLUE: "app.resource.compute.glue.compute:GlueCompute",
     }
 
     @classmethod
@@ -55,7 +58,8 @@ class ComputeFactory:
     ) -> type[BaseCompute]:
         _target: str | None = cls._registry.get(runtime)
         if not _target:
-            raise ValueError(f"No compute registered for runtime {runtime}")
+            _msg: str = f"No compute registered for runtime {runtime}"
+            raise ValueError(_msg)
 
         # Dynamically import the module and callable class
         _module_path, _klass_name = _target.split(":")
@@ -64,15 +68,23 @@ class ComputeFactory:
 
         # Ensure imported class is a subclass of BaseCompute
         if not isinstance(_klass, type):
-            raise TypeError(f"Expecting class, got {_klass!r}.")
+            _msg: str = f"Expecting class, got {_klass!r}."
+            raise TypeError(_msg)
         if not issubclass(_klass, BaseCompute):
-            raise TypeError(f"Expecting subclass of BaseCompute, got {_klass!r}.")
+            _msg: str = f"Expecting subclass of BaseCompute, got {_klass!r}."
+            raise TypeError(_msg)
         return _klass
 
     @classmethod
     def load(
         cls,
         setting: UnionComputeSetting,
+        identity: BaseIdentity | None = None,
+        log_stream: LogStream | None = None,
     ) -> BaseCompute:
         _klass: type[BaseCompute] = cls.get(setting.runtime)
-        return _klass.from_setting(setting)
+        return _klass.from_setting(
+            setting,
+            identity=identity,
+            log_stream=log_stream,
+        )

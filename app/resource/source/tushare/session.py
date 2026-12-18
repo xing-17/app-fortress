@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import dataclass, field
 from typing import Any
-
-from pydantic import Field, PrivateAttr, model_validator
 
 from app.internal.abstract.domain import IAbstractDomain
 from app.internal.util.clock import IClock
 
 
+@dataclass(kw_only=True)
 class TushareSession(IAbstractDomain):
     """
     Tushare session management class.
@@ -42,27 +42,51 @@ class TushareSession(IAbstractDomain):
 
     """
 
-    key: str = Field(
-        ...,
-        description="Tushare API token",
-        min_length=1,
+    key: str = field(repr=False)
+    ttl_hours: float
+    _ttl_margin: float = field(
+        default=60,
+        init=False,
+        repr=False,
+        compare=False,
     )
-    ttl_hours: float = Field(
-        ...,
-        description="Connection time-to-live in hours",
-        gt=0,
+    _ttl_seconds: float | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
     )
-    _ttl_margin: float = PrivateAttr(default=60)
-    _ttl_seconds: float | None = PrivateAttr(default=None)
-    _connect_at: float | None = PrivateAttr(default=None)
-    _expire_at: float | None = PrivateAttr(default=None)
-    _api: Any | None = PrivateAttr(default=None)
-    _lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+    _connect_at: float | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _expire_at: float | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _api: Any | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
 
-    @model_validator(mode="after")
-    def _derive_ttl_seconds(self) -> TushareSession:
+    def __post_init__(self) -> None:
+        if not self.key:
+            raise ValueError("key must not be empty")
+        if self.ttl_hours <= 0:
+            raise ValueError("ttl_hours must be greater than 0")
         self._ttl_seconds = self.ttl_hours * 3600
-        return self
 
     def is_expired(self) -> bool:
         if self._connect_at is None:
@@ -76,7 +100,8 @@ class TushareSession(IAbstractDomain):
         try:
             import tushare  # optional extra: keeps FC packages light when unused
         except ImportError as _e:
-            raise ImportError("tushare is not installed; run: pip install 'app-fortress[tushare]'") from _e
+            _msg: str = "tushare is not installed; run: pip install 'app-fortress[tushare]'"
+            raise ImportError(_msg) from _e
         with self._lock:
             self._api = tushare.pro_api(self.key)
             self._connect_at: float = IClock.current_timestamp(timezone="UTC")

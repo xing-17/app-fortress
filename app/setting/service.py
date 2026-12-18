@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 
-from app.internal.abstract.setting import IAbstractSetting, IAbstractTaggedSetting
+from app.internal.abstract.setting import IAbstractSetting
 from app.internal.constant.servicekind import ServiceKind
 from app.setting._log import LogSetting
 
@@ -24,7 +24,7 @@ _MIN_TOKEN_LENGTH = 32
 _MAX_SNAPSHOTS = 10_000
 
 
-class AbstractServiceSetting(IAbstractTaggedSetting):
+class AbstractServiceSetting(IAbstractSetting):
     """
     Abstract service setting
 
@@ -34,7 +34,6 @@ class AbstractServiceSetting(IAbstractTaggedSetting):
         enabled (bool): Whether the service is enabled
         log (LogSetting | None): Log configuration, defaults to
             console plus ./local/.logs/service/<kind>.log
-        tags (dict[str, str]): Service tags
 
     """
 
@@ -50,17 +49,13 @@ class AbstractServiceSetting(IAbstractTaggedSetting):
         default=None,
         description="[Optional] Log configuration of the service",
     )
-    # [Inherited]: tags (dict[str, str])
-
-    def _non_override_tags(self) -> dict[str, str]:
-        return {"kind": self.kind}
 
     @model_validator(mode="after")
     def _derive_log(self):
         if self.log is None:
             _log = LogSetting(
                 name=str(self.kind),
-                tags={"service": str(self.kind)},
+                metadata={"service": str(self.kind)},
                 file_path="./local/.logs/service",
             )
             object.__setattr__(self, "log", _log)
@@ -94,12 +89,16 @@ class MachineServiceSetting(AbstractServiceSetting):
 
     @property
     def max_snapshots(self) -> int:
-        return math.ceil(self.retention_hours * 3600 / self.interval_seconds)
+        _retention: float = self.retention_hours * 3600
+        return math.ceil(_retention / self.interval_seconds)
 
     @model_validator(mode="after")
     def _validate_max_snapshots(self):
         if self.max_snapshots > _MAX_SNAPSHOTS:
-            _msg = f"machine: {self.max_snapshots} snapshots exceed {_MAX_SNAPSHOTS}, raise interval_seconds or lower retention_hours"
+            _msg = (
+                f"machine: {self.max_snapshots} snapshots exceed {_MAX_SNAPSHOTS}, "
+                "raise interval_seconds or lower retention_hours"
+            )
             raise ValueError(_msg)
         return self
 
@@ -157,9 +156,15 @@ class DRASetting(IAbstractSetting):
     )
 
     # Group session settings
-    max_sessions: int = Field(default=4, ge=1, description="[Optional] Max concurrent sessions")
+    max_sessions: int = Field(
+        default=4,
+        ge=1,
+        description="[Optional] Max concurrent sessions",
+    )
     max_session_idle_seconds: float = Field(
-        default=900.0, ge=0, description="[Optional] Max idle time before a session is closed, 0 disables"
+        default=900.0,
+        ge=0,
+        description="[Optional] Max idle time before a session is closed, 0 disables",
     )
     refresh_interval_seconds: float = Field(
         default=120.0,
@@ -174,11 +179,15 @@ class TokenSetting(IAbstractSetting):
 
     Attributes:
     ----------
-        name (str): Token name, lowercase letters, digits and '-', the caller name in the logs
-        token (SecretStr): The secret, at least 32 characters (`fortress auth new`), held as SecretStr
-            so repr and export never show it
-        description (str): What the token is for
-        delegate (bool): May act for another caller named in the `X-Fortress-Caller` header,
+        name (str):
+            Token name, lowercase letters, digits and '-', the caller name in the logs
+        token (SecretStr):
+            The secret, at least 32 characters (`fortress auth new`),
+            held as SecretStr so repr and export never show it
+        description (str):
+            What the token is for
+        delegate (bool):
+            May act for another caller named in the `X-Fortress-Caller` header,
             only for a host service that has already authenticated that caller
 
     """
@@ -203,11 +212,13 @@ class TokenSetting(IAbstractSetting):
 
     @field_validator("token")
     @classmethod
-    def _validate_token(cls, value: SecretStr) -> SecretStr:
+    def _validate_token(
+        cls,
+        value: SecretStr,
+    ) -> SecretStr:
         if len(value.get_secret_value()) < _MIN_TOKEN_LENGTH:
-            raise ValueError(
-                f"token must be at least {_MIN_TOKEN_LENGTH} characters, create one with `fortress auth new`"
-            )
+            _msg: str = f"token must be at least {_MIN_TOKEN_LENGTH} characters, create one with `fortress auth new`"
+            raise ValueError(_msg)
         return value
 
 
@@ -222,9 +233,9 @@ def derive_host_token(
     node and the host compute the same one from the same secret.
     """
     _mac = hmac.new(
-        secret.get_secret_value().encode(),
-        f"fortress:v1:host:{host.value}".encode(),
-        hashlib.sha256,
+        key=secret.get_secret_value().encode(),
+        msg=f"fortress:v1:host:{host.value}".encode(),
+        digestmod=hashlib.sha256,
     )
     return SecretStr(_mac.hexdigest())
 
@@ -233,7 +244,8 @@ def _check_secret(
     value: SecretStr | None,
 ) -> SecretStr | None:
     if value is not None and len(value.get_secret_value()) < _MIN_TOKEN_LENGTH:
-        raise ValueError(f"secret must be at least {_MIN_TOKEN_LENGTH} characters, create one with `fortress auth new`")
+        _msg: str = f"secret must be at least {_MIN_TOKEN_LENGTH} characters, create one with `fortress auth new`"
+        raise ValueError(_msg)
     return value
 
 
@@ -259,7 +271,8 @@ class AuthSetting(IAbstractSetting):
     @classmethod
     def _reject_masterfile(cls, data):
         if isinstance(data, dict) and "masterfile" in data:
-            raise ValueError("auth: masterfile is gone, give each token its own secret (`fortress auth new`)")
+            _msg: str = "auth: masterfile is gone, give each token its own secret (`fortress auth new`)"
+            raise ValueError(_msg)
         return data
 
     @field_validator("tokens", mode="before")
@@ -287,12 +300,23 @@ class NodeServiceSetting(AbstractServiceSetting):
 
     Attributes:
     ----------
-        kind (Literal[ServiceKind.NODE]): Service kind, fixed as NODE
-        host (str): Listen host, loopback by default
-        port (int): Listen port
-        dra (DRASetting): Query sandbox limits
-        auth (AuthSetting): Bearer token auth
-        secret (SecretStr | None): Secret of this node, at least 32 characters (`fortress auth new`). The tokens of
+        kind (Literal[ServiceKind.NODE]):
+            Service kind, fixed as NODE
+        host (str):
+            Listen host, loopback by default
+        port (int):
+            Listen port
+        max_threads (int):
+            Sources that run at the same time
+        manifest_interval_seconds (float):
+            Seconds between two refreshes of the manifest of every vault, the
+            manifest is also written when the node starts, 0 refreshes only then
+        dra (DRASetting):
+            Query sandbox limits
+        auth (AuthSetting):
+            Bearer token auth
+        secret (SecretStr | None):
+            Secret of this node, at least 32 characters (`fortress auth new`). The tokens of
             `mcphost` (may delegate) and `webhost` are derived from it, so no entry is needed in `auth`;
             a host gives the same secret in its `nodes[].secret`. An entry of the same name in `auth`
             wins. Use a different secret for every node.
@@ -315,6 +339,11 @@ class NodeServiceSetting(AbstractServiceSetting):
         description="[Optional] The maximum number of threads to run source in parallel",
         ge=1,
     )
+    manifest_interval_seconds: float = Field(
+        default=300.0,
+        description="[Optional] Seconds between two refreshes of the manifest of every vault, 0 refreshes only at start",
+        ge=0,
+    )
     dra: DRASetting = Field(
         default_factory=DRASetting,
         description="[Optional] Query sandbox limits",
@@ -330,7 +359,10 @@ class NodeServiceSetting(AbstractServiceSetting):
 
     @field_validator("secret")
     @classmethod
-    def _validate_secret(cls, value: SecretStr | None) -> SecretStr | None:
+    def _validate_secret(
+        cls,
+        value: SecretStr | None,
+    ) -> SecretStr | None:
         return _check_secret(value)
 
     @model_validator(mode="after")
@@ -338,7 +370,10 @@ class NodeServiceSetting(AbstractServiceSetting):
         if self.secret is None:
             return self
         _known: set[str] = {t.name for t in self.auth.tokens}
-        for _host, _delegate in ((ServiceKind.MCPHOST, True), (ServiceKind.WEBHOST, False)):
+        for _host, _delegate in (
+            (ServiceKind.MCPHOST, True),
+            (ServiceKind.WEBHOST, False),
+        ):
             if _host.value in _known:
                 continue
             self.auth.tokens.append(
@@ -358,13 +393,17 @@ class NodeEndpointSetting(IAbstractSetting):
 
     Attributes:
     ----------
-        name (str): Node name, matches SystemSetting.node of that node
-        endpoint (str): Base URL of the node service
-        token (SecretStr | None): Bearer token of this host on the node (the secret of its entry in the node's `auth`),
+        name (str):
+            Node name, matches SystemSetting.node of that node
+        endpoint (str):
+            Base URL of the node service
+        token (SecretStr | None):
+            Bearer token of this host on the node (the secret of its entry in the node's `auth`),
             held as SecretStr so repr and export never show it
-        secret (SecretStr | None): The `secret` of the node, the host derives its token from it when `token` is
-            not set
-        headers (dict[str, SecretStr]): Extra request headers, for a node behind Cloudflare Access
+        secret (SecretStr | None):
+            The `secret` of the node, the host derives its token from it when `token` is not set
+        headers (dict[str, SecretStr]):
+            Extra request headers, for a node behind Cloudflare Access
             (`CF-Access-Client-Id`, `CF-Access-Client-Secret`), held as SecretStr like the token
 
     """
@@ -394,7 +433,10 @@ class NodeEndpointSetting(IAbstractSetting):
 
     @field_validator("secret")
     @classmethod
-    def _validate_secret(cls, value: SecretStr | None) -> SecretStr | None:
+    def _validate_secret(
+        cls,
+        value: SecretStr | None,
+    ) -> SecretStr | None:
         return _check_secret(value)
 
 
@@ -470,19 +512,27 @@ def _resolve_issuer(
     issuer: str | None,
     jwks_url: str | None,
 ) -> tuple[str, str]:
-    # A Cloudflare team domain stands for its issuer and keys, any other provider gives both
+    # A Cloudflare team domain stands for its issuer and keys,
+    # any other provider gives both
     if team_domain is not None:
         _issuer: str = f"https://{team_domain}"
         _jwks_url: str = f"{_issuer}/cdn-cgi/access/certs"
         if (issuer, jwks_url) not in ((None, None), (_issuer, _jwks_url)):
-            raise ValueError(f"{kind}: team_domain already says the issuer and jwks_url, give one or the other")
+            _msg = f"{kind}: team_domain already says the issuer and jwks_url, give one or the other"
+            raise ValueError(_msg)
         return _issuer, _jwks_url
+
     if issuer is None or jwks_url is None:
-        raise ValueError(f"{kind}: give team_domain, or issuer and jwks_url")
+        _msg = f"{kind}: give team_domain, or issuer and jwks_url"
+        raise ValueError(_msg)
+
     for _name, _url in (("issuer", issuer), ("jwks_url", jwks_url)):
         if not _url.startswith("https://"):
-            raise ValueError(f"{kind}: {_name} must be an https URL")
-    # Compared with `iss` as it is, some providers end it with a slash
+            _msg = f"{kind}: {_name} must be an https URL"
+            raise ValueError(_msg)
+
+    # Compared with `iss` as it is
+    # some providers end it with a slash
     return issuer, jwks_url
 
 
@@ -531,12 +581,20 @@ class AccessSetting(IAbstractSetting):
 
     @field_validator("team_domain")
     @classmethod
-    def _lowercase_domain(cls, value: str | None) -> str | None:
+    def _lowercase_domain(
+        cls,
+        value: str | None,
+    ) -> str | None:
         return value.lower() if value is not None else None
 
     @model_validator(mode="after")
     def _validate_issuer(self):
-        _issuer, _jwks_url = _resolve_issuer("access", self.team_domain, self.issuer, self.jwks_url)
+        _issuer, _jwks_url = _resolve_issuer(
+            kind="access",
+            team_domain=self.team_domain,
+            issuer=self.issuer,
+            jwks_url=self.jwks_url,
+        )
         object.__setattr__(self, "issuer", _issuer)
         object.__setattr__(self, "jwks_url", _jwks_url)
         return self
@@ -555,10 +613,14 @@ class SharedAccessSetting(IAbstractSetting):
 
     Attributes:
     ----------
-        team_domain (str | None): Cloudflare team domain, `<team>.cloudflareaccess.com`
-        issuer (str | None): Issuer (`iss`) of the tokens, an https URL, instead of `team_domain`
-        jwks_url (str | None): Where the signing keys are published, an https URL, instead of `team_domain`
-        users (dict[str, str]): Caller name to email, the identities allowed in
+        team_domain (str | None):
+            Cloudflare team domain, `<team>.cloudflareaccess.com`
+        issuer (str | None):
+            Issuer (`iss`) of the tokens, an https URL, instead of `team_domain`
+        jwks_url (str | None):
+            Where the signing keys are published, an https URL, instead of `team_domain`
+        users (dict[str, str]):
+            Caller name to email, the identities allowed in
 
     """
 
@@ -583,16 +645,26 @@ class SharedAccessSetting(IAbstractSetting):
 
     @model_validator(mode="after")
     def _validate_issuer(self):
-        _resolve_issuer("access", self.team_domain, self.issuer, self.jwks_url)
+        _resolve_issuer(
+            kind="access",
+            team_domain=self.team_domain,
+            issuer=self.issuer,
+            jwks_url=self.jwks_url,
+        )
         return self
 
     def resolve(
         self,
         audience: str,
     ) -> AccessSetting:
-        _users: list[AccessUserSetting] = [
-            AccessUserSetting(email=_email, name=_name) for _name, _email in self.users.items()
-        ]
+        _users: list[AccessUserSetting] = []
+        for _name, _email in self.users.items():
+            _access: AccessUserSetting = AccessUserSetting(
+                email=_email,
+                name=_name,
+            )
+            _users.append(_access)
+
         return AccessSetting(
             team_domain=self.team_domain,
             issuer=self.issuer,
@@ -608,7 +680,8 @@ def _normalize_public_hosts(value: list[str]) -> list[str]:
         # Lowercase because browsers and proxies send the Host header lowercased
         _name: str = _host.strip().lower()
         if not _HOST_PATTERN.match(_name):
-            raise ValueError(f"public_hosts: '{_host}' is not a host name, use 'name' or 'name:port'")
+            _msg: str = f"public_hosts: '{_host}' is not a host name, use 'name' or 'name:port'"
+            raise ValueError(_msg)
         if _name not in _hosts:
             _hosts.append(_name)
     return _hosts
@@ -620,19 +693,28 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
 
     Attributes:
     ----------
-        kind (Literal[ServiceKind.MCPHOST]): Service kind, fixed as MCPHOST
-        host (str): Listen host, loopback by default
-        port (int): Listen port
-        public_hosts (list[str]): Host names (optionally with port) clients reach this host by through a
+        kind (Literal[ServiceKind.MCPHOST]):
+            Service kind, fixed as MCPHOST
+        host (str):
+            Listen host, loopback by default
+        port (int):
+            Listen port
+        public_hosts (list[str]):
+            Host names (optionally with port) clients reach this host by through a
             tunnel or proxy, the Host header of a request must be one of them or loopback
-        auth (AuthSetting): Bearer tokens of the users of this host, one per device
-        access (AccessSetting | None): Cloudflare Access in front of the host, when set a request carrying
+        auth (AuthSetting):
+            Bearer tokens of the users of this host, one per device
+        access (AccessSetting | None):
+            Cloudflare Access in front of the host, when set a request carrying
             an Access assertion is authenticated by it, a request without one still needs a bearer token
-        audience (str | None): AUD tag of this host's Access application, builds `access` from the shared one
-        resource (str | None): Public https URL of the MCP endpoint exactly as clients enter it, needs `access`.
+        audience (str | None):
+            AUD tag of this host's Access application, builds `access` from the shared one
+        resource (str | None):
+            Public https URL of the MCP endpoint exactly as clients enter it, needs `access`.
             The host then serves the OAuth protected resource metadata (RFC 9728, naming the issuer of `access`
             as authorization server) and a 401 points at it. Not needed behind Cloudflare Access, which does both.
-        fanout_timeout_seconds (float): How long a tool that asks every node waits for the slow ones, a node
+        fanout_timeout_seconds (float):
+            How long a tool that asks every node waits for the slow ones, a node
             that has not answered by then is reported as unreachable
 
     """
@@ -679,17 +761,24 @@ class McpHostServiceSetting(AbstractHostServiceSetting):
 
     @field_validator("public_hosts")
     @classmethod
-    def _validate_public_hosts(cls, value: list[str]) -> list[str]:
+    def _validate_public_hosts(
+        cls,
+        value: list[str],
+    ) -> list[str]:
         return _normalize_public_hosts(value)
 
     @field_validator("resource")
     @classmethod
-    def _validate_resource(cls, value: str | None) -> str | None:
+    def _validate_resource(
+        cls,
+        value: str | None,
+    ) -> str | None:
         if value is None:
             return None
         _url = urlsplit(value)
         if _url.scheme != "https" or not _url.hostname or _url.query or _url.fragment:
-            raise ValueError("resource: must be an https URL without query or fragment, as clients enter it")
+            _msg: str = "resource: must be an https URL without query or fragment, as clients enter it"
+            raise ValueError(_msg)
         return value
 
 
@@ -699,15 +788,22 @@ class WebHostServiceSetting(AbstractHostServiceSetting):
 
     Attributes:
     ----------
-        kind (Literal[ServiceKind.WEBHOST]): Service kind, fixed as WEBHOST
-        host (str): Listen host, loopback by default
-        port (int): Listen port
-        display_timezone (str): Timezone to display times in, e.g., "Australia/Sydney"
-        public_hosts (list[str]): Host names browsers reach this host by through a tunnel or proxy,
+        kind (Literal[ServiceKind.WEBHOST]):
+            Service kind, fixed as WEBHOST
+        host (str):
+            Listen host, loopback by default
+        port (int):
+            Listen port
+        display_timezone (str):
+            Timezone to display times in, e.g., "Australia/Sydney"
+        public_hosts (list[str]):
+            Host names browsers reach this host by through a tunnel or proxy,
             the Host header of a request must be one of them or loopback
-        access (AccessSetting | None): Cloudflare Access in front of the host, when set a request carrying
+        access (AccessSetting | None):
+            Cloudflare Access in front of the host, when set a request carrying
             an Access assertion is signed in by it, a request without one is let in only from this machine (loopback)
-        audience (str | None): AUD tag of this host's Access application, builds `access` from the shared one
+        audience (str | None):
+            AUD tag of this host's Access application, builds `access` from the shared one
 
     """
 
@@ -742,17 +838,24 @@ class WebHostServiceSetting(AbstractHostServiceSetting):
 
     @field_validator("display_timezone")
     @classmethod
-    def _validate_display_timezone(cls, value: str) -> str:
+    def _validate_display_timezone(
+        cls,
+        value: str,
+    ) -> str:
         _name: str = value.strip()
         try:
             ZoneInfo(_name)
         except (ZoneInfoNotFoundError, ValueError) as _e:
-            raise ValueError(f"display_timezone: '{value}' is not an IANA timezone, e.g. 'Australia/Sydney'") from _e
+            _msg: str = f"display_timezone: '{value}' is not an IANA timezone, e.g. 'Australia/Sydney'"
+            raise ValueError(_msg) from _e
         return _name
 
     @field_validator("public_hosts")
     @classmethod
-    def _validate_public_hosts(cls, value: list[str]) -> list[str]:
+    def _validate_public_hosts(
+        cls,
+        value: list[str],
+    ) -> list[str]:
         return _normalize_public_hosts(value)
 
 
@@ -762,12 +865,17 @@ class ServicesSetting(IAbstractSetting):
 
     Attributes:
     ----------
-        access (SharedAccessSetting | None): Access team and people shared by the hosts, a host that sets
+        access (SharedAccessSetting | None):
+            Access team and people shared by the hosts, a host that sets
             `audience` gets its `access` from it
-        machine (MachineServiceSetting): Machine service setting
-        node (NodeServiceSetting): Node service setting
-        mcphost (McpHostServiceSetting): MCP host service setting
-        webhost (WebHostServiceSetting): Web host service setting
+        machine (MachineServiceSetting):
+            Machine service setting
+        node (NodeServiceSetting):
+            Node service setting
+        mcphost (McpHostServiceSetting):
+            MCP host service setting
+        webhost (WebHostServiceSetting):
+            Web host service setting
 
     """
 
@@ -799,11 +907,13 @@ class ServicesSetting(IAbstractSetting):
             if _host.audience is None:
                 continue
             if self.access is None:
-                raise ValueError(f"{_host.kind}: audience needs the top-level access (team_domain and users)")
+                _msg: str = f"{_host.kind}: audience needs the top-level access (team_domain and users)"
+                raise ValueError(_msg)
             _resolved: AccessSetting = self.access.resolve(_host.audience)
             # An exported setting carries both, so the same value is fine
             if _host.access is not None and _host.access != _resolved:
-                raise ValueError(f"{_host.kind}: set either audience or access, not both")
+                _msg: str = f"{_host.kind}: set either audience or access, not both"
+                raise ValueError(_msg)
             object.__setattr__(_host, "access", _resolved)
         return self
 
@@ -812,7 +922,11 @@ class ServicesSetting(IAbstractSetting):
         name: str,
     ) -> None:
         """A host that gives no `nodes` reaches the node of this machine (`node`), named `name` like in system.yaml."""
-        _host_name: str = "127.0.0.1" if self.node.host in ("0.0.0.0", "::") else self.node.host
+        if self.node.host in ("0.0.0.0", "::"):
+            _host_name = "127.0.0.1"
+        else:
+            _host_name = self.node.host
+
         for _host in (self.mcphost, self.webhost):
             if "nodes" in _host.model_fields_set:
                 continue

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -35,13 +35,13 @@ class ResidentialDwellingGCCSAQuarterDataset(ABSDataset):
         "Catalogue number: 6432.0"
     )
     dataflow_id: ClassVar[str] = "RES_DWELL"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description="What is measured: 1 Number of Established House Transfers, 2 Number of Attached Dwelling Transfers, 3 Median Price of Established House Transfers, 4 Median Price of Attached Dwelling Transfers.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description=(
                 "State or Greater Capital City Statistical Area (GCCSA). "
@@ -51,11 +51,11 @@ class ResidentialDwellingGCCSAQuarterDataset(ABSDataset):
                 "100 weighted average of eight capital cities, 150 weighted average of rest of state."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="UNIT_MULT",
             description="Power-of-ten multiplier of OBS_VALUE, the figure in UNIT_MEASURE is OBS_VALUE x 10^UNIT_MULT, e.g. 0 units, 3 thousands, 6 millions.",
         ),

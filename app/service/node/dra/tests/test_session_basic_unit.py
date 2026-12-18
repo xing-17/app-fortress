@@ -6,7 +6,6 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from app.resource.asset import DRAMount
 from app.service.node.dra import (
     DRADataResult,
     DRADefinitionResult,
@@ -19,6 +18,7 @@ from app.service.node.dra.errors import (
     DRAQueryTimeoutError,  # noqa: E402
     DRARejectedError,
 )
+from app.service.node.dra.mount import DRAMount
 
 
 def _write_parquet(path: Path, select_sql: str) -> Path:

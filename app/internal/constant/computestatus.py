@@ -5,7 +5,7 @@ from enum import StrEnum
 
 class ComputeStatus(StrEnum):
     """
-    Enumeration of the status of a submitted compute job
+    Enumeration of the status of a submitted compute job.
 
     Values:
     ----------

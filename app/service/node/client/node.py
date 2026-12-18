@@ -18,7 +18,8 @@ class NodeClient(ABC):
     `DRAQueryTimeoutError`, `DRABusyError`). A remote implementation also raises `NodeUnauthorizedError`,
     `NodeUnavailableError` and `NodeUnknownError`.
 
-    `since` and `until` are epoch seconds (`modified_at` of an assetfile is one) or a datetime.
+    `since` and `until` are epoch seconds (`modified_at` of an assetfile, the start of the run that wrote it)
+    or a datetime.
 
     Methods:
     ----------
@@ -33,20 +34,18 @@ class NodeClient(ABC):
         get_dataset(source, dataset) -> dict:
             One dataset
         list_assetfiles(source, dataset, since=None, until=None) -> list[dict]:
-            Assetfiles of a dataset
-        list_metadatas(source, dataset, since=None, until=None) -> list[dict]:
-            Each assetfile with its metadata, None when it has none
+            Data files of a dataset
         list_qualities(source, dataset, since=None, until=None) -> list[dict]:
-            Each assetfile with its quality, None when it has no metadata
-        list_definitions(source, dataset, since=None, until=None) -> list[dict]:
-            Definitions grouped by fingerprint with the partitions that carry each of them,
+            Each data file with its health shaped as a quality report, None when it has no health
+        list_definitions(source, dataset) -> list[dict]:
+            The versions of the definition, oldest first, each with the partitions written under it,
             columns carry `description` and `unit`, empty when the dataset declares none
         list_runs(source, dataset, status=None, limit=None) -> list[dict]:
             Run records of a dataset, newest first, optionally of one status and capped at limit
         submit_dataset_run(source, dataset, params=None) -> dict:
-            Start a run of a dataset in the background, returns its STARTED record
+            Start a run of a dataset in the background, returns its running record
         get_dataset_run(source, dataset, id) -> dict:
-            Record of one run, poll it until its status is completed or failed
+            Record of one run with its events, poll it until its status is success or failed
         query(sql, caller=None) -> DRADataResult:
             Run one SELECT on the node, as the identity this client holds, or as `caller` when
             that identity may delegate (the node names the principal `<identity>:<caller>`)
@@ -104,16 +103,6 @@ class NodeClient(ABC):
         """Assetfiles of a dataset."""
 
     @abstractmethod
-    def list_metadatas(
-        self,
-        source: str,
-        dataset: str,
-        since: datetime | float | None = None,
-        until: datetime | float | None = None,
-    ) -> list[dict[str, Any]]:
-        """Each assetfile with its metadata, None when it has none."""
-
-    @abstractmethod
     def list_qualities(
         self,
         source: str,
@@ -121,17 +110,15 @@ class NodeClient(ABC):
         since: datetime | float | None = None,
         until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
-        """Each assetfile with its quality, None when it has no metadata."""
+        """Each data file with its health shaped as a quality report, None when it has no health."""
 
     @abstractmethod
     def list_definitions(
         self,
         source: str,
         dataset: str,
-        since: datetime | float | None = None,
-        until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
-        """Definitions grouped by fingerprint with the partitions that carry each of them."""
+        """The versions of the definition with the partitions written under each of them."""
 
     @abstractmethod
     def list_runs(
@@ -150,7 +137,7 @@ class NodeClient(ABC):
         dataset: str,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Start a run of a dataset in the background, returns its STARTED record."""
+        """Start a run of a dataset in the background, returns its running record."""
 
     @abstractmethod
     def get_dataset_run(

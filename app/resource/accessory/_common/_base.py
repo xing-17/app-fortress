@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from abc import ABC
+from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import ConfigDict, Field
-
-from app.internal.abstract.domain import IAbstractTaggedDomain
+from app.internal.abstract.domain import IAbstractDomain
 from app.internal.logstream.stream import LogStream
 from app.internal.util.id import IID
 
@@ -17,8 +16,9 @@ def generate_id(
     return IID.generate_id(length=length, prefix=prefix)
 
 
+@dataclass(kw_only=True)
 class BaseAccessory(
-    IAbstractTaggedDomain,
+    IAbstractDomain,
     ABC,
 ):
     """
@@ -30,8 +30,6 @@ class BaseAccessory(
             Unique identifier of the accessory, auto-generated if not provided
         logstream (LogStream | None):
             Log stream associated with the accessory
-        tags (dict[str, str]):
-            Tags associated with the accessory
 
     Methods:
     -----------
@@ -42,29 +40,12 @@ class BaseAccessory(
 
     """
 
-    # LogStream is a plain logging.Logger subclass, not a pydantic type.
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    id: str = Field(
-        default_factory=lambda: generate_id(length=12),
-        description="The unique identifier of the accessory.",
-    )
-    logstream: LogStream | None = Field(
-        default=None,
-        description="The log stream associated with the accessory.",
-    )
-    tags: dict[str, str] = Field(
-        default_factory=dict,
-        description="The tags associated with the accessory.",
-    )
+    id: str = field(default_factory=lambda: generate_id(length=12))
+    logstream: LogStream | None = None
 
     @property
     def kind(self) -> str:
         return self.cls_name
-
-    @property
-    def frn(self) -> str:
-        return f"{self.kind}:id={self.id}"
 
     def _resolve_msg(
         self,
@@ -148,11 +129,7 @@ class BaseAccessory(
             )
 
     def export(self) -> dict[str, Any]:
-        _res: dict[str, Any] = self.model_dump(
-            mode="json",
-            round_trip=True,
-            exclude={"logstream"},
-        )
+        _res: dict[str, Any] = super().export()  # logstream is replaced below
         if self.logstream:
             _res["logstream"] = self.logstream.name
         else:

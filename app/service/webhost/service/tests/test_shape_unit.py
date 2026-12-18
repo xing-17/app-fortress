@@ -16,7 +16,14 @@ class TestLocalTime:
     def test_utc_zone(self):
         assert shape.local_text(0, ZoneInfo("UTC")) == "1970-01-01 00:00:00 UTC"
 
-    @pytest.mark.parametrize("value", [None, "x", True])
+    def test_iso_text_of_a_run_in_the_zone(self):
+        assert shape.local_text("2026-01-01T00:00:00.000000Z", _SYDNEY) == "2026-01-01 11:00:00 AEDT"
+
+    @pytest.mark.parametrize("value", ["x", "2026-01-01T00:00:00"])
+    def test_iso_text_that_is_not_an_aware_time(self, value):
+        assert shape.local_text(value, _SYDNEY) == "-"
+
+    @pytest.mark.parametrize("value", [None, True])
     def test_not_a_time(self, value):
         assert shape.local_text(value, _SYDNEY) == "-"
 

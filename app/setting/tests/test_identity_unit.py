@@ -37,15 +37,6 @@ class TestLocalIdentitySetting:
         with pytest.raises(ValidationError):
             LocalIdentitySetting(name="x", platform="aliyun")
 
-    def test_frn(self):
-        assert LocalIdentitySetting(name="x").frn == "setting:identity:platform=local:name=x"
-
-    def test_user_tags_cannot_override_reserved_tags(self):
-        _s = LocalIdentitySetting(name="x", tags={"name": "fake", "platform": "fake", "env": "prod"})
-        assert _s.tags["name"] == "x"
-        assert _s.tags["platform"] == "local"
-        assert _s.tags["env"] == "prod"
-
 
 class TestAliyunIdentitySetting:
     def test_defaults(self):
@@ -76,9 +67,6 @@ class TestAliyunIdentitySetting:
     def test_platform_is_fixed(self):
         with pytest.raises(ValidationError):
             AliyunIdentitySetting(name="x", platform="local")
-
-    def test_frn(self):
-        assert AliyunIdentitySetting(name="x").frn == "setting:identity:platform=aliyun:name=x"
 
     def test_none_for_defaulted_field_falls_back_to_default(self):
         assert AliyunIdentitySetting(name="x", type=None).type == AliyunIdentityType.CHAIN

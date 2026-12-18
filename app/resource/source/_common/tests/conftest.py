@@ -5,10 +5,8 @@ import logging
 import pytest
 
 from app.internal.logstream import LogStream
-from app.resource._global.identities import GlobalIdentities
-from app.resource.asset.local.vault import LocalVault
+from app.protocol.storage.local_storage import LocalStorage
 from app.resource.source._common.tests.fakes.base import FakeSource
-from app.resource.store.file.store import FileStore
 
 
 class RecordCollector(logging.Handler):
@@ -20,24 +18,6 @@ class RecordCollector(logging.Handler):
         self.records.append(record)
 
 
-@pytest.fixture(autouse=True)
-def _reset_global_identities():
-    # GlobalIdentities holds process-wide singleton state; isolate tests from each other.
-    GlobalIdentities.reset()
-    yield
-    GlobalIdentities.reset()
-
-
-@pytest.fixture
-def vault(tmp_path):
-    return LocalVault(name="v", path=tmp_path / "vault")
-
-
-@pytest.fixture
-def store(tmp_path):
-    return FileStore(name="s", path=str(tmp_path / "store"))
-
-
 @pytest.fixture
 def log_stream():
     _stream = LogStream(name="test_source", console_verbose=False)
@@ -47,5 +27,15 @@ def log_stream():
 
 
 @pytest.fixture
-def source(vault, store, log_stream):
-    return FakeSource(name="src", vault=vault, store=store, log_stream=log_stream)
+def source(log_stream):
+    return FakeSource(name="src", log_stream=log_stream)
+
+
+@pytest.fixture
+def storage(tmp_path):
+    return LocalStorage(tmp_path / "vault")
+
+
+@pytest.fixture
+def bound_source(log_stream, storage):
+    return FakeSource(name="src", log_stream=log_stream, storage=storage, owner="node1")

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -36,9 +36,9 @@ class PriceIndexCPIQuarterDataset(ABSDataset):
         "use price_index_cpi_capital_quarter for individual capital cities."
     )
     dataflow_id: ClassVar[str] = "CPI_Q"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description=(
                 "Type of the figure: 1 index number, 2 percentage change from the previous period, "
@@ -46,23 +46,23 @@ class PriceIndexCPIQuarterDataset(ABSDataset):
                 "4 points contribution to the total index, 5 change in contribution to the total index."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="INDEX",
             description="CPI expenditure group, e.g. 10001 All groups CPI, 20001 Food and non-alcoholic beverages, 30002 Bread and cereal products, 40005 Bread.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="TSEST",
             description="Adjustment type of the series: 10 Original, 20 Seasonally Adjusted, 30 Trend, 40 Sensitivity Upper, 50 Sensitivity Lower.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description="Capital city: 50 weighted average of eight capital cities, 1 Sydney, 2 Melbourne, 3 Brisbane, 4 Adelaide, 5 Perth, 6 Hobart, 7 Darwin, 8 Canberra.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="DECIMALS",
             description="Number of decimal places ABS publishes for the value.",
         ),

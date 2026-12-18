@@ -4,6 +4,20 @@ from app.internal.abstract.utility import IAbstractUtility
 
 
 class IPartition(IAbstractUtility):
+    """
+    Utility class for handling partition strings and patterns.
+
+    Methods:
+    ----------
+        resolve(segments: list[str]) -> dict[str, str]:
+            Convert a list of "key=value" segments into a dictionary.
+        to_string(partitions: dict[str, str], connector: str = "/") -> str:
+            Convert a dictionary of partitions into a string with the specified connector.
+        to_pattern(partitions: list[str], connector: str = "/") -> str:
+            Convert a list of partition keys into a pattern string with wildcards.
+
+    """
+
     @staticmethod
     def resolve(segments: list[str]) -> dict[str, str]:
         # Convert a list of "key=value" segments into a dictionary

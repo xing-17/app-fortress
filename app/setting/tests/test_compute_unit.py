@@ -37,13 +37,6 @@ class TestPyEntrypointComputeSetting:
         assert _s.runtime == ComputeRuntime.PYENTRYPOINT
         assert _s.platform == Platform.LOCAL
         assert _s.description == ""
-        assert _s.tags["name"] == "c"
-
-    def test_max_run_records_defaults_and_must_be_positive(self):
-        assert PyEntrypointComputeSetting(name="c", entrypoint="a.b:f").max_run_records == 200
-        assert PyEntrypointComputeSetting(name="c", entrypoint="a.b:f", max_run_records=3).max_run_records == 3
-        with pytest.raises(ValidationError):
-            PyEntrypointComputeSetting(name="c", entrypoint="a.b:f", max_run_records=0)
 
     def test_requires_name_and_entrypoint(self):
         with pytest.raises(ValidationError):
@@ -56,10 +49,6 @@ class TestPyEntrypointComputeSetting:
             PyEntrypointComputeSetting(name="c", entrypoint="a.b:f", runtime="fc")
         with pytest.raises(ValidationError):
             PyEntrypointComputeSetting(name="c", entrypoint="a.b:f", platform="aliyun")
-
-    def test_frn(self):
-        _s = PyEntrypointComputeSetting(name="c", entrypoint="a.b:f")
-        assert _s.frn == "setting:compute:platform=local:runtime=pyentrypoint:name=c"
 
 
 class TestFCComputeSetting:

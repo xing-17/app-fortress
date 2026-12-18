@@ -8,21 +8,19 @@ import subprocess
 import sys
 import tempfile
 import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from pydantic import Field, PrivateAttr, model_validator
-
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.platform import Platform
-from app.resource._global.identities import GlobalIdentities
+from app.internal.logstream.stream import LogStream
 from app.resource.compute._common._compute import BaseCompute
 from app.resource.compute._common._run import ComputeRun
 from app.resource.compute.pyentrypoint import runner
 from app.resource.identity._common._identity import BaseIdentity
 from app.resource.identity.local.identity import LocalIdentity
 from app.setting._compute import PyEntrypointComputeSetting
-from app.setting._identity import AbstractIdentitySetting
 
 _STDERR_TAIL_CHARS: int = 2000
 _TERMINATE_TIMEOUT: float = 5.0
@@ -82,7 +80,10 @@ class _Process:
             except (OSError, ValueError):
                 try:
                     _stderr_path: Path = self.workdir / "stderr.log"
-                    _stderr: str = _stderr_path.read_text(encoding="utf-8", errors="replace")
+                    _stderr: str = _stderr_path.read_text(
+                        encoding="utf-8",
+                        errors="replace",
+                    )
                 except OSError:
                     _stderr = ""
                 _res_code: int = self.process.returncode
@@ -98,7 +99,10 @@ class _Process:
     def _release(self) -> None:
         with _live_lock:
             _live_processes.discard(self)
-        shutil.rmtree(self.workdir, ignore_errors=True)
+        shutil.rmtree(
+            self.workdir,
+            ignore_errors=True,
+        )
 
 
 @atexit.register
@@ -109,6 +113,7 @@ def _terminate_live_processes() -> None:
         _proc.terminate()
 
 
+@dataclass(kw_only=True)
 class PyEntrypointCompute(BaseCompute):
     """
     Local Python entrypoint compute, calls `package.module:function(payload=...)`
@@ -127,10 +132,6 @@ class PyEntrypointCompute(BaseCompute):
             Compute runtime, fixed as ComputeRuntime.PYENTRYPOINT
         platform (Platform):
             Compute platform, fixed as Platform.LOCAL
-        frn (str):
-            Compute FRN (Fortress resource identifier)
-        table (BaseTable):
-            Run record table in the store
 
     Args:
     ----------
@@ -140,16 +141,10 @@ class PyEntrypointCompute(BaseCompute):
             Importable function in `package.module:function` form, called as `function(payload=...)`
         description (str):
             Compute description information
-        max_run_records (int):
-            Maximum number of run records to keep
-        store (BaseStore | AbstractStoreSetting | str | None):
-            Store holding the run records
-        log_stream (LogStream | LogSetting | str | None):
-            Compute log stream
+        log_stream (LogStream | None):
+            Compute log stream, a stream named after the compute is used when omitted
         identity (LocalIdentity | AbstractIdentitySetting | str | None):
             Local vault identity, defaults to LocalIdentity.default()
-        tags (dict[str, str]):
-            Compute tags
 
     Methods:
     ----------
@@ -159,12 +154,8 @@ class PyEntrypointCompute(BaseCompute):
             Run the entrypoint in the current process, record and return the run.
         submit(payload: dict[str, Any] | None = None, raise_on_error: bool = False) -> ComputeRun:
             Run the entrypoint in a subprocess and return the STARTED run immediately.
-        refresh(run: ComputeRun | str) -> ComputeRun:
+        refresh(run: ComputeRun) -> ComputeRun:
             Update the run to COMPLETED or FAILED once the subprocess has exited.
-        lookup(id: str) -> ComputeRun | None:
-            Read a recorded run.
-        list_runs(status: ComputeStatus | None = None, limit: int | None = None) -> list[ComputeRun]:
-            List recorded runs, newest first.
         export() -> dict[str, Any]:
             Export as a dictionary.
 
@@ -183,46 +174,44 @@ class PyEntrypointCompute(BaseCompute):
     # Enforced instance variables
     # [Inherited] name: str
     # [Inherited] description: str
-    # [Inherited] store: BaseStore | AbstractStoreSetting | str | None
-    # [Inherited] log_stream: LogStream | LogSetting | str | None
-    # [Inherited] tags: dict[str, str]
-    entrypoint: str = Field(
-        ...,
-        description="[Required] Importable function in `package.module:function` form",
-    )
-    identity: LocalIdentity | AbstractIdentitySetting | str | None = Field(
-        default=None,
-        description="[Optional] Local vault identity",
-    )
+    # [Inherited] log_stream: LogStream | None
+    entrypoint: str
+    identity: LocalIdentity | None = None
 
     # Enforced private instance variables
-    _processes: dict[str, _Process] = PrivateAttr(default_factory=dict)
-    _lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+    _processes: dict[str, _Process] = field(
+        default_factory=dict,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
 
-    @model_validator(mode="after")
-    def _derive_identity(self) -> "PyEntrypointCompute":
-        _identity: BaseIdentity = GlobalIdentities.resolve(
-            value=self.identity,
-            default=LocalIdentity.default(),
-            platform=Platform.LOCAL,
-        )
-        object.__setattr__(self, "identity", _identity)
-        return self
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.entrypoint:
+            raise ValueError("entrypoint must not be empty")
+        if self.identity is None:
+            self.identity = LocalIdentity.default()
 
     @classmethod
     def from_setting(
         cls,
         setting: PyEntrypointComputeSetting,
+        identity: BaseIdentity | None = None,
+        log_stream: LogStream | None = None,
     ) -> PyEntrypointCompute:
         return cls(
             name=setting.name,
             entrypoint=setting.entrypoint,
             description=setting.description,
-            store=setting.store,
-            log_stream=setting.log,
-            identity=setting.identity,
-            max_run_records=setting.max_run_records,
-            tags=setting.tags,
+            identity=cls._load_identity(setting.identity, identity),
+            log_stream=log_stream,
         )
 
     def _execute(
@@ -268,7 +257,10 @@ class PyEntrypointCompute(BaseCompute):
                     env=_env,
                 )
         except BaseException:
-            shutil.rmtree(_workdir, ignore_errors=True)
+            shutil.rmtree(
+                _workdir,
+                ignore_errors=True,
+            )
             raise
 
         _external_id: str = str(_popen.pid)
@@ -289,7 +281,7 @@ class PyEntrypointCompute(BaseCompute):
 
     def refresh(
         self,
-        run: ComputeRun | str,
+        run: ComputeRun,
     ) -> ComputeRun:
         # poll and record under one lock
         # so concurrent refreshes cant record conflicting outcomes
@@ -302,9 +294,6 @@ class PyEntrypointCompute(BaseCompute):
     ) -> ComputeRun:
         _proc: _Process | None = self._get_process(run)
         if _proc is None:
-            _stored: ComputeRun | None = self.lookup(run.id)
-            if _stored is not None and _stored.is_finished:
-                return _stored
             # no entry means this instance never spawned it
             # or it was lost across a restart
             run.fail(error="Process not found")

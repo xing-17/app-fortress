@@ -138,7 +138,8 @@
       <section class="panel">
         <div class="row">
           <h3 class="mono">{{ g.fingerprint[:12] }}</h3>
-          <span class="muted small">{{ g.partitions|length }} partition(s)</span>
+          {% if g.is_current %}<span class="badge success">current</span>{% endif %}
+          <span class="muted small">{{ g.run_id }} · {{ g.partitions|length }} partition(s)</span>
         </div>
         <table class="list">
           <thead><tr><th>column</th><th>type</th><th>unit</th><th>description</th></tr></thead>
@@ -179,15 +180,15 @@
 
     {% if runs %}
       <table class="list" id="runs">
-        <thead><tr><th>run</th><th>status</th><th>started</th><th>took</th><th>output</th><th>error</th></tr></thead>
+        <thead><tr><th>run</th><th>status</th><th>started</th><th>took</th><th>rows</th><th>error</th></tr></thead>
         <tbody>
           {% for r in runs %}
-            <tr {% if r.status == "started" %}data-poll="{{ base }}/runs/{{ r.id|urlencode }}"{% endif %}>
+            <tr {% if r.status == "running" %}data-poll="{{ base }}/runs/{{ r.id|urlencode }}"{% endif %}>
               <td class="mono small">{{ r.id }}</td>
               <td><span class="badge {{ r.status }}">{{ r.status }}</span></td>
               <td>{{ stamp(r.started_at) }}</td>
               <td>{{ r.duration|duration }}</td>
-              <td class="small">{% if r.height is not none %}{{ r.height }} × {{ r.width }}{% else %}-{% endif %}</td>
+              <td class="small">{% if r.height is not none %}{{ r.height }}{% else %}-{% endif %}</td>
               <td class="err small">{{ r.error or "" }}</td>
             </tr>
           {% endfor %}

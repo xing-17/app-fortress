@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.computestatus import ComputeStatus
@@ -34,11 +33,11 @@ class TestComputeRunDefaults:
         assert _make_run(started_at=123.0).started_at == 123.0
 
     def test_empty_id_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+        with pytest.raises((TypeError, ValueError)):
             _make_run(id="")
 
     def test_compute_and_runtime_are_required(self):
-        with pytest.raises(ValidationError):
+        with pytest.raises((TypeError, ValueError)):
             ComputeRun()  # type: ignore[call-arg]
 
 

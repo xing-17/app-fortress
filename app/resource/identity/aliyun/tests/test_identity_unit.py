@@ -4,7 +4,6 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.constant.aliyunidentitytype import AliyunIdentityType
 from app.internal.constant.platform import Platform
@@ -36,19 +35,18 @@ class TestAliyunIdentityInit:
         identity = AliyunIdentity(name="my_aliyun_identity")
         assert identity.platform == Platform.ALIYUN
 
-    def test_missing_name_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_missing_name_raises_type_error(self):
+        with pytest.raises(TypeError):
             AliyunIdentity()
 
 
 class TestAliyunIdentityFromSetting:
-    def test_from_setting_copies_name_type_and_tags(self):
+    def test_from_setting_copies_name_and_type(self):
         settings = AliyunIdentitySetting(
             name="my_aliyun_identity",
             type=AliyunIdentityType.AK,
             access_key_id="AKIDEXAMPLE",
             access_key_secret="secretvalue",
-            tags={"env": "test"},
         )
         identity = AliyunIdentity.from_setting(settings)
         assert identity.name == "my_aliyun_identity"
@@ -91,10 +89,9 @@ class TestAliyunIdentityDefault:
         assert identity.access_key_id is None
         assert identity.access_key_secret is None
 
-    def test_default_name_and_tags(self):
+    def test_default_name(self):
         identity = AliyunIdentity.default()
         assert identity.name == "aliyun_default_identity"
-        assert identity.tags == {"platform": "aliyun"}
 
     def test_default_platform_is_aliyun(self):
         identity = AliyunIdentity.default()
@@ -104,8 +101,6 @@ class TestAliyunIdentityDefault:
         first = AliyunIdentity.default()
         second = AliyunIdentity.default()
         assert first is not second
-        first.tags["env"] = "prod"
-        assert second.tags == {"platform": "aliyun"}
 
 
 class TestAliyunIdentityDescribe:

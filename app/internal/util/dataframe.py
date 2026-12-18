@@ -10,6 +10,22 @@ from app.internal.abstract.utility import IAbstractUtility
 
 
 class IDataframe(IAbstractUtility):
+    """
+    Dataframe Utility for Polars operations.
+
+    Methods:
+    ----------
+        stringify_column_type(type: pl.DataType) -> str:
+            Convert a Polars DataType to its string representation.
+        resolve_column_type(name: str) -> pl.DataType:
+            Resolve a column type name to its corresponding Polars DataType.
+        to_parquet_bytes(df: pl.DataFrame, compression: str = "zstd", metadata: dict[str, str] | None = None) -> bytes:
+            Convert a Polars DataFrame to Parquet bytes with optional compression and metadata.
+        to_fingerprint(data: bytes | memoryview, length: int | None = None) -> str:
+            Generate a SHA-256 fingerprint of the given data, optionally truncated to the specified length.
+
+    """
+
     @staticmethod
     def _datatype_namespace() -> dict[str, type]:
         _result: dict[str, type] = {}
@@ -50,7 +66,10 @@ class IDataframe(IAbstractUtility):
             return buf.getvalue()
 
     @staticmethod
-    def to_fingerprint(data: bytes | memoryview, length: int | None = None) -> str:
+    def to_fingerprint(
+        data: bytes | memoryview,
+        length: int | None = None,
+    ) -> str:
         _res: str = hashlib.sha256(data).hexdigest()
         if length is not None:
             if length > 0 and length < len(_res):

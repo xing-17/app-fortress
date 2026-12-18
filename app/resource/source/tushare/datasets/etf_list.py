@@ -4,7 +4,7 @@ from typing import ClassVar
 
 import polars as pl
 
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.accessory.paginate.paginate import Paginate
 from app.resource.source.tushare.dataset import TushareDataset
 
@@ -34,64 +34,64 @@ class ETFListDataset(TushareDataset):
     name: ClassVar[str] = "etf_list"
     partitions: ClassVar[list[str]] = ["snapshotdate"]
     description: ClassVar[str] = "Dataset for Tushare ETF list."
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        ColumnAnnotation(
             name="ts_code",
             description="基金交易代码",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="csname",
             description="ETF中文简称",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="extname",
             description="ETF扩位简称(对应交易所简称)",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="cname",
             description="基金中文全称",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="index_code",
             description="ETF基准指数代码",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="index_name",
             description="ETF基准指数中文全称",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="setup_date",
             description="设立日期",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="list_date",
             description="上市日期",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="list_status",
             description="存续状态(L上市 D退市 P待上市)",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="exchange",
             description="交易所(上交所SH 深交所SZ)",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="mgr_name",
             description="基金管理人简称",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="custod_name",
             description="基金托管人名称",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="mgt_fee",
             description="基金管理人收取的费用",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="etf_type",
             description="ETF类型",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="snapshotdate",
             description="数据快照日期，即抓取当天的日期",
         ),

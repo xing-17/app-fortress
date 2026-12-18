@@ -126,13 +126,17 @@ class LambdaClient:
             Qualifier=qualifier,
             Payload=payload,
         )
-        _raw: bytes = _res["Payload"].read() if _res.get("Payload") is not None else b""
+        if _res.get("Payload") is not None:
+            _raw: bytes = _res["Payload"].read()
+        else:
+            _raw = b""
         try:
             _content: Any = json.loads(_raw) if _raw else {}
         except json.JSONDecodeError:
             _content = {}
 
-        # FunctionError is set when the function raised, the payload then describes the error
+        # FunctionError is set when the function raised
+        # the payload then describes the error
         _error: str | None = None
         if _res.get("FunctionError"):
             _detail: Any = _content if isinstance(_content, dict) else {}

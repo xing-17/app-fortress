@@ -1,36 +1,14 @@
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
-from pydantic import ValidationError
 
 from app.service.node.dra import (
     DRAColumnDefinition,
     DRADataResult,
-    DRADatasetResult,
     DRADefinitionResult,
-    DRAQualityResult,
 )
-
-
-class TestDRADatasetResult:
-    def test_defaults(self):
-        result = DRADatasetResult(name="src.ds")
-        assert result.description == ""
-        assert result.partitions == []
-
-    def test_name_is_required(self):
-        with pytest.raises(ValidationError):
-            DRADatasetResult()
-
-    def test_is_frozen(self):
-        result = DRADatasetResult(name="src.ds")
-        with pytest.raises(ValidationError):
-            result.name = "other"
-
-    def test_default_lists_are_not_shared(self):
-        a = DRADatasetResult(name="a")
-        b = DRADatasetResult(name="b")
-        assert a.partitions is not b.partitions
 
 
 class TestDRAColumnDefinition:
@@ -42,41 +20,39 @@ class TestDRAColumnDefinition:
     def test_required_fields(self, field):
         kwargs = {"name": "id", "type": "BIGINT"}
         del kwargs[field]
-        with pytest.raises(ValidationError):
+        with pytest.raises(TypeError):
             DRAColumnDefinition(**kwargs)
 
     def test_is_frozen(self):
         column = DRAColumnDefinition(name="id", type="BIGINT")
-        with pytest.raises(ValidationError):
+        with pytest.raises(dataclasses.FrozenInstanceError):
             column.nullable = False
 
 
 class TestDRADefinitionResult:
     def test_columns_are_required(self):
-        with pytest.raises(ValidationError):
+        with pytest.raises(TypeError):
             DRADefinitionResult(dataset="src.ds")
 
-    def test_columns_accept_dicts(self):
-        result = DRADefinitionResult(
-            dataset="src.ds",
-            columns=[{"name": "id", "type": "BIGINT", "nullable": False}],
+    def test_from_dict_rebuilds_the_columns(self):
+        result = DRADefinitionResult.from_dict(
+            {"dataset": "src.ds", "columns": [{"name": "id", "type": "BIGINT", "nullable": False}]}
         )
         assert isinstance(result.columns[0], DRAColumnDefinition)
         assert result.columns[0].nullable is False
         assert result.partitions == []
 
-    def test_invalid_column_is_rejected(self):
-        with pytest.raises(ValidationError):
-            DRADefinitionResult(dataset="src.ds", columns=[{"name": "id"}])
-
-
-class TestDRAQualityResult:
-    def test_records_default_to_empty(self):
-        assert DRAQualityResult(dataset="src.ds").records == []
-
-    def test_records_are_kept(self):
-        records = [{"rule": "not_null", "passed": True}]
-        assert DRAQualityResult(dataset="src.ds", records=records).records == records
+    def test_export_is_plain_json(self):
+        result = DRADefinitionResult(
+            dataset="src.ds",
+            columns=[DRAColumnDefinition(name="id", type="BIGINT")],
+            partitions=["date"],
+        )
+        assert result.export() == {
+            "dataset": "src.ds",
+            "columns": [{"name": "id", "type": "BIGINT", "nullable": True}],
+            "partitions": ["date"],
+        }
 
 
 class TestDRADataResult:
@@ -95,22 +71,18 @@ class TestDRADataResult:
     def test_required_fields(self, field):
         kwargs = self._kwargs()
         del kwargs[field]
-        with pytest.raises(ValidationError):
+        with pytest.raises(TypeError):
             DRADataResult(**kwargs)
-
-    @pytest.mark.parametrize("value", ["rows", "size", None])
-    def test_truncated_by_accepts_valid_values(self, value):
-        assert DRADataResult(**self._kwargs(truncated_by=value)).truncated_by == value
-
-    def test_truncated_by_rejects_unknown_value(self):
-        with pytest.raises(ValidationError):
-            DRADataResult(**self._kwargs(truncated_by="time"))
 
     def test_rows_may_hold_mixed_types(self):
         result = DRADataResult(**self._kwargs(rows=[[1, "x", None, 1.5]]))
         assert result.rows == [[1, "x", None, 1.5]]
 
+    def test_from_dict_round_trips_an_export(self):
+        result = DRADataResult(**self._kwargs(truncated=True, truncated_by="rows", elapsed_ms=1.5))
+        assert DRADataResult.from_dict(result.export()) == result
+
     def test_is_frozen(self):
         result = DRADataResult(**self._kwargs())
-        with pytest.raises(ValidationError):
+        with pytest.raises(dataclasses.FrozenInstanceError):
             result.truncated = True

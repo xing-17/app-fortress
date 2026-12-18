@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from app.resource._global.identities import GlobalIdentities
 from app.resource.compute.pyentrypoint import compute as compute_module
 
 _ENTRIES: Path = Path(__file__).parent / "_entries"
@@ -22,14 +21,12 @@ def _entries_on_path():
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch, tmp_path_factory):
-    GlobalIdentities.reset()
     _tmp: Path = tmp_path_factory.mktemp("tmpdir")
     monkeypatch.setattr(tempfile, "tempdir", str(_tmp))
     yield
     # no test may leave a running child behind
     for _proc in list(compute_module._live_processes):
         _proc.terminate()
-    GlobalIdentities.reset()
 
 
 @pytest.fixture

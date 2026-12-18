@@ -21,6 +21,7 @@ class LogStream(logging.Logger):
     Events log stream for structured logging.
 
     Args:
+    ----------
         name (str):
             The name of the logger.
         level (str | None):
@@ -31,14 +32,35 @@ class LogStream(logging.Logger):
             Additional metadata to include in log events. Default is None.
         tags (dict[str, str] | None):
             Additional tags to include in log events. Default is None.
+        console_verbose (bool):
+            Whether the console handler prints. Default is True.
         console_format (str | None):
             The format for the console output. If None, defaults to a standard format.
         file_path (str | Path | None):
-            The path to the log file. If None, file logging is disabled.
+            The folder of the log file. If None, file logging is disabled.
         file_max_items (int | None):
             The maximum number of log items to keep in the file buffer. If None, defaults to 100,000.
 
+    Methods:
+    ----------
+        from_setting(setting: LogSetting) -> LogStream:
+            Create a stream from a log setting.
+        clone(name: str, subdir: str | None = None, timezone: ZoneInfo | str | None = None) -> LogStream:
+            Create a stream like this one, only the name (and so the file name), the folder and the
+            timezone differ. With `subdir` the folder is `<parent of this folder>/<subdir>`,
+            eg: `./.logs/system` cloned as `src` under `source` writes `./.logs/source/src.log`.
+            Without it the folder is shared and the file is told apart by its name.
+        info/debug/warning/error/critical/exception(msg, *args, metadata=None, metrics=None, tags=None) -> None:
+            Log a message like `logging.Logger`, with extra metadata, metrics and tags.
+        log(level: int, msg: object, *args, metadata=None, metrics=None, tags=None) -> None:
+            Log a message at the given level, same extras as above.
+        read(limit: int | None = None) -> list[dict]:
+            Read the newest events of the log file, an empty list without file logging.
+        export() -> dict[str, Any]:
+            Export the stream attributes to a dictionary.
+
     Example:
+    ----------
         >>> logger = LogStream(
         ...     name="my_logger",
         ...     level="DEBUG",
@@ -74,11 +96,31 @@ class LogStream(logging.Logger):
             level=setting.level,
             timezone=setting.timezone,
             metadata=setting.metadata,
-            tags=setting.tags,
             console_verbose=setting.console_verbose,
             console_format=setting.console_format,
             file_path=setting.file_path,
             file_max_items=setting.file_max_items,
+        )
+
+    def clone(
+        self,
+        name: str,
+        subdir: str | None = None,
+        timezone: ZoneInfo | str | None = None,
+    ) -> LogStream:
+        _path: str | None = self._file_path
+        if _path and subdir:
+            _path = str(Path(_path).parent / subdir)
+        return type(self)(
+            name=name,
+            level=logging.getLevelName(self._level),
+            timezone=timezone if timezone is not None else self._timezone,
+            metadata=self._metadata,
+            tags=self._tags,
+            console_verbose=self._console_verbose,
+            console_format=self._console_format,
+            file_path=_path,
+            file_max_items=self._file_max_items,
         )
 
     def __init__(
@@ -126,7 +168,7 @@ class LogStream(logging.Logger):
         name: str | None = None,
     ) -> str:
         if name:
-            return name.lower()
+            return name
         return self._default_name
 
     def _resolve_level(

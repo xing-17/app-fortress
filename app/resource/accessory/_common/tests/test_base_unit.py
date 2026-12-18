@@ -25,26 +25,15 @@ class TestBaseAccessoryInit:
         accessory = BaseAccessory()
         assert accessory.logstream is None
 
-    def test_tags_default_factory_is_independent_per_instance(self):
-        first = BaseAccessory()
-        second = BaseAccessory()
-        first.tags["env"] = "prod"
-        assert "env" not in second.tags
-
     def test_explicit_fields_are_kept(self):
-        accessory = BaseAccessory(id="fixed-id", tags={"env": "prod"})
+        accessory = BaseAccessory(id="fixed-id")
         assert accessory.id == "fixed-id"
-        assert accessory.tags == {"env": "prod"}
 
 
-class TestBaseAccessoryKindAndFrn:
+class TestBaseAccessoryKind:
     def test_kind_returns_lowercased_class_name(self):
         accessory = BaseAccessory()
         assert accessory.kind == "baseaccessory"
-
-    def test_frn_returns_kind_and_id(self):
-        accessory = BaseAccessory(id="fixed-id")
-        assert accessory.frn == "baseaccessory:id=fixed-id"
 
 
 class TestBaseAccessoryLogging:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import io
 import threading
 import time
 from datetime import datetime, timezone
@@ -11,12 +10,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from app.internal.logstream import LogStream
-from app.resource._global.identities import GlobalIdentities
-from app.resource._global.logstreams import GlobalLogStreams
-from app.resource._global.sources import GlobalSources
-from app.resource.asset.local.vault import LocalVault
-from app.resource.source._common.tests.fakes.base import FakeDataset, FakeSource
-from app.resource.store.file.store import FileStore
+from app.protocol.run.run import Run
+from app.resource.source._common.tests.fakes.base import FakeDataset
 from app.service._common.auth import TokenAuth
 from app.service.node.dra import (
     DRABusyError,
@@ -27,42 +22,27 @@ from app.service.node.dra import (
 )
 from app.service.node.service.http import create_app
 from app.service.node.service.service import NodeService
+from app.service.node.tests.support import build_vault, write_dataset
 from app.setting.service import AuthSetting, NodeServiceSetting
 
 _KEY = "k" * 32
 
 
-@pytest.fixture(autouse=True)
-def _reset_globals():
-    GlobalIdentities.reset()
-    GlobalSources.reset()
-    yield
-    GlobalSources.reset()
-    GlobalIdentities.reset()
-
-
 @pytest.fixture
 def log(monkeypatch):
     _log = MagicMock(spec=LogStream)
-    monkeypatch.setattr(GlobalLogStreams, "resolve", lambda value, default: _log)
+    monkeypatch.setattr(LogStream, "from_setting", classmethod(lambda cls, setting: _log))
     return _log
 
 
 @pytest.fixture
-def source(tmp_path):
-    _source = FakeSource(
-        name="src",
-        vault=LocalVault(name="v", path=tmp_path / "vault"),
-        store=FileStore(name="s", path=str(tmp_path / "store")),
-        log_stream=LogStream(name="src", console_verbose=False),
-    )
-    GlobalSources.sources = {"src": _source}
-    return _source
+def vault(tmp_path):
+    return build_vault(tmp_path)
 
 
 @pytest.fixture
-def service(log, source):
-    _service = NodeService(NodeServiceSetting())
+def service(log, vault):
+    _service = NodeService(NodeServiceSetting(manifest_interval_seconds=0), {"v": vault})
     _service.start()
     yield _service
     _service.stop()
@@ -89,15 +69,8 @@ def headers(auth):
     return {"Authorization": f"Bearer {auth.token('alice')}"}
 
 
-def _write(source, dataset_name, name, df, partitions=None, metadata=True):
-    _dataset = source.dataset(dataset_name)
-    _file = _dataset.asset.assetfile(name, partitions=partitions)
-    _buffer = io.BytesIO()
-    df.write_parquet(_buffer)
-    _dataset.write_assetfile(_file, _buffer.getvalue())
-    if metadata:
-        _dataset.write_metadata(_file, _dataset.get_metadata(df))
-    return _file
+def _write(vault, dataset, df, run=None):
+    return write_dataset(vault, "src", dataset, df, run)
 
 
 class TestAuth:
@@ -169,26 +142,26 @@ class TestCatalog:
 
 
 class TestAssetfiles:
-    def test_modified_at_is_epoch_seconds(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_modified_at_is_epoch_seconds(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         _res = client.get("/internal/datasets/src/alpha/assetfiles", headers=headers).json()
         assert isinstance(_res[0]["modified_at"], float)
 
-    def test_since_in_the_future_filters_everything(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_since_in_the_future_filters_everything(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         _url = "/internal/datasets/src/alpha/assetfiles"
         assert client.get(_url, params={"since": 4_000_000_000}, headers=headers).json() == []
         assert len(client.get(_url, params={"until": 4_000_000_000}, headers=headers).json()) == 1
 
-    def test_iso_datetime_is_accepted(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_iso_datetime_is_accepted(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         _url = "/internal/datasets/src/alpha/assetfiles"
         _res = client.get(_url, params={"since": "2999-01-01T00:00:00+00:00"}, headers=headers)
         assert _res.status_code == 200
         assert _res.json() == []
 
-    def test_naive_iso_datetime_is_read_as_utc(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_naive_iso_datetime_is_read_as_utc(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         _url = "/internal/datasets/src/alpha/assetfiles"
         _modified = client.get(_url, headers=headers).json()[0]["modified_at"]
         _after = datetime.fromtimestamp(_modified + 3600, tz=timezone.utc).replace(tzinfo=None)
@@ -201,36 +174,35 @@ class TestAssetfiles:
         assert _res.status_code == 400
 
 
-class TestMetadata:
-    def test_metadatas(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
-        _res = client.get("/internal/datasets/src/alpha/metadatas", headers=headers).json()
-        assert set(_res[0]["metadata"]) == {"quality", "definition"}
-
-    def test_qualities(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1, 2, 3]}))
+class TestQualityAndDefinitions:
+    def test_qualities(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1, 2, 3]}))
         _res = client.get("/internal/datasets/src/alpha/qualities", headers=headers).json()
         assert _res[0]["quality"]["height"] == 3
 
-    def test_definitions(self, client, headers, source):
-        _write(source, "beta", "a.parquet", pl.DataFrame({"a": [1]}), {"year": "2023"})
+    def test_definitions(self, client, headers, vault):
+        _write(vault, "beta", pl.DataFrame({"a": [1], "year": ["2023"]}))
         _res = client.get("/internal/datasets/src/beta/definitions", headers=headers).json()
         assert _res[0]["partitions"] == [{"year": "2023"}]
+        assert _res[0]["is_current"] is True
+
+    def test_the_metadatas_route_is_gone(self, client, headers):
+        assert client.get("/internal/datasets/src/alpha/metadatas", headers=headers).status_code == 404
 
 
 class TestRuns:
     _URL = "/internal/datasets/src/alpha/runs"
 
-    def test_lists_the_runs(self, client, headers, source):
-        source.dataset("alpha").run()
+    def test_lists_the_runs(self, client, headers, vault):
+        vault.dataset("src", "alpha").run()
         _res = client.get(self._URL, headers=headers)
         assert _res.status_code == 200
-        assert [r["status"] for r in _res.json()] == ["completed"]
+        assert [r["status"] for r in _res.json()] == ["success"]
 
-    def test_status_and_limit_are_applied(self, client, headers, source):
-        _dataset = source.dataset("alpha")
-        _dataset.run()
-        _dataset.run()
+    def test_status_and_limit_are_applied(self, client, headers, vault):
+        _dataset = vault.dataset("src", "alpha")
+        _dataset.run(run=Run(run_id="20240101T000000Z-00000001"))
+        _dataset.run(run=Run(run_id="20240102T000000Z-00000002"))
         assert len(client.get(self._URL, params={"limit": "1"}, headers=headers).json()) == 1
         assert client.get(self._URL, params={"status": "failed"}, headers=headers).json() == []
 
@@ -255,35 +227,35 @@ class TestSubmitAndGetRun:
         # Every dataset run blocks in extract until the gate opens
         _gate = threading.Event()
 
-        def _extract(self, params=None):
+        def _fetch(self, params=None):
             _gate.wait(10)
             return pl.DataFrame({"a": [1]})
 
-        monkeypatch.setattr(FakeDataset, "extract", _extract)
+        monkeypatch.setattr(FakeDataset, "fetch", _fetch)
         yield _gate
         _gate.set()
 
     def test_submit_answers_202_with_a_started_record(self, client, headers, gate):
         _res = client.post(self._URL, json={"params": {"k": "v"}}, headers=headers)
         assert _res.status_code == 202
-        assert _res.json()["status"] == "started"
-        assert _res.json()["params"] == {"k": "v"}
+        assert _res.json()["status"] == "running"
+        assert _res.json()["owner"] == "centre"
 
     def test_submit_without_a_body_runs_with_no_params(self, client, headers, gate):
         _res = client.post(self._URL, headers=headers)
         assert _res.status_code == 202
-        assert not _res.json()["params"]
+        assert _res.json()["status"] == "running"
 
     def test_run_can_be_polled_until_it_completes(self, client, headers, gate):
         _id = client.post(self._URL, headers=headers).json()["id"]
-        assert client.get(f"{self._URL}/{_id}", headers=headers).json()["status"] == "started"
+        assert client.get(f"{self._URL}/{_id}", headers=headers).json()["status"] == "running"
         gate.set()
         for _ in range(200):
             _res = client.get(f"{self._URL}/{_id}", headers=headers).json()
-            if _res["status"] != "started":
+            if _res["status"] != "running":
                 break
             time.sleep(0.05)
-        assert _res["status"] == "completed"
+        assert _res["status"] == "success"
 
     def test_same_dataset_twice_is_503(self, client, headers, gate):
         client.post(self._URL, headers=headers)
@@ -292,7 +264,7 @@ class TestSubmitAndGetRun:
         assert _res.json()["error"] == "NodeBusyError"
 
     def test_unknown_run_is_404(self, client, headers):
-        _res = client.get(f"{self._URL}/run-missing", headers=headers)
+        _res = client.get(f"{self._URL}/20240101T000000Z-00000000", headers=headers)
         assert _res.status_code == 404
         assert _res.json()["error"] == "NodeRunNotFoundError"
 
@@ -340,8 +312,8 @@ class TestMachine:
 
 
 class TestQuery:
-    def test_runs_a_select(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1, 2]}))
+    def test_runs_a_select(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1, 2]}))
         _res = client.post("/internal/query", json={"sql": "SELECT a FROM src.alpha ORDER BY a"}, headers=headers)
         assert _res.status_code == 200
         _body = _res.json()
@@ -349,8 +321,8 @@ class TestQuery:
         assert _body["rows"] == [[1], [2]]
         assert _body["truncated"] is False
 
-    def test_nan_and_temporal_values_are_valid_json(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_nan_and_temporal_values_are_valid_json(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         _sql = "SELECT 'nan'::DOUBLE AS x, TIMESTAMP '2025-01-02 03:04:05' AS t, 1.5::DECIMAL(5,2) AS d FROM src.alpha"
         _res = client.post("/internal/query", json={"sql": _sql}, headers=headers)
         assert _res.status_code == 200
@@ -359,8 +331,8 @@ class TestQuery:
         assert _row[1].startswith("2025-01-02T03:04:05")
         assert _row[2] == "1.50"
 
-    def test_caller_is_the_token_name(self, client, headers, source, service, monkeypatch):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_caller_is_the_token_name(self, client, headers, vault, service, monkeypatch):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         _seen = []
         _orig = service.query
         monkeypatch.setattr(service, "query", lambda caller, sql: (_seen.append(caller.name), _orig(caller, sql))[1])
@@ -406,14 +378,14 @@ class TestDelegation:
         _res = client.post("/internal/query", content=body, headers=headers)
         assert _res.status_code == 400
 
-    def test_rejected_statement_is_400(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_rejected_statement_is_400(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         _res = client.post("/internal/query", json={"sql": "DROP TABLE x"}, headers=headers)
         assert _res.status_code == 400
         assert _res.json()["error"] == "DRARejectedError"
 
-    def test_engine_error_is_400(self, client, headers, source):
-        _write(source, "alpha", "a.parquet", pl.DataFrame({"a": [1]}))
+    def test_engine_error_is_400(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         _res = client.post("/internal/query", json={"sql": "SELECT nope FROM src.alpha"}, headers=headers)
         assert _res.status_code == 400
         assert _res.json()["error"] == "DRAQueryError"

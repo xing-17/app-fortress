@@ -28,6 +28,7 @@ class IStopwatch(IAbstractUtility):
         ... do_work()
         >>> seconds = IStopwatch.tock()
         ... seconds # elapsed time in seconds
+
     """
 
     @staticmethod

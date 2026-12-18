@@ -6,7 +6,6 @@ import pytest
 from starlette.testclient import TestClient
 
 from app.internal.logstream import LogStream
-from app.resource._global.logstreams import GlobalLogStreams
 from app.service._common.oidc import OidcAuth
 from app.service._common.tests._assertions import StaticKeys, make_key
 from app.service.mcphost.service.tests.fakes import FakeNodeClient
@@ -24,7 +23,7 @@ JSON = {"Accept": "application/json"}
 @pytest.fixture
 def log(monkeypatch):
     _log = MagicMock(spec=LogStream)
-    monkeypatch.setattr(GlobalLogStreams, "resolve", lambda value, default: _log)
+    monkeypatch.setattr(LogStream, "from_setting", classmethod(lambda cls, setting: _log))
     return _log
 
 
@@ -46,7 +45,7 @@ def fake():
         for i in range(5)
     ]
     _fake.sources = [{"name": "src", "provider": "fake", "datasets": ["alpha"]}]
-    _fake.runs = [{"id": "run_0", "status": "completed", "height": 3, "width": 2, "started_at": 1.0, "duration": 2.0}]
+    _fake.runs = [{"id": "run_0", "status": "success", "height": 3, "width": 2, "started_at": 1.0, "duration": 2.0}]
     return _fake
 
 

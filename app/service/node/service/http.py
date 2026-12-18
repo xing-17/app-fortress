@@ -47,21 +47,20 @@ class NodeHttp:
         GET  /internal/datasets[?source=]
         GET  /internal/datasets/{source}/{dataset}
         GET  /internal/datasets/{source}/{dataset}/assetfiles[?since=&until=]
-        GET  /internal/datasets/{source}/{dataset}/metadatas[?since=&until=]
         GET  /internal/datasets/{source}/{dataset}/qualities[?since=&until=]
-        GET  /internal/datasets/{source}/{dataset}/definitions[?since=&until=]
+        GET  /internal/datasets/{source}/{dataset}/definitions
         GET  /internal/datasets/{source}/{dataset}/runs[?status=&limit=]
         POST /internal/datasets/{source}/{dataset}/runs  body {"params": {...}} or empty
         GET  /internal/datasets/{source}/{dataset}/runs/{id}
         GET  /internal/machine/snapshots[?hours=]
         POST /internal/query            body {"sql": "SELECT ..."}
 
-    `since` and `until` are epoch seconds (`modified_at` of an assetfile is one) or an ISO 8601
-    datetime, a datetime without an offset is read as UTC. `hours` is a number above 0, the
+    `since` and `until` are epoch seconds (`modified_at` of an assetfile, the start of the run that wrote it)
+    or an ISO 8601 datetime, a datetime without an offset is read as UTC. `hours` is a number above 0, the
     machine snapshots of that many past hours, all of them when absent. `status` is one of
-    started, completed, failed; `limit` is an integer of at least 1, the newest runs come first.
-    `POST .../runs` starts a run in the background and answers `202` with its STARTED record,
-    poll `GET .../runs/{id}` until the status is completed or failed.
+    running, success, failed; `limit` is an integer of at least 1, the newest runs come first.
+    `POST .../runs` starts a run in the background and answers `202` with its running record,
+    poll `GET .../runs/{id}` until the status is success or failed.
 
     Errors:
     ----------
@@ -106,9 +105,8 @@ class NodeHttp:
             Route(f"{_prefix}/datasets", self._list_datasets, methods=["GET"]),
             Route(_dataset, self._get_dataset, methods=["GET"]),
             Route(f"{_dataset}/assetfiles", self._windowed("list_assetfiles"), methods=["GET"]),
-            Route(f"{_dataset}/metadatas", self._windowed("list_metadatas"), methods=["GET"]),
             Route(f"{_dataset}/qualities", self._windowed("list_qualities"), methods=["GET"]),
-            Route(f"{_dataset}/definitions", self._windowed("list_definitions"), methods=["GET"]),
+            Route(f"{_dataset}/definitions", self._list_definitions, methods=["GET"]),
             Route(f"{_dataset}/runs", self._list_runs, methods=["GET"]),
             Route(f"{_dataset}/runs", self._submit_dataset_run, methods=["POST"]),
             Route(f"{_dataset}/runs/{{id}}", self._get_dataset_run, methods=["GET"]),
@@ -253,7 +251,7 @@ class NodeHttp:
         return JsonResponse(_res)
 
     def _windowed(self, method: str) -> Callable[[Request], Response]:
-        # Assetfiles, metadatas, qualities and definitions are asked the same way: a dataset and a window
+        # Assetfiles and qualities are asked the same way: a dataset and a window
         def _handler(request: Request) -> Response:
             _res = getattr(self._service, method)(
                 source=request.path_params["source"],
@@ -263,6 +261,13 @@ class NodeHttp:
             return JsonResponse(_res)
 
         return _handler
+
+    def _list_definitions(self, request: Request) -> Response:
+        _res = self._service.list_definitions(
+            source=request.path_params["source"],
+            dataset=request.path_params["dataset"],
+        )
+        return JsonResponse(_res)
 
     def _list_runs(self, request: Request) -> Response:
         _source: str = request.path_params["source"]

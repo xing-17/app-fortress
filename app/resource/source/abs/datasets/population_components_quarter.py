@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -35,9 +35,9 @@ class PopulationComponentsQuarterDataset(ABSDataset):
         "Geographic coverage: Australia/State."
     )
     dataflow_id: ClassVar[str] = "ERP_COMP_Q"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description=(
                 "Population component: 1 Births, 2 Deaths, 3 Natural Increase, 4 Internal Arrivals, 5 Internal Departures, "
@@ -45,18 +45,18 @@ class PopulationComponentsQuarterDataset(ABSDataset):
                 "11 Net Permanent and Long Term Movement, 12 Migration Adjustment, 13 Change Over Previous Quarter."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description=(
                 "State or territory: AUS Australia, 1 New South Wales, 2 Victoria, 3 Queensland, 4 South Australia, "
                 "5 Western Australia, 6 Tasmania, 7 Northern Territory, 8 Australian Capital Territory, 9 Other Territories."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="UNIT_MULT",
             description="Power-of-ten multiplier of OBS_VALUE, the figure in UNIT_MEASURE is OBS_VALUE x 10^UNIT_MULT, e.g. 0 units, 3 thousands, 6 millions.",
         ),

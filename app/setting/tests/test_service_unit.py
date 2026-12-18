@@ -32,10 +32,7 @@ class TestServiceDefaults:
     def test_default_log_derived_from_kind(self):
         _log = NodeServiceSetting().log
         assert _log.name == "node"
-        assert _log.tags["service"] == "node"
-
-    def test_kind_tag_is_not_overridable(self):
-        assert NodeServiceSetting(tags={"kind": "x"}).tags["kind"] == ServiceKind.NODE
+        assert _log.metadata["service"] == "node"
 
     @pytest.mark.parametrize("port", [0, 65536])
     def test_invalid_port_raises(self, port):

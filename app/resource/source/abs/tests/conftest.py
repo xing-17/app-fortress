@@ -7,9 +7,6 @@ import requests
 
 from app.internal.logstream import LogStream
 from app.resource._client.web.client import WebClient
-from app.resource._global.identities import GlobalIdentities
-from app.resource.asset.local.vault import LocalVault
-from app.resource.store.file.store import FileStore
 
 # Real rows of `JV/all?startPeriod=2024&endPeriod=2025&format=csv`
 JV_CSV: str = (
@@ -52,27 +49,14 @@ class FakeClient(WebClient):
 
 
 @pytest.fixture(autouse=True)
-def _isolate(monkeypatch):
-    # GlobalIdentities is process-wide state; Retry/Jitter must not really sleep.
-    GlobalIdentities.reset()
+def _no_sleep(monkeypatch):
+    # Retry/Jitter must not really sleep
     monkeypatch.setattr(time, "sleep", lambda _s: None)
-    yield
-    GlobalIdentities.reset()
 
 
 @pytest.fixture
 def client():
     return FakeClient()
-
-
-@pytest.fixture
-def vault(tmp_path):
-    return LocalVault(name="v", path=tmp_path / "vault")
-
-
-@pytest.fixture
-def store(tmp_path):
-    return FileStore(name="s", path=str(tmp_path / "store"))
 
 
 @pytest.fixture

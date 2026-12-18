@@ -6,26 +6,22 @@ from pydantic import Field, model_validator
 
 from app.internal.abstract.setting import IAbstractSetting
 from app.setting._compute import UnionComputeSetting
-from app.setting._derive import derive_source_locations, derive_source_log
 from app.setting._identity import UnionIdentitySetting
 from app.setting._log import LogSetting
-from app.setting._source import UnionSourceSetting
-from app.setting._store import UnionStoreSetting
 from app.setting._vault import UnionVaultSetting
 
 
 class SystemLogSetting(LogSetting):
     """
-    System-level log setting with a fixed name and file path.
+    System-level log setting, the root of every other log.
 
     Attributes:
+    ----------
         name (Literal["system"]): fixed as "system"
-        file_path (Literal["./.local/.logs/system"]): fixed as "./.local/.logs/system"
 
     """
 
     name: Literal["system"] = "system"
-    file_path: Literal["./.local/.logs/system"] = "./.local/.logs/system"
 
 
 class SystemSetting(IAbstractSetting):
@@ -33,12 +29,12 @@ class SystemSetting(IAbstractSetting):
     Fortress system setting.
 
     Attributes:
+    ----------
         name (str): System name
-        log (LogSetting): System log configuration, defaults to SystemLogSetting
+        node (str): System node name
+        log (SystemLogSetting): System log configuration
         identities (list[UnionIdentitySetting]): System identity configurations
-        stores (list[UnionStoreSetting]): System metadata store configurations
-        vaults (list[UnionVaultSetting]): System asset vault configurations
-        sources (list[UnionSourceSetting]): System data source configurations
+        vaults (list[UnionVaultSetting]): The vaults, at least one, each owns its sources and its own paths
         computes (list[UnionComputeSetting]): System compute configurations
 
     """
@@ -54,7 +50,7 @@ class SystemSetting(IAbstractSetting):
     )
 
     # Nested attributes
-    log: LogSetting = Field(
+    log: SystemLogSetting = Field(
         default_factory=SystemLogSetting,
         description="[Optional] System log configuration",
     )
@@ -62,49 +58,22 @@ class SystemSetting(IAbstractSetting):
         default_factory=list,
         description="[Optional] System identity configurations",
     )
-    stores: list[UnionStoreSetting] = Field(
-        default_factory=list,
-        description="[Optional] System metadata store configurations",
-    )
     vaults: list[UnionVaultSetting] = Field(
-        default_factory=list,
-        description="[Optional] System asset vault configurations",
-    )
-    sources: list[UnionSourceSetting] = Field(
-        default_factory=list,
-        description="[Optional] System data source configurations",
+        ...,
+        min_length=1,
+        description="[Required] The vaults, each is an independent root with its sources",
     )
     computes: list[UnionComputeSetting] = Field(
         default_factory=list,
         description="[Optional] System compute configurations",
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def _derive_source_locations(cls, data):
-        if isinstance(data, dict) and isinstance(data.get("sources"), list):
-            _sources = []
-            for _s in data["sources"]:
-                _sources.append(derive_source_locations(_s))
-
-            data = {
-                **data,
-                "sources": _sources,
-            }
-        return data
-
     @model_validator(mode="after")
-    def _derive_source_logs(self):
-        for _source in self.sources:
-            _log = derive_source_log(
-                system_log=self.log,
-                name=_source.name,
-                timezone=_source.timezone,
-            )
-            # An exported setting carries the derived log,
-            # so the same value is fine
-            if _source.log is not None and _source.log != _log:
-                _msg = f"source '{_source.name}': log is derived from the system log, remove it"
-                raise ValueError(_msg)
-            object.__setattr__(_source, "log", _log)
+    def _check_vault_names(self) -> SystemSetting:
+        _vnames: list[str] = [_v.name for _v in self.vaults]
+        _dups: list[str] = sorted({_n for _n in _vnames if _vnames.count(_n) > 1})
+        if _dups:
+            _expr: str = f"{', '.join(_dups)}"
+            _msg: str = f"duplicate vault name: {_expr}"
+            raise ValueError(_msg)
         return self

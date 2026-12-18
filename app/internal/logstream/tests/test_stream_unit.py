@@ -38,7 +38,6 @@ class TestLogStreamFromSetting:
             level="DEBUG",
             timezone="UTC",
             metadata={"app": "x"},
-            tags={"env": "prod"},
             console_verbose=False,
             console_format="TEXT",
             file_path=str(tmp_path),
@@ -49,7 +48,6 @@ class TestLogStreamFromSetting:
         assert stream.level == logging.DEBUG
         assert stream._timezone == ITimezone.resolve("UTC")
         assert stream._metadata == {"app": "x"}
-        assert stream._tags == setting.tags
         assert stream._console_format == "TEXT"
         assert stream._file_max_items == 10
         assert isinstance(stream._file, FileGroup)
@@ -64,15 +62,71 @@ class TestLogStreamFromSetting:
         stream = LogStream.from_setting(LogSetting(console_verbose=False))
         assert stream._console is None
 
+    def test_unknown_timezone_raises_value_error(self):
+        with pytest.raises(ValueError, match="unknown timezone"):
+            LogStream.from_setting(LogSetting(timezone="Australia/Sydny", console_verbose=False))
+
+
+class TestLogStreamClone:
+    def _root(self, tmp_path, **overrides) -> LogStream:
+        return _make_stream(
+            name="system",
+            level="DEBUG",
+            timezone="Australia/Sydney",
+            metadata={"app": "x"},
+            tags={"env": "prod"},
+            console_format="TEXT",
+            file_path=str(tmp_path / ".logs" / "system"),
+            file_max_items=10,
+            **overrides,
+        )
+
+    def test_keeps_everything_but_name_and_timezone(self, tmp_path):
+        root = self._root(tmp_path)
+        clone = root.clone("SRC", timezone="Asia/Shanghai")
+        assert clone is not root
+        assert clone.name == "SRC"
+        assert clone.level == logging.DEBUG
+        assert clone._timezone == ITimezone.resolve("Asia/Shanghai")
+        assert clone._metadata == {"app": "x"}
+        assert clone._tags == {"env": "prod"}
+        assert clone._console_format == "TEXT"
+        assert clone._file_max_items == 10
+
+    def test_timezone_defaults_to_the_source_stream(self, tmp_path):
+        root = self._root(tmp_path)
+        assert root.clone("src")._timezone == root._timezone
+
+    def test_subdir_puts_the_file_beside_the_root_folder(self, tmp_path):
+        clone = self._root(tmp_path).clone("src", subdir="source")
+        assert clone._file._path == (tmp_path / ".logs" / "source" / "src.log").resolve()
+
+    def test_without_subdir_the_folder_is_shared(self, tmp_path):
+        root = self._root(tmp_path)
+        clone = root.clone("src")
+        assert clone._file._path == root._file._path.with_name("src.log")
+        assert clone._file._name == "src"
+
+    def test_no_file_logging_stays_off(self):
+        clone = _make_stream(name="system").clone("src", subdir="source")
+        assert clone._file is None
+
+    def test_does_not_share_state_with_the_root(self, tmp_path):
+        root = self._root(tmp_path)
+        clone = root.clone("src", subdir="source")
+        clone._metadata["k"] = "v"
+        assert "k" not in root._metadata
+        assert clone.handlers != root.handlers
+
 
 class TestLogStreamResolveName:
     def test_defaults_to_default_name_when_none(self):
         stream = _make_stream()
         assert stream.name == "default"
 
-    def test_lowercases_provided_name(self):
+    def test_keeps_provided_name_as_is(self):
         stream = _make_stream(name="APP")
-        assert stream.name == "app"
+        assert stream.name == "APP"
 
 
 class TestLogStreamResolveLevel:

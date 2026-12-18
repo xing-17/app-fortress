@@ -7,15 +7,13 @@ from app.internal.constant.assetfilesystem import AssetFilesystem
 from app.internal.constant.awsidentitytype import AWSIdentityType
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.platform import Platform
-from app.internal.constant.storesystem import StoreSystem
 from app.setting import (
     AWSIdentitySetting,
+    GlueComputeSetting,
     LambdaComputeSetting,
-    S3StoreSetting,
     S3VaultSetting,
     UnionComputeSetting,
     UnionIdentitySetting,
-    UnionStoreSetting,
     UnionVaultSetting,
 )
 
@@ -51,9 +49,6 @@ class TestAWSIdentitySetting:
     def test_platform_is_fixed(self):
         with pytest.raises(ValidationError):
             AWSIdentitySetting(name="x", platform="local")
-
-    def test_frn(self):
-        assert AWSIdentitySetting(name="x").frn == "setting:identity:platform=aws:name=x"
 
     def test_union_dispatches_on_platform(self):
         _s = TypeAdapter(UnionIdentitySetting).validate_python({"name": "a", "platform": "aws"})
@@ -98,34 +93,6 @@ class TestS3VaultSetting:
         assert isinstance(_s, S3VaultSetting)
 
 
-class TestS3StoreSetting:
-    def test_defaults(self):
-        _s = S3StoreSetting(name="s", bucket="b", region="us-east-1")
-        assert _s.platform == Platform.AWS
-        assert _s.storesystem == StoreSystem.S3
-        assert _s.prefix is None
-        assert _s.endpoint_url is None
-        assert _s.identity is None
-
-    def test_requires_bucket_and_region(self):
-        with pytest.raises(ValidationError):
-            S3StoreSetting(name="s", region="r")
-        with pytest.raises(ValidationError):
-            S3StoreSetting(name="s", bucket="b")
-
-    def test_discriminators_are_fixed(self):
-        with pytest.raises(ValidationError):
-            S3StoreSetting(name="s", bucket="b", region="r", storesystem="oss")
-        with pytest.raises(ValidationError):
-            S3StoreSetting(name="s", bucket="b", region="r", platform="aliyun")
-
-    def test_union_dispatches_on_storesystem(self):
-        _s = TypeAdapter(UnionStoreSetting).validate_python(
-            {"name": "s", "storesystem": "s3", "bucket": "b", "region": "r"}
-        )
-        assert isinstance(_s, S3StoreSetting)
-
-
 class TestLambdaComputeSetting:
     def test_defaults(self):
         _s = LambdaComputeSetting(name="c", function_name="fn", region="us-east-1")
@@ -160,3 +127,29 @@ class TestLambdaComputeSetting:
             {"name": "c", "runtime": "lambda", "function_name": "fn", "region": "r"}
         )
         assert isinstance(_s, LambdaComputeSetting)
+
+
+class TestGlueComputeSetting:
+    def test_defaults(self):
+        _s = GlueComputeSetting(name="c", job_name="job", region="us-east-1")
+        assert _s.platform == Platform.AWS
+        assert _s.runtime == ComputeRuntime.GLUE
+        assert (_s.timeout_seconds, _s.poll_seconds, _s.endpoint_url, _s.identity) == (3600, 10, None, None)
+
+    def test_requires_job_name_and_region(self):
+        with pytest.raises(ValidationError):
+            GlueComputeSetting(name="c", region="r")
+        with pytest.raises(ValidationError):
+            GlueComputeSetting(name="c", job_name="job")
+
+    def test_bounds(self):
+        with pytest.raises(ValidationError):
+            GlueComputeSetting(name="c", job_name="job", region="r", timeout_seconds=0)
+        with pytest.raises(ValidationError):
+            GlueComputeSetting(name="c", job_name="job", region="r", poll_seconds=0)
+
+    def test_union_dispatches_on_runtime(self):
+        _s = TypeAdapter(UnionComputeSetting).validate_python(
+            {"name": "c", "runtime": "glue", "job_name": "job", "region": "r"}
+        )
+        assert isinstance(_s, GlueComputeSetting)

@@ -19,8 +19,10 @@ class TestITimezoneResolve:
         result = ITimezone.resolve("Australia/Sydney")
         assert result == ZoneInfo("Australia/Sydney")
 
-    def test_resolve_invalid_string_returns_default(self):
-        assert ITimezone.resolve("Not/AValidZone") is ITimezone.default
+    @pytest.mark.parametrize("value", ["Not/AValidZone", "Australia/Sydny", "", "../etc"])
+    def test_resolve_unknown_string_raises_value_error(self, value):
+        with pytest.raises(ValueError, match="unknown timezone"):
+            ITimezone.resolve(value)
 
     def test_resolve_invalid_type_raises_type_error(self):
         with pytest.raises(TypeError):

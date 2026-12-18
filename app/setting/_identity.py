@@ -4,16 +4,15 @@ from typing import Annotated, Literal, Union
 
 from pydantic import Field
 
-from app.internal.abstract.setting import IAbstractTaggedSetting
+from app.internal.abstract.setting import IAbstractSetting
 from app.internal.constant.aliyunidentitytype import AliyunIdentityType
 from app.internal.constant.awsidentitytype import AWSIdentityType
 from app.internal.constant.platform import Platform
-from app.internal.util.frn import IFrn
 
 IDENTITY_NAME_PATTERN: str = r"^[A-Za-z0-9_]+$"
 
 
-class AbstractIdentitySetting(IAbstractTaggedSetting):
+class AbstractIdentitySetting(IAbstractSetting):
     """
     Abstract identity setting.
 
@@ -21,7 +20,6 @@ class AbstractIdentitySetting(IAbstractTaggedSetting):
     ----------
         name (str): Identity name
         platform (Platform): Identity platform type
-        tags (dict[str, str]): Identity tags
 
     """
 
@@ -34,32 +32,11 @@ class AbstractIdentitySetting(IAbstractTaggedSetting):
         ...,
         description="[discriminator] Identity platform type",
     )
-    tags: dict[str, str] = Field(
-        default_factory=dict,
-        description="[Optional] Identity tags",
-    )
-
-    @property
-    def frn(self) -> str:
-        return IFrn.resolve(
-            [
-                "setting",
-                "identity",
-                f"platform={self.platform}",
-                f"name={self.name}",
-            ]
-        )
-
-    def _non_override_tags(self) -> dict[str, str]:
-        return {
-            "platform": self.platform,
-            "name": self.name,
-        }
 
 
 class AliyunIdentitySetting(AbstractIdentitySetting):
     """
-    阿里云Identity设置
+    阿里云Identity设置。
 
     Attributes:
     ----------
@@ -71,13 +48,11 @@ class AliyunIdentitySetting(AbstractIdentitySetting):
         osenv_access_key_secret (str | None): 阿里云Access Key Secret环境变量名
         region (str | None): 阿里云region
         osenv_region (str | None): 阿里云region环境变量名
-        tags (dict[str, str]): Identity标签
 
     """
 
     # Inherited from AbstractIdentitySetting
     # -- name: str
-    # -- tags: dict[str, str]
     type: AliyunIdentityType = Field(
         default=AliyunIdentityType.CHAIN,
         description="[Optional] 阿里云Identity类型",
@@ -111,7 +86,7 @@ class AliyunIdentitySetting(AbstractIdentitySetting):
 
 class AWSIdentitySetting(AbstractIdentitySetting):
     """
-    AWS Identity setting
+    AWS Identity setting.
 
     Attributes:
     ----------
@@ -125,13 +100,11 @@ class AWSIdentitySetting(AbstractIdentitySetting):
         osenv_session_token (str | None): Env var name holding the session token
         region (str | None): AWS region
         osenv_region (str | None): Env var name holding the region
-        tags (dict[str, str]): Identity tags
 
     """
 
     # Inherited from AbstractIdentitySetting
     # -- name: str
-    # -- tags: dict[str, str]
     type: AWSIdentityType = Field(
         default=AWSIdentityType.CHAIN,
         description="[Optional] AWS identity type",
@@ -173,18 +146,16 @@ class AWSIdentitySetting(AbstractIdentitySetting):
 
 class LocalIdentitySetting(AbstractIdentitySetting):
     """
-    Local Identity setting
+    Local Identity setting.
 
     Attributes:
     ----------
         name (str): Identity name
-        tags (dict[str, str]): Identity tags
 
     """
 
     # Inherited from AbstractIdentitySetting
     # -- name: str
-    # -- tags: dict[str, str]
     platform: Literal[Platform.LOCAL] = Platform.LOCAL
 
 

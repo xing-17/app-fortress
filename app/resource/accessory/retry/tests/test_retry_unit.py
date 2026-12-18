@@ -3,7 +3,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.logstream.stream import LogStream
 from app.resource.accessory.retry.retry import Attempt, Retry, RetryAction
@@ -99,8 +98,8 @@ class TestRetryInit:
             {"backoff_rate": float("inf")},
         ],
     )
-    def test_invalid_values_raise_validation_error(self, kwargs):
-        with pytest.raises(ValidationError):
+    def test_invalid_values_raise_value_error(self, kwargs):
+        with pytest.raises(ValueError):
             Retry(**kwargs)
 
     def test_pattern_lists_are_not_shared_between_instances(self):

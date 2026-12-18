@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -35,9 +35,9 @@ class PriceIndexCPICapitalQuarterDataset(ABSDataset):
         "Monthly and quarterly records are mixed, always filter FREQ (M or Q)."
     )
     dataflow_id: ClassVar[str] = "CPI"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description=(
                 "Type of the figure: 1 index numbers, 2 percentage change from previous period, 3 percentage change from previous year, "
@@ -45,27 +45,27 @@ class PriceIndexCPICapitalQuarterDataset(ABSDataset):
                 "6 contribution to percentage points change from previous period, 7 contribution to annual percentage points change."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="INDEX",
             description="CPI expenditure group, e.g. 10001 All groups CPI, 20001 Food and non-alcoholic beverages, 30002 Bread and cereal products, 40005 Bread.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="TSEST",
             description="Adjustment type of the series: 10 Original, 20 Seasonally Adjusted, 30 Trend, 40 Sensitivity Upper, 50 Sensitivity Lower.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description="Capital city: 50 Australia, 1 Sydney, 2 Melbourne, 3 Brisbane, 4 Adelaide, 5 Perth, 6 Hobart, 7 Darwin, 8 Canberra.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="DECIMALS",
             description="Number of decimal places ABS publishes for the value.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="BASE_PERIOD",
             description="Code of the base period of an index series, where the index equals 100, e.g. 25 is Sep 2025 = 100 in CPI and 2024-25 = 100 in LCI, PPI and WPI. Null for non-index measures.",
         ),

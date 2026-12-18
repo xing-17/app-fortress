@@ -4,7 +4,7 @@ from typing import ClassVar
 
 import polars as pl
 
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.accessory.paginate.paginate import Paginate
 from app.resource.source.tushare.dataset import TushareDataset
 
@@ -34,24 +34,24 @@ class TradedateDataset(TushareDataset):
     name: ClassVar[str] = "tradedates"
     partitions: ClassVar[list[str]] = ["snapshotdate"]
     description: ClassVar[str] = "Dataset for Tushare trade calendar."
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        ColumnAnnotation(
             name="exchange",
             description="交易所代码(SSE上交所 SZSE深交所 CFFEX中金所 SHFE上期所 CZCE郑商所 DCE大商所 INE上能源)",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="cal_date",
             description="日历日期",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="is_open",
             description="是否交易日",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="pretrade_date",
             description="上一个交易日",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="snapshotdate",
             description="数据快照日期，即抓取当天的日期",
         ),

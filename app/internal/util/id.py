@@ -6,6 +6,16 @@ from app.internal.abstract.utility import IAbstractUtility
 
 
 class IID(IAbstractUtility):
+    """
+    Utility class for generating unique IDs.
+
+    Methods:
+    ----------
+        generate_id(length: int = 12, prefix: str | None = None) -> str:
+            Generate a unique ID with optional length and prefix.
+
+    """
+
     @staticmethod
     def generate_id(
         length: int = 12,

@@ -15,10 +15,13 @@ class TestComputeRuntimeValues:
         assert ComputeRuntime.FC == "fc"
 
     def test_members_count(self):
-        assert len(ComputeRuntime) == 3
+        assert len(ComputeRuntime) == 4
 
     def test_lambda_value(self):
         assert ComputeRuntime.LAMBDA == "lambda"
+
+    def test_glue_value(self):
+        assert ComputeRuntime.GLUE == "glue"
 
 
 class TestComputeRuntimeBehaviour:

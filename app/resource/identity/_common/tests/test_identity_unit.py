@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import ClassVar
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.constant.platform import Platform
 from app.resource.identity._common._identity import BaseIdentity
@@ -12,17 +12,14 @@ from app.resource.identity._common._identitysecret import BaseIdentitySecret
 from app.setting._identity import LocalIdentitySetting
 
 
+@dataclass(kw_only=True, frozen=True)
 class _ConcreteSecret(BaseIdentitySecret):
     platform: ClassVar[Platform] = Platform.LOCAL
 
 
+@dataclass(kw_only=True)
 class _ConcreteIdentity(BaseIdentity):
     platform: ClassVar[Platform] = Platform.LOCAL
-
-    # BaseIdentity is abstract (frn); a trivial subclass lets us exercise its shared logic.
-    @property
-    def frn(self) -> str:
-        return "concrete:frn"
 
     @classmethod
     def from_setting(cls, setting: LocalIdentitySetting) -> _ConcreteIdentity:
@@ -37,33 +34,23 @@ class _ConcreteIdentity(BaseIdentity):
 
 
 class TestBaseIdentityInit:
-    def test_missing_name_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_missing_name_raises_type_error(self):
+        with pytest.raises(TypeError):
             _ConcreteIdentity()
 
     def test_default_platform_is_local(self):
         identity = _ConcreteIdentity(name="my_identity")
         assert identity.platform == Platform.LOCAL
 
-    def test_default_tags_contain_only_platform(self):
-        identity = _ConcreteIdentity(name="my_identity")
-        assert identity.tags == {"platform": Platform.LOCAL}
-
-    def test_tags_default_factory_is_independent_per_instance(self):
-        first = _ConcreteIdentity(name="first")
-        second = _ConcreteIdentity(name="second")
-        first.tags["env"] = "prod"
-        assert second.tags == {"platform": Platform.LOCAL}
+    def test_base_is_abstract(self):
+        with pytest.raises(TypeError):
+            BaseIdentity(name="x")
 
 
 class TestBaseIdentityExport:
     def test_export_returns_expected_dict(self):
-        identity = _ConcreteIdentity(name="my_identity", tags={"env": "prod"})
-        result = identity.export()
-        assert result == {
-            "name": "my_identity",
-            "tags": {"env": "prod", "platform": Platform.LOCAL.value},
-        }
+        identity = _ConcreteIdentity(name="my_identity")
+        assert identity.export() == {"name": "my_identity"}
 
     def test_describe_returns_valid_json_matching_export(self):
         identity = _ConcreteIdentity(name="my_identity")
@@ -72,7 +59,7 @@ class TestBaseIdentityExport:
 
 class TestBaseIdentityClone:
     def test_clone_without_updates_produces_equal_copy(self):
-        identity = _ConcreteIdentity(name="my_identity", tags={"env": "prod"})
+        identity = _ConcreteIdentity(name="my_identity")
         cloned = identity.clone()
         assert cloned is not identity
         assert cloned.export() == identity.export()
@@ -82,12 +69,6 @@ class TestBaseIdentityClone:
         cloned = identity.clone(name="cloned_identity")
         assert cloned.name == "cloned_identity"
         assert identity.name == "my_identity"
-
-    def test_clone_deep_copies_mutable_tags(self):
-        identity = _ConcreteIdentity(name="my_identity", tags={"env": "prod"})
-        cloned = identity.clone()
-        cloned.tags["env"] = "dev"
-        assert identity.tags == {"env": "prod", "platform": Platform.LOCAL}
 
 
 class TestBaseIdentityFromDict:

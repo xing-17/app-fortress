@@ -49,7 +49,7 @@ flowchart TB
   LOCAL["LocalNodeClient<br/>同进程，无 HTTP"] --> CORE
   MCP[mcphost] -->|HttpNodeClient| HTTP
   WEB[webhost] -->|HttpNodeClient| HTTP
-  CORE --> RES["app.resource<br/>Source / Vault / Store / Identity"]
+  CORE --> RES["app.resource<br/>Source / Vault / Identity"]
   DRA --> DATA[("本地文件、OSS 或 S3")]
 ```
 
@@ -142,7 +142,7 @@ flowchart LR
 ### 5.2 一个节点如何被识别、被接入
 
 - 节点身份：每个 node 的 `system.yaml` 里有 `node: <名字>`（如 `snt`），它声明了这个节点
-  拥有哪些 identities、sources、vaults、stores。
+  拥有哪些 identities、vaults（source 声明在 vault 之下）。
 - host 侧登记：`services.yaml` 的 `mcphost.nodes[]` 里写 `name`、`endpoint`、`token`，名字应
   与该节点自己的 `node` 一致，且在列表内唯一。
 - 接入一个新节点 = 在新机器上跑 `fortress start`（services.yaml 里只开 node），在各 Host 的 `nodes[]` 里加一条并重启对应服务。
@@ -197,7 +197,7 @@ mcphost:
 
 节点之间不需要互相调用，它们通过两种更松的方式互相支持：
 
-1. **共享存储即共享数据。** 数据源的 vault/store 可以放在对象存储上（例如
+1. **共享存储即共享数据。** 数据源的 vault 可以放在对象存储上（例如
    `ynt_cloud_tushare` 在阿里云 OSS 上）。任何配置了对应 identity 的节点，只要在自己的
    `system.yaml` 里声明同一个 source，就能挂载同一份数据。一个节点宕机或搬迁，另一个节点可以接手，
    不需要数据迁移，也不需要节点间同步协议。
@@ -265,7 +265,7 @@ ChatGPT 上是谁在问，一路变成 node 上的主体 `mcphost:xingxing`，�
 
 ### 7.5 同一套代码，靠配置变形
 
-node、采集、计算都是同一份 Fortress 代码，由 `system.yaml`（身份、数据源、vault、store）驱动。
+node、采集、计算都是同一份 Fortress 代码，由 `system.yaml`（身份、vault 与其下的数据源）驱动。
 所以「新增一个节点」是配置问题，不是开发问题；采集或计算环境（例如云函数）也能用同一段代码、
 同一套状态机把运行记录写入共享存储，而不是各写各的。
 

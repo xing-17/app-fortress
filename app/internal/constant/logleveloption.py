@@ -5,7 +5,7 @@ from enum import StrEnum
 
 class LogLevelOption(StrEnum):
     """
-    Log level Options
+    Log level options.
 
     Values:
     ----------

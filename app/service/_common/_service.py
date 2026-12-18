@@ -7,7 +7,6 @@ from typing import ClassVar, Generic, TypeVar
 from app.internal.constant.servicekind import ServiceKind
 from app.internal.constant.servicestate import ServiceState
 from app.internal.logstream import LogStream
-from app.resource._global.logstreams import GlobalLogStreams
 from app.setting.service import AbstractServiceSetting
 
 # Type variable for service setting
@@ -53,10 +52,7 @@ class BaseService(ABC, Generic[S]):
         self._setting: S = setting
         self._state: ServiceState = ServiceState.CREATED
         self._lock = threading.RLock()
-        self._log: LogStream = GlobalLogStreams.resolve(
-            value=setting.log,
-            default=LogStream(name=str(self.kind), tags={"service": str(self.kind)}),
-        )
+        self._log: LogStream = LogStream.from_setting(setting.log)
 
     @property
     def is_running(self) -> bool:

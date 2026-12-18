@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import random
 import time
-
-from pydantic import Field
+from dataclasses import dataclass
 
 from app.resource.accessory._common._base import BaseAccessory
 
 
+@dataclass(kw_only=True)
 class Jitter(BaseAccessory):
     """
     Jitter accessory that pauses execution for a random interval.
@@ -28,17 +28,13 @@ class Jitter(BaseAccessory):
 
     # [Inherited] id: str
     # [Inherited] logstream: LogStream | None
-    # [Inherited] tags: dict[str, str]
-    min_seconds: float = Field(
-        default=0.0,
-        description="The minimum number of seconds for the jitter delay, default is 0.0",
-        ge=0,  # must be greater than or equal to 0
-    )
-    max_seconds: float = Field(
-        default=0.5,
-        description="The maximum number of seconds for the jitter delay, default is 0.5",
-        ge=0,  # must be greater than or equal to 0
-    )
+    min_seconds: float = 0.0
+    max_seconds: float = 0.5
+
+    def __post_init__(self) -> None:
+        if self.min_seconds < 0 or self.max_seconds < 0:
+            _msg: str = "min_seconds and max_seconds must be greater than or equal to 0"
+            raise ValueError(_msg)
 
     def run(self) -> None:
         if self.min_seconds >= 0.0 and self.max_seconds > 0.0:

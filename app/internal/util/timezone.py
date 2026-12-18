@@ -11,8 +11,16 @@ class ITimezone(IAbstractUtility):
     Timezone Utility for timezone resolution and management.
 
     Methods:
+    ----------
         resolve(value: ZoneInfo | str | None = None) -> ZoneInfo:
-            Resolve the given value to a ZoneInfo object.
+            Resolve the given value to a ZoneInfo object, None means UTC.
+
+    Raises:
+    ----------
+        ValueError:
+            When a string is not a known timezone name
+        TypeError:
+            When the value is neither a ZoneInfo, a string nor None
 
     """
 
@@ -25,10 +33,9 @@ class ITimezone(IAbstractUtility):
         if isinstance(value, str):
             try:
                 return ZoneInfo(value)
-            except zoneinfo.ZoneInfoNotFoundError:
-                return ITimezone.default
-            except Exception:
-                raise TypeError(f"ITimezone: can not resolve: {type(value)}")
+            except (zoneinfo.ZoneInfoNotFoundError, ValueError) as e:
+                _msg: str = f"ITimezone: unknown timezone: {value!r}"
+                raise ValueError(_msg) from e
         if value is None:
             return ITimezone.default
         raise TypeError(f"ITimezone: can not resolve: {type(value)}")

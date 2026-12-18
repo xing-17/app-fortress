@@ -48,6 +48,19 @@ def _not_found_error(name: str) -> OperationError:
     return OperationError(name=name, error=_service_error)
 
 
+def _head_not_found_error(name: str) -> OperationError:
+    _service_error = ServiceError(
+        status_code=404,
+        code="BadErrorResponse",
+        request_id="id-1234",
+        message="",
+        ec=None,
+        timestamp=None,
+        request_target=None,
+    )
+    return OperationError(name=name, error=_service_error)
+
+
 def _other_service_error(name: str, code: str = "AccessDenied") -> OperationError:
     _service_error = ServiceError(
         status_code=403,
@@ -362,6 +375,13 @@ class TestOSSClientGetObject:
     def test_missing_key_raises_file_not_found_error(self):
         client = OSSClient(bucket="my-bucket", region="cn-hangzhou", identity=_make_identity())
         client._client = MagicMock(head_object=MagicMock(side_effect=_not_found_error("HeadObject")))
+
+        with pytest.raises(FileNotFoundError):
+            client.get_object("missing-key")
+
+    def test_head_404_without_body_raises_file_not_found_error(self):
+        client = OSSClient(bucket="my-bucket", region="cn-hangzhou", identity=_make_identity())
+        client._client = MagicMock(head_object=MagicMock(side_effect=_head_not_found_error("HeadObject")))
 
         with pytest.raises(FileNotFoundError):
             client.get_object("missing-key")

@@ -1,39 +1,43 @@
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any, ClassVar
 
 import polars as pl
-from pydantic import Field
 
-from app.internal.constant.assetfilekind import AssetFileKind
+from app.internal.abstract.domain import IAbstractDomain
 from app.internal.constant.frequencyoption import FrequencyOption
 from app.internal.constant.sourceprovider import SourceProvider
 from app.internal.logstream import LogStream
-from app.internal.model.definition.desc import ColumnDesc
-from app.internal.model.metadata.assetfile import AssetfileMetadata
-from app.internal.util.frn import IFrn
-from app.internal.util.stopwatch import IStopwatch
-from app.resource.asset._common._asset import BaseAsset
-from app.resource.asset._common._assetfile import BaseAssetfile
-from app.resource.source._common._base import GovernedSourceResource
-from app.resource.source._common._run import DatasetRun
-from app.resource.store._common._database import BaseDatabase
-from app.resource.store._common._table import BaseTable
+from app.protocol.asset.asset_compact import AssetCompact
+from app.protocol.asset.asset_layout import AssetLayout
+from app.protocol.asset.asset_layout_parse import AssetLayoutParse
+from app.protocol.asset.asset_read import AssetRead
+from app.protocol.asset.asset_write import AssetWrite
+from app.protocol.constant.constant import Tier, WriteMode
+from app.protocol.metadata.column_annotation import ColumnAnnotation
+from app.protocol.metadata.partition_health import PartitionHealth
+from app.protocol.run.run import Run
+from app.protocol.run.run_file import RunFile
+from app.protocol.run.run_record import RunRecord
+from app.protocol.storage.storage import Storage
+from app.resource.source._common._run_events import RunEvents
 
 
+@dataclass(kw_only=True)
 class BaseDataset(
-    GovernedSourceResource,
+    IAbstractDomain,
     ABC,
 ):
     """
     Base class for datasets in the source system, constructed via `BaseSource.dataset()`
 
-    Attributes:
-    ----------
-        frn (str):
-            Dataset FRN (Fortress resource identifier)
+    The dataset declares what to pull (`fetch`) and how to shape it (`transform`), `run` is one run of the
+    protocol: start it, fetch, transform and write, then finish it, or fail it when anything raises.
+    The warnings and errors the dataset logs during the run become the events of the run.
 
     Args:
     ----------
@@ -43,144 +47,74 @@ class BaseDataset(
             Dataset name, declared by the subclass
         partitions (list[str]):
             Partition keys of the dataset, default is []
-        filekind (AssetFileKind):
-            Asset file kind, default is AssetFileKind.OBJECT
         frequency (FrequencyOption):
             Update frequency, declared by the subclass
         description (str):
             Dataset description, default is ""
-        column_descs (list[ColumnDesc]):
+        write_mode (WriteMode):
+            How a run treats the files already in a partition, declared by the subclass
+        compact_target_mb (int):
+            Size in MiB of the origin files that make one compact file, default is 128
+        column_annotations (list[ColumnAnnotation]):
             Description and unit of columns by column name, default is []
-            A column that is not declared reads as an empty ColumnDesc
-        timezone (str):
-            IANA timezone inherited from the source, `snapshotdate` is taken in it, default is "UTC"
-        asset (BaseAsset):
-            Asset holding the dataset files
-        database (BaseDatabase):
-            Database holding the dataset metadata and the run records
+            A column that is not declared reads as an empty ColumnAnnotation
         log_stream (LogStream):
             Log stream shared by the source
-        tags (dict[str, str]):
-            Dataset tags
+        storage (Storage | None):
+            Where the vault of the source is, set by the source, a dataset without it cannot run
+        source (str | None):
+            Name of the source that owns the dataset, set by the source, it names the folder in the vault
+        owner (str | None):
+            Who runs the dataset, set by the source, the name `fail_interrupted` looks for in the run records
 
     Methods:
     ----------
-        extract(params: dict[str, Any] | None = None) -> pl.DataFrame:
-            Extract raw data from the provider.
+        fetch(params: dict[str, Any] | None = None) -> pl.DataFrame:
+            Fetch raw data from the provider.
         transform(df: pl.DataFrame) -> pl.DataFrame:
-            Transform the extracted data.
-        write(df: pl.DataFrame) -> list[BaseAssetfile]:
-            Write the transformed data into assetfiles.
-        start_run(params: dict[str, Any] | None = None, owner: str | None = None) -> DatasetRun:
-            Create a DatasetRun and write it as STARTED, without running anything.
-        run(params: dict[str, Any] | None = None, run: DatasetRun | None = None) -> list[BaseAssetfile]:
-            Run extract, transform and write in order, logging metrics and duration.
-            Every call is recorded as a DatasetRun: STARTED before the steps, then COMPLETED or FAILED.
-            Pass the run of `start_run` to keep its id, otherwise one is started here.
-            A failure is re-raised after the record is written.
-        fail_run(run: DatasetRun, error: Exception | str) -> None:
-            Record an unfinished run as FAILED, no-op when it is already finished.
-        write_assetfile(assetfile: BaseAssetfile, bytes: bytes) -> BaseAssetfile:
-            Write raw bytes into an assetfile.
-        read_assetfile(assetfile: BaseAssetfile) -> bytes:
-            Read raw bytes from an assetfile.
-        list_assetfiles(since: datetime | float | None = None, until: datetime | float | None = None) -> list[BaseAssetfile]:
-            List assetfiles of the dataset asset.
-        get_metadata_table(name: str) -> BaseTable:
-            Get the metadata table of the given name from the dataset database.
-        get_metadata(df: pl.DataFrame) -> AssetfileMetadata:
-            Build assetfile metadata from a dataframe.
-        write_metadata(assetfile: BaseAssetfile, metadata: AssetfileMetadata) -> BaseTable:
-            Write the metadata of an assetfile into its metadata table.
-        read_metadata(assetfile: BaseAssetfile) -> AssetfileMetadata:
-            Read the metadata of an assetfile from its metadata table.
-        list_metadatas(since: datetime | float | None = None, until: datetime | float | None = None) -> list[AssetfileMetadata]:
-            Read the metadata of all assetfiles matching the filter.
-        get_run_table() -> BaseTable:
-            Get the run record table of the dataset database, keyed by run id.
-            Once it holds more than 200 records the oldest are dropped.
-        get_run(id: str) -> DatasetRun | None:
-            Get the run record of the given id, None if there is none.
-        list_runs(status: str | None = None, limit: int | None = None) -> list[DatasetRun]:
-            List the run records, newest first, optionally filtered by status and capped at limit.
-        recover_runs(owner: str) -> list[DatasetRun]:
-            Fail the STARTED runs of the owner, left behind by a process that went away.
-        list_qualities(since: datetime | float | None = None, until: datetime | float | None = None) -> list[tuple[BaseAssetfile, DataframeQuality]]:
-            Quality of each assetfile matching the filter, assetfiles without metadata are skipped.
-        list_definitions(since: datetime | float | None = None, until: datetime | float | None = None) -> list[DefinitionGroup]:
-            Definitions of the assetfiles matching the filter, grouped by fingerprint
-            with the partitions that carry each definition.
-        get_column_desc(name: str) -> ColumnDesc:
+            Transform the fetched data.
+        run(params: dict[str, Any] | None = None, run: Run | None = None) -> RunRecord:
+            Run the dataset once and return the finished record, a failure is recorded and re-raised.
+            Pass the `run` of an earlier attempt to redrive it. Only the partitions the run wrote are cleaned.
+        fail_interrupted(months: list[str] | None = None) -> list[RunRecord]:
+            Mark the records of this owner that are still running as failed (error `interrupted`), months
+            default to this and last. Call it only when no run of the owner can be alive, e.g. a node that
+            has just started, never from a compute. Nothing calls it for you.
+        asset_read(tier: Tier = Tier.ORIGIN) -> AssetRead:
+            Reader of a tier of the dataset, origin by default.
+        asset_write() -> AssetWrite:
+            Writer of the origin tier of the dataset.
+        asset_compact() -> AssetCompact:
+            Compactor that rebuilds the compact tier from the origin tier.
+        compact(grace: timedelta = timedelta(hours=1)) -> list[RunFile]:
+            Rebuild the compact tier and return its files, it only reads origin and can be repeated any time.
+        get_column_annotation(name: str) -> ColumnAnnotation:
             Description and unit of a column, empty when the dataset does not declare it.
-        list_column_descs() -> list[ColumnDesc]:
+        list_column_annotations() -> list[ColumnAnnotation]:
             All declared column descriptions.
         export() -> dict[str, Any]:
-            Export the dataset as a dictionary.
+            Export the dataset identity as a dictionary.
 
     """
 
-    # --------------------------------------------------
-    # Class variables section
-    # --------------------------------------------------
-
-    # ---------- Enforced PUBLIC class variables ----------
+    # Enforced public class variables
     provider: ClassVar[SourceProvider]
     name: ClassVar[str]
     partitions: ClassVar[list[str]] = []
-    filekind: ClassVar[AssetFileKind] = AssetFileKind.OBJECT
     frequency: ClassVar[FrequencyOption]
     description: ClassVar[str] = ""
-    column_descs: ClassVar[list[ColumnDesc]] = []
+    write_mode: ClassVar[WriteMode]
+    compact_target_mb: ClassVar[int] = 128
+    column_annotations: ClassVar[list[ColumnAnnotation]] = []
 
-    # ---------- Enforced PRIVATE class variables ----------
-    _metadata_key: ClassVar[str] = "__METADATA__"
-    _run_table_name: ClassVar[str] = "__RUN_RECORD__"
-    _max_run_records: ClassVar[int] = 200
+    # Enforced instance variables
+    log_stream: LogStream
+    storage: Storage | None = field(default=None, repr=False)
+    source: str | None = None
+    owner: str | None = None
 
-    # --------------------------------------------------
-    # Instance variables section
-    # --------------------------------------------------
-
-    # ---------- Enforced PUBLIC instance variables ----------
-    #
-    # Subclass is not expected to define these instance variables
-    #
-    # [Inherited] tags: dict[str, str]
-    timezone: str = Field(
-        default="UTC",
-        description="[Optional] IANA timezone inherited from the source",
-    )
-    asset: BaseAsset = Field(
-        ...,
-        description="[Required] Dataset Asset, derived from vault",
-    )
-    database: BaseDatabase = Field(
-        ...,
-        description="[Required] Dataset Database for metadata, derived from store",
-    )
-    log_stream: LogStream = Field(
-        ...,
-        description="[Required] Dataset Log Stream, shared by source",
-    )
-
-    @property
-    def frn(self) -> str:
-        return IFrn.resolve(
-            [
-                "source",
-                f"provider={self.provider}",
-                "dataset",
-                f"name={self.name}",
-            ]
-        )
-
-    # --------------------------------------------------
-    # ETL Ops section
-    # --------------------------------------------------
-    # Abstract methods for ETL operations
-    # Subclasses must implement these methods
     @abstractmethod
-    def extract(
+    def fetch(
         self,
         params: dict[str, Any] | None = None,
     ) -> pl.DataFrame: ...
@@ -191,274 +125,149 @@ class BaseDataset(
         df: pl.DataFrame,
     ) -> pl.DataFrame: ...
 
-    @abstractmethod
-    def write(
-        self,
-        df: pl.DataFrame,
-    ) -> list[BaseAssetfile]: ...
-
-    def start_run(
-        self,
-        params: dict[str, Any] | None = None,
-        owner: str | None = None,
-    ) -> DatasetRun:
-        _run: DatasetRun = DatasetRun(
-            provider=str(self.provider),
-            dataset=self.name,
-            params=params or {},
-            owner=owner,
-        )
-        self._write_run(run=_run)
-        return _run
-
-    def fail_run(
-        self,
-        run: DatasetRun,
-        error: Exception | str,
-    ) -> None:
-        if run.is_finished:
-            return
-        run.fail(error)
-        self._write_run(run=run)
-
     def run(
         self,
         params: dict[str, Any] | None = None,
-        run: DatasetRun | None = None,
-    ) -> list[BaseAssetfile]:
-        if run is None:
-            _run: DatasetRun = self.start_run(params=params)
-        else:
-            _run: DatasetRun = run
+        run: Run | None = None,
+    ) -> RunRecord:
+        _writer: AssetWrite = self.asset_write()
+        _run: Run = run or Run.new()
 
-        IStopwatch.tick()
-        try:
-            _df: pl.DataFrame = self.extract(params=params)
-            _df: pl.DataFrame = self.transform(df=_df)
-            _files: list[BaseAssetfile] = self.write(df=_df)
-            self.log_stream.info(
-                msg=f"Dataset {self.name} run OK",
-                metadata={"params": params},
-                metrics={
-                    "assetfiles": len(_files),
-                    "height": _df.height,
-                    "width": _df.width,
-                },
-                tags={"step": "run"},
-            )
-        except Exception as e:
-            _run.fail(e)
-            self._write_run(run=_run)
-            self.log_stream.error(
-                msg=f"Dataset {self.name} run failed: {e}",
-                tags={"step": "run"},
-            )
-            raise
-        finally:
-            _duration: float = IStopwatch.tock()
+        _started: float = time.perf_counter()
+        _writer.start_run(_run, self.owner, self.write_mode)
+        with RunEvents(self.log_stream) as _events:
+            try:
+                _healths: list[PartitionHealth] = self._execute(_writer, _run, params)
+                _record: RunRecord = _writer.finish_run(_run, _healths, _events.events)
+            except Exception as e:
+                _writer.fail_run(_run, f"{type(e).__name__}: {e}", _events.events)
+                self.log_stream.error(f"Dataset {self.name} run {_run.run_id} failed: {e}")
+                raise
 
-        # Records the final state of the run
-        _run.complete(
-            assetfiles=[f.uri for f in _files],
-            height=_df.height,
-            width=_df.width,
-        )
-        self._write_run(run=_run)
+        _seconds: float = time.perf_counter() - _started
         self.log_stream.info(
-            msg=f"Dataset {self.name} run completed in {_duration:.2f}s",
-            tags={"step": "run"},
+            f"Dataset {self.name} run {_run.run_id} OK in {_seconds:.2f}s",
+            metrics={"files": _record.file_count, "rows": _record.row_count},
+        )
+        self._clean(_writer, _healths)
+        return _record
+
+    def fail_interrupted(
+        self,
+        months: list[str] | None = None,
+    ) -> list[RunRecord]:
+        _failed: list[RunRecord] = self.asset_write().fail_interrupted(self.owner, months)
+        if _failed:
+            self.log_stream.warning(f"Dataset {self.name} failed {len(_failed)} interrupted runs of {self.owner}")
+        return _failed
+
+    def asset_read(
+        self,
+        tier: Tier = Tier.ORIGIN,
+    ) -> AssetRead:
+        return AssetRead(
+            storage=self._storage(),
+            layout=self._layout(tier),
+            partitions=self.partitions,
+        )
+
+    def asset_write(self) -> AssetWrite:
+        return AssetWrite(
+            storage=self._storage(),
+            layout=self._layout(),
+            partitions=self.partitions,
+            description=self.description,
+            frequency=str(self.frequency),
+            column_annotations=self.column_annotations,
+        )
+
+    def asset_compact(self) -> AssetCompact:
+        return AssetCompact(
+            storage=self._storage(),
+            layout=self._layout(),
+            target_bytes=self.compact_target_mb * 1024 * 1024,
+        )
+
+    def compact(
+        self,
+        grace: timedelta = timedelta(hours=1),
+    ) -> list[RunFile]:
+        _started: float = time.perf_counter()
+        try:
+            _files: list[RunFile] = self.asset_compact().compact(grace=grace)
+        except Exception as e:
+            self.log_stream.error(f"Dataset {self.name} compact failed: {e}")
+            raise
+
+        _seconds: float = time.perf_counter() - _started
+        self.log_stream.info(
+            f"Dataset {self.name} compact OK in {_seconds:.2f}s",
+            metrics={"files": len(_files), "rows": sum(_f.rows for _f in _files)},
         )
         return _files
 
-    # --------------------------------------------------
-    # Data management Ops section
-    # --------------------------------------------------
-
-    def write_assetfile(
+    # The default run is one fetch, one transform and one write,
+    # a dataset that has to write in several steps overrides it
+    def _execute(
         self,
-        assetfile: BaseAssetfile,
-        bytes: bytes,
-    ) -> BaseAssetfile:
-        assetfile.write_bytes(data=bytes)
-        return assetfile
+        writer: AssetWrite,
+        run: Run,
+        params: dict[str, Any] | None,
+    ) -> list[PartitionHealth]:
+        _df: pl.DataFrame = self.fetch(params)
+        _df = self.transform(_df)
+        return writer.write(_df, run, self.write_mode)
 
-    def read_assetfile(
-        self,
-        assetfile: BaseAssetfile,
-    ) -> bytes:
-        return assetfile.read_bytes()
+    def _storage(self) -> Storage:
+        if self.storage is None or not self.source or not self.owner:
+            _msg: str = (
+                f"Dataset {self.name} needs a storage, a source and an owner, construct it via BaseSource.dataset()"
+            )
+            raise RuntimeError(_msg)
+        return self.storage
 
-    def list_assetfiles(
+    def _layout(
         self,
-        since: datetime | float | None = None,
-        until: datetime | float | None = None,
-    ) -> list[BaseAssetfile]:
-        return self.asset.list_assetfiles(
-            since=since,
-            until=until,
+        tier: Tier = Tier.ORIGIN,
+    ) -> AssetLayout:
+        self._storage()
+        return AssetLayout(
+            source=self.source,
+            dataset=self.name,
+            tier=tier,
         )
 
-    # --------------------------------------------------
-    # Metadata management Ops section
-    # --------------------------------------------------
-
-    def get_metadata_table(
+    # The run is already recorded, a failed clean only leaves orphans for the next one
+    def _clean(
         self,
-        name: str,
-    ) -> BaseTable:
-        return self.database.table(
-            name=name,
-            ttl_hours=None,
-        )
-
-    def get_metadata(
-        self,
-        df: pl.DataFrame,
-    ) -> AssetfileMetadata:
-        return AssetfileMetadata.from_frame(df=df)
-
-    def write_metadata(
-        self,
-        assetfile: BaseAssetfile,
-        metadata: AssetfileMetadata,
-    ) -> BaseTable:
-        _name: str = assetfile.name
-        _record: dict[str, dict] = metadata.export()
-        _table: BaseTable = self.get_metadata_table(name=_name)
-        _table.write(
-            key=self._metadata_key,
-            data=_record,
-            strict=True,
-        )
-        return _table
-
-    def read_metadata(
-        self,
-        assetfile: BaseAssetfile,
-    ) -> AssetfileMetadata | None:
-        _name: str = assetfile.name
-        _table: BaseTable = self.get_metadata_table(name=_name)
-        _record: dict[str, dict] = _table.read(
-            key=self._metadata_key,
-            strict=True,
-        )
-        if _record is None:
-            return None
-        return AssetfileMetadata.from_dict(_record)
-
-    def list_metadatas(
-        self,
-        since: datetime | float | None = None,
-        until: datetime | float | None = None,
-    ) -> list[AssetfileMetadata]:
-        _files: list[BaseAssetfile] = self.list_assetfiles(
-            since=since,
-            until=until,
-        )
-        _res: list[AssetfileMetadata] = []
-        for _file in _files:
-            _metadata: AssetfileMetadata | None = self.read_metadata(_file)
-            if _metadata is None:
-                continue
-            _res.append(_metadata)
-        return _res
-
-    # --------------------------------------------------
-    # Run management Ops section
-    # --------------------------------------------------
-
-    def get_run_table(self) -> BaseTable:
-        return self.database.table(
-            name=self._run_table_name,
-            ttl_hours=None,
-            max_items=self._max_run_records,
-        )
-
-    def get_run(
-        self,
-        id: str,
-    ) -> DatasetRun | None:
-        _run_table: BaseTable = self.get_run_table()
-        _content = _run_table.read(key=id, strict=False)
-        if _content is None:
-            return None
-        else:
-            return DatasetRun.from_dict(_content)
-
-    def list_runs(
-        self,
-        status: str | None = None,
-        limit: int | None = None,
-    ) -> list[DatasetRun]:
-        _run_table: BaseTable = self.get_run_table()
-        _contents = _run_table.read(strict=False) or {}
-        _res: list[DatasetRun] = []
-        for _content in _contents.values():
-            _run: DatasetRun = DatasetRun.from_dict(_content)
-            if status is not None and _run.status != status:
-                continue
-            _res.append(_run)
-        _res.sort(key=lambda _r: _r.started_at, reverse=True)
-        if limit is not None and limit < len(_res):
-            _res = _res[:limit]
-        return _res
-
-    def recover_runs(
-        self,
-        owner: str,
-    ) -> list[DatasetRun]:
-        # Runs of other owners may be alive in another process sharing the store
-        _run_table: BaseTable = self.get_run_table()
-        _contents = _run_table.read(strict=False) or {}
-        _res: list[DatasetRun] = []
-        for _content in _contents.values():
-            _run: DatasetRun = DatasetRun.from_dict(_content)
-            if _run.is_finished or _run.owner != owner:
-                continue
-            self.fail_run(_run, "Interrupted by a restart of the node")
-            _res.append(_run)
-        return _res
-
-    def _write_run(
-        self,
-        run: DatasetRun,
+        writer: AssetWrite,
+        healths: list[PartitionHealth],
     ) -> None:
-        _run_table: BaseTable = self.get_run_table()
-        _run_table.write(
-            key=run.id,
-            data=run.export(),
-        )
+        _partitions: list[dict[str, str]] = [AssetLayoutParse.parse(_h.location).partitions for _h in healths]
+        try:
+            writer.clean(partitions=_partitions)
+        except Exception as e:
+            self.log_stream.warning(f"Dataset {self.name} clean failed: {e}")
 
-    def get_column_desc(
+    def get_column_annotation(
         self,
         name: str,
-    ) -> ColumnDesc:
-        for col_desc in self.column_descs:
+    ) -> ColumnAnnotation:
+        for col_desc in self.column_annotations:
             if col_desc.name == name:
                 return col_desc
-        return ColumnDesc(name=name)
+        return ColumnAnnotation(name=name)
 
-    def list_column_descs(self) -> list[ColumnDesc]:
-        return list(self.column_descs)
+    def list_column_annotations(self) -> list[ColumnAnnotation]:
+        return list(self.column_annotations)
 
     def export(self) -> dict[str, Any]:
-        _res: dict[str, Any] = self.model_dump(
-            exclude={
-                "log_stream",
-                "asset",
-                "database",
-            },
-            mode="json",
-            round_trip=True,
-        )
-        # ClassVars are not part of model_dump, so add the identity explicitly
-        _res["frn"] = self.frn
-        _res["provider"] = str(self.provider)
-        _res["name"] = self.name
-        _res["description"] = self.description
-        _res["frequency"] = str(self.frequency)
-        _res["filekind"] = str(self.filekind)
-        _res["partitions"] = list(self.partitions)
-        _res["asset"] = self.asset.export()
-        _res["database"] = self.database.export()
-        return _res
+        # The class variables carry the identity
+        # the instance holds only the log stream
+        return {
+            "provider": str(self.provider),
+            "name": self.name,
+            "description": self.description,
+            "frequency": str(self.frequency),
+            "partitions": list(self.partitions),
+        }

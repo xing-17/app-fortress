@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
-from pydantic import ValidationError
 
 from app.service.node.dra import DRALimits
 
@@ -25,7 +26,7 @@ class TestDRALimits:
 
     def test_is_frozen(self):
         limits = DRALimits()
-        with pytest.raises(ValidationError):
+        with pytest.raises(dataclasses.FrozenInstanceError):
             limits.max_rows = 1
 
     @pytest.mark.parametrize(
@@ -41,7 +42,7 @@ class TestDRALimits:
         ],
     )
     def test_out_of_range_is_rejected(self, field, value):
-        with pytest.raises(ValidationError):
+        with pytest.raises(ValueError):
             DRALimits(**{field: value})
 
     @pytest.mark.parametrize(

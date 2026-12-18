@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.constant.platform import Platform
 from app.resource.identity.local.identity import LocalIdentity
@@ -16,7 +15,7 @@ class TestLocalSecret:
         assert LocalIdentitySecret().export() == {}
 
     def test_unknown_field_is_rejected(self):
-        with pytest.raises(ValidationError):
+        with pytest.raises(TypeError):
             LocalIdentitySecret(access_key_id="x")
 
 

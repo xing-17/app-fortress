@@ -3,7 +3,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.logstream.stream import LogStream
 from app.resource.accessory.jitter.jitter import Jitter
@@ -23,12 +22,12 @@ class TestJitterInit:
         assert jitter.min_seconds == 0.5
         assert jitter.max_seconds == 2.0
 
-    def test_negative_min_seconds_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_negative_min_seconds_raises_value_error(self):
+        with pytest.raises(ValueError):
             Jitter(min_seconds=-0.1)
 
-    def test_negative_max_seconds_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_negative_max_seconds_raises_value_error(self):
+        with pytest.raises(ValueError):
             Jitter(max_seconds=-0.1)
 
 

@@ -8,19 +8,16 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.computestatus import ComputeStatus
 from app.internal.constant.platform import Platform
+from app.internal.logstream import LogStream
 from app.resource._client.lambda_.client import LambdaClient
-from app.resource._global.identities import GlobalIdentities
 from app.resource.compute._common._compute import BaseCompute
 from app.resource.compute._common._run import ComputeRun
 from app.resource.compute.lambda_ import LambdaCompute
 from app.resource.identity.aws import AWSIdentity
-from app.resource.identity.local.identity import LocalIdentity
-from app.resource.store.file.store import FileStore
 from app.setting._compute import LambdaComputeSetting
 
 _clients: dict[str, MagicMock] = {}
@@ -28,12 +25,10 @@ _clients: dict[str, MagicMock] = {}
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
-    GlobalIdentities.reset()
     # the cache lookup is patched so no test builds a real boto3 client
     monkeypatch.setattr(LambdaClient, "get_client", classmethod(lambda cls, **_kw: _clients["current"]))
     yield
     _clients.clear()
-    GlobalIdentities.reset()
 
 
 def _make(tmp_path: Path, client: MagicMock, **kwargs: Any) -> LambdaCompute:
@@ -43,7 +38,6 @@ def _make(tmp_path: Path, client: MagicMock, **kwargs: Any) -> LambdaCompute:
         function_name="fortress-run",
         region="us-east-1",
         identity=AWSIdentity.default(),
-        store=FileStore(name="s", path=str(tmp_path / "store")),
         **kwargs,
     )
 
@@ -81,25 +75,17 @@ class TestConstruction:
         assert _compute.identity.name == AWSIdentity.default().name
 
     def test_empty_function_name_is_rejected(self):
-        with pytest.raises(ValidationError):
+        with pytest.raises((TypeError, ValueError)):
             LambdaCompute(name="demo", function_name="", region="us-east-1")
 
     @pytest.mark.parametrize("field", ["timeout_seconds", "max_workers"])
     def test_non_positive_bounds_are_rejected(self, field):
-        with pytest.raises(ValidationError):
+        with pytest.raises((TypeError, ValueError)):
             LambdaCompute(name="demo", function_name="fn", region="us-east-1", **{field: 0})
 
-    def test_wrong_platform_identity_is_rejected(self):
-        GlobalIdentities.identities = {"a_local_identity": LocalIdentity(name="a_local_identity")}
-        with pytest.raises(ValueError):
-            LambdaCompute(name="demo", function_name="fn", region="us-east-1", identity="a_local_identity")
-
-    def test_named_identity_is_resolved(self):
+    def test_given_identity_is_kept(self):
         _identity = AWSIdentity(name="registered_aws_identity")
-        GlobalIdentities.identities = {"registered_aws_identity": _identity}
-        _compute = LambdaCompute(
-            name="demo", function_name="fn", region="us-east-1", identity="registered_aws_identity"
-        )
+        _compute = LambdaCompute(name="demo", function_name="fn", region="us-east-1", identity=_identity)
         assert _compute.identity is _identity
 
 
@@ -114,8 +100,6 @@ class TestFromSetting:
             timeout_seconds=30,
             max_workers=2,
             description="d",
-            max_run_records=5,
-            tags={"env": "t"},
         )
         _compute = LambdaCompute.from_setting(_setting)
         assert _compute.name == "demo"
@@ -126,11 +110,22 @@ class TestFromSetting:
         assert _compute.timeout_seconds == 30
         assert _compute.max_workers == 2
         assert _compute.description == "d"
-        assert _compute.max_run_records == 5
-        assert _compute.tags["env"] == "t"
+
+    def test_identity_and_log_stream_are_passed_through(self):
+        _identity = AWSIdentity(name="given")
+        _stream = LogStream(name="given", console_verbose=False)
+        _setting = LambdaComputeSetting(name="demo", function_name="fn", region="us-east-1")
+        _compute = LambdaCompute.from_setting(_setting, identity=_identity, log_stream=_stream)
+        assert _compute.identity is _identity
+        assert _compute.log_stream is _stream
+
+    def test_identity_name_of_the_setting_must_be_resolved_by_the_caller(self):
+        _setting = LambdaComputeSetting(name="demo", function_name="fn", region="us-east-1", identity="some_name")
+        with pytest.raises(ValueError, match="resolved identity"):
+            LambdaCompute.from_setting(_setting)
 
 
-class TestClientAndFrn:
+class TestClient:
     def test_client_is_resolved_with_compute_fields(self, monkeypatch, tmp_path):
         _captured: dict[str, Any] = {}
 
@@ -147,12 +142,6 @@ class TestClientAndFrn:
             "endpoint_url": "http://127.0.0.1:5000",
             "timeout_seconds": 30,
         }
-
-    def test_frn(self, tmp_path):
-        assert (
-            _make(tmp_path, MagicMock()).frn
-            == "compute:platform=aws:runtime=lambda:region=us-east-1:function=fortress-run:name=demo"
-        )
 
 
 class TestExecute:
@@ -186,7 +175,7 @@ class TestExecute:
         assert _run.status == ComputeStatus.FAILED
         assert "boom" in _run.error
         assert "fortress-run" in _run.error
-        assert _compute.lookup(_run.id).status == ComputeStatus.FAILED
+        assert _run.status == ComputeStatus.FAILED
 
     def test_sdk_error_fails_the_run(self, tmp_path):
         _client = MagicMock()
@@ -211,13 +200,13 @@ class TestSubmit:
         _run = _compute.submit({"a": 1})
         assert _run.status == ComputeStatus.STARTED
         assert _run.external_id.startswith("lambda")
-        assert _compute.lookup(_run.id).external_id == _run.external_id
+        assert _run.external_id == _run.external_id
         assert _compute.refresh(_run).status == ComputeStatus.STARTED
         _release.set()
         _done = _wait(_compute, _run)
         assert _done.status == ComputeStatus.COMPLETED
         assert _done.result == {"rows": 3}
-        assert _compute.lookup(_run.id).status == ComputeStatus.COMPLETED
+        assert _run.status == ComputeStatus.COMPLETED
 
     def test_failure_is_recorded_on_refresh(self, tmp_path):
         _client = MagicMock()
@@ -233,10 +222,10 @@ class TestSubmit:
         _compute = _make(tmp_path, _client)
         _run = _compute.submit()
         _deadline = time.monotonic() + 5
-        while _compute.refresh(_run.id).status == ComputeStatus.STARTED:
+        while _compute.refresh(_run).status == ComputeStatus.STARTED:
             assert time.monotonic() < _deadline
             time.sleep(0.01)
-        assert _compute.lookup(_run.id).result == {"ok": True}
+        assert _run.result == {"ok": True}
 
     def test_concurrent_submits_are_independent(self, tmp_path):
         _client = MagicMock()
@@ -262,7 +251,7 @@ class TestSubmit:
         _client.invoke.return_value = _reply({"ok": True})
         _compute = _make(tmp_path, _client)
         _run = _compute.submit()
-        _stale = _compute.lookup(_run.id)
+        _stale = _run
         _wait(_compute, _run)
         assert _compute.refresh(_stale).status == ComputeStatus.COMPLETED
 

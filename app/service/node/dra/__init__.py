@@ -9,23 +9,21 @@ from .errors import (
     DRARejectedError,
 )
 from .limits import DRALimits
+from .mount import DRAMount
 from .pool import DRAPool
 from .result import (
     DRAColumnDefinition,
     DRADataResult,
-    DRADatasetResult,
     DRADefinitionResult,
-    DRAQualityResult,
 )
 from .session import DRASession
 
 __all__ = [
     "DRAColumnDefinition",
     "DRADataResult",
-    "DRADatasetResult",
     "DRADefinitionResult",
-    "DRAQualityResult",
     "DRALimits",
+    "DRAMount",
     "DRAPool",
     "DRASession",
     "DRABusyError",

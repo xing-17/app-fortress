@@ -16,7 +16,7 @@ class TestLogSetting:
         assert _s.console_verbose is True
         assert _s.console_format == LogFormatOption.TEXT
         assert _s.file_path is None
-        assert _s.file_max_items is None
+        assert _s.file_max_items == 10000
         assert _s.timezone is None
         assert _s.metadata is None
 
@@ -37,33 +37,22 @@ class TestLogSetting:
         with pytest.raises(ValidationError):
             LogSetting(file_max_items="many")
 
-    def test_frn(self):
-        assert LogSetting(name="x").frn == "setting:log:name=x"
-
-    def test_timezone_in_tags_only_when_set(self):
-        assert "timezone" not in LogSetting().tags
-        assert LogSetting(timezone="UTC").tags["timezone"] == "UTC"
-
-    def test_user_tags_cannot_override_reserved_tags(self):
-        _s = LogSetting(name="x", timezone="UTC", tags={"name": "fake", "timezone": "fake", "env": "prod"})
-        assert _s.tags["name"] == "x"
-        assert _s.tags["timezone"] == "UTC"
-        assert _s.tags["env"] == "prod"
+    def test_file_path_is_not_derived(self):
+        assert LogSetting(name="app").file_path is None
 
 
 class TestSystemLogSetting:
-    def test_fixed_name_and_file_path(self):
+    def test_fixed_name_and_no_file_log_by_default(self):
         _s = SystemLogSetting()
         assert _s.name == "system"
-        assert _s.file_path == "./.local/.logs/system"
+        assert _s.file_path is None
 
     def test_name_cannot_be_changed(self):
         with pytest.raises(ValidationError):
             SystemLogSetting(name="other")
 
-    def test_file_path_cannot_be_changed(self):
-        with pytest.raises(ValidationError):
-            SystemLogSetting(file_path="./other")
+    def test_file_path_can_be_set(self):
+        assert SystemLogSetting(file_path="./other").file_path == "./other"
 
     def test_other_attributes_are_configurable(self):
         assert SystemLogSetting(level="DEBUG").level == LogLevelOption.DEBUG

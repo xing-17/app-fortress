@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 
 from app.internal.constant.sourceprovider import SourceProvider
+from app.internal.logstream import LogStream
+from app.protocol.storage.local_storage import LocalStorage
 from app.resource.source._common._factory import SourceFactory
 from app.resource.source._common._source import BaseSource
 from app.resource.source.abs.source import ABSSource
@@ -10,6 +12,8 @@ from app.resource.source.rba.source import RBASource
 from app.resource.source.tushare.source import TushareSource
 from app.setting._source import (
     ABSSourceSetting,
+    NSWVGSourceSetting,
+    RBASourceSetting,
     TushareSourceSetting,
 )
 
@@ -59,15 +63,10 @@ class TestSourceFactoryRegistryValidation:
 
 
 class TestSourceFactoryLoad:
-    def test_load_returns_tushare_source_instance(self, vault, store, monkeypatch):
-        monkeypatch.setattr("app.resource._global.vaults.GlobalVaults.vaults", {"v": vault})
-        monkeypatch.setattr("app.resource._global.stores.GlobalStores.stores", {"s": store})
+    def test_load_returns_tushare_source_instance(self):
         setting = TushareSourceSetting(
             name="prod_tushare",
             key="token",
-            vault="v",
-            store="s",
-            tags={"env": "prod"},
             session_ttl_hours=2,
         )
         source = SourceFactory.load(setting)
@@ -75,15 +74,28 @@ class TestSourceFactoryLoad:
         assert source.name == "prod_tushare"
         assert source.key == "token"
         assert source.ttl_hours == 2
-        assert source.vault is vault
-        assert source.store is store
-        assert source.tags["env"] == "prod"
 
-    def test_load_abs_returns_abs_source_instance(self, vault, store, monkeypatch):
-        monkeypatch.setattr("app.resource._global.vaults.GlobalVaults.vaults", {"v": vault})
-        monkeypatch.setattr("app.resource._global.stores.GlobalStores.stores", {"s": store})
-        setting = ABSSourceSetting(name="abs", vault="v", store="s")
-        source = SourceFactory.load(setting)
+    def test_load_abs_returns_abs_source_instance(self):
+        source = SourceFactory.load(ABSSourceSetting(name="abs"))
         assert isinstance(source, ABSSource)
-        assert source.vault is vault
-        assert source.store is store
+
+    def test_load_passes_the_log_stream(self):
+        _stream = LogStream(name="given", console_verbose=False)
+        source = SourceFactory.load(ABSSourceSetting(name="abs"), log_stream=_stream)
+        assert source.log_stream is _stream
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            ABSSourceSetting(name="abs"),
+            RBASourceSetting(name="rba"),
+            NSWVGSourceSetting(name="nsw"),
+            TushareSourceSetting(name="ts", key="token"),
+        ],
+    )
+    def test_load_passes_storage_and_owner_to_every_provider(self, setting, tmp_path):
+        _storage = LocalStorage(tmp_path)
+        source = SourceFactory.load(setting, storage=_storage, owner="node1")
+        assert (source.storage, source.owner) == (_storage, "node1")
+        _dataset = source.list_datasets()[0]
+        assert (_dataset.storage, _dataset.source, _dataset.owner) == (_storage, setting.name, "node1")

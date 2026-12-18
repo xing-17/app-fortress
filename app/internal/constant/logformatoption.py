@@ -5,7 +5,7 @@ from enum import StrEnum
 
 class LogFormatOption(StrEnum):
     """
-    Log format Options
+    Log format options.
 
     Values:
     ----------

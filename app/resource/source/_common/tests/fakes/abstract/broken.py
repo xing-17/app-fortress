@@ -8,7 +8,7 @@ from app.resource.source._common._dataset import BaseDataset
 
 
 class BrokenDataset(BaseDataset):
-    # extract/transform/write left unimplemented on purpose
+    # fetch/transform/write left unimplemented on purpose
     provider: ClassVar[SourceProvider] = SourceProvider.TUSHARE
     name: ClassVar[str] = "broken"
     frequency: ClassVar[FrequencyOption] = FrequencyOption.DAY

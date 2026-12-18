@@ -10,18 +10,21 @@ class LogEvent(LogRecord):
     Event record representation.
 
     Args:
-        name: (str) from LogRecord, name of the logger.
-        level: (int) from LogRecord, numeric level of message (DEBUG, INFO, WARNING, ERROR, CRITICAL).
-        created_at: (datetime) the datetime when the log event was created.
-        lineno: (int) from LogRecord, the line number in source file.
-        pathname: (str) from LogRecord, the full pathname of the source file.
-        msg: (str) from LogRecord, the message.
-        args: (tuple) from LogRecord, the arguments to be merged into msg (if any).
-        exc_info: (tuple | None) from LogRecord, exception information.
-        metadata: (dict | None) additional metadata associated with the log event.
-        tags: (dict | None) additional tags associated with the log event.
+    ----------
+        name (str): from LogRecord, name of the logger.
+        level (int): from LogRecord, numeric level of message (DEBUG, INFO, WARNING, ERROR, CRITICAL).
+        created_at (datetime): the datetime when the log event was created.
+        lineno (int): from LogRecord, the line number in source file.
+        pathname (str): from LogRecord, the full pathname of the source file.
+        msg (str): from LogRecord, the message.
+        args (tuple): from LogRecord, the arguments to be merged into msg (if any).
+        exc_info (tuple | None): from LogRecord, exception information.
+        metadata (dict | None): additional metadata associated with the log event.
+        metrics (dict | None): additional metrics associated with the log event.
+        tags (dict | None): additional tags associated with the log event.
 
     Example:
+    ----------
         >>> event = LogEvent(
         ...     name="my_logger",
         ...     level=logging.INFO,

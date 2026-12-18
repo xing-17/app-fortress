@@ -4,12 +4,12 @@ import io
 import re
 import zipfile
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
 import polars as pl
-from pydantic import Field, PrivateAttr, model_validator
 
 from app.internal.abstract.domain import IAbstractDomain
 
@@ -70,6 +70,7 @@ class NSWVGProvisionKind(StrEnum):
     YEAR = "year"
 
 
+@dataclass(kw_only=True)
 class NSWVGProvisionItem(IAbstractDomain):
     """
     One provision directory (a week or a year) holding PSI .DAT files in any packaging
@@ -103,54 +104,42 @@ class NSWVGProvisionItem(IAbstractDomain):
 
     """
 
-    path: Path = Field(
-        ...,
-        description="[Required] The path of the provision item.",
-    )
-    partitions: dict[str, str] | None = Field(
-        default=None,
-        description="[Optional] The partitions of the provision item.",
-    )
-    kind: NSWVGProvisionKind | None = Field(
-        default=None,
-        description="[Optional] The kind of the provision item.",
+    path: Path
+    partitions: dict[str, str] | None = None
+    kind: NSWVGProvisionKind | None = None
+
+    _loaded: bool = field(
+        default=False,
+        init=False,
+        repr=False,
+        compare=False,
     )
 
-    # Private attributes
-    _loaded: bool = PrivateAttr(default=False)
-
-    @model_validator(mode="after")
-    def _derive_path(self) -> "NSWVGProvisionItem":
-        _path: Path = self.path.expanduser().resolve()
+    def __post_init__(self) -> None:
+        _path: Path = Path(self.path).expanduser().resolve()
         if not _path.is_dir():
-            raise ValueError(f"Provision path '{_path}' is not a directory.")
-        object.__setattr__(self, "path", _path)
-        return self
+            _msg: str = f"Provision path '{_path}' is not a directory."
+            raise ValueError(_msg)
+        self.path = _path
 
-    @model_validator(mode="after")
-    def _derive_kind(self) -> "NSWVGProvisionItem":
         if self.kind is None:
             if re.fullmatch(r"\d{4}", self.key):
-                _kind = NSWVGProvisionKind.YEAR
+                self.kind = NSWVGProvisionKind.YEAR
             elif re.fullmatch(r"\d{8}", self.key):
-                _kind = NSWVGProvisionKind.WEEK
+                self.kind = NSWVGProvisionKind.WEEK
             else:
-                raise ValueError(f"Cannot derive kind from '{self.key}'.")
-            object.__setattr__(self, "kind", _kind)
-        return self
+                _msg: str = f"Cannot derive kind from '{self.key}'."
+                raise ValueError(_msg)
 
-    @model_validator(mode="after")
-    def _derive_partitions(self) -> "NSWVGProvisionItem":
         if not self.partitions:
             if self.kind == NSWVGProvisionKind.YEAR:
-                _ptns = {"year": self.key}
+                self.partitions = {"year": self.key}
             elif self.kind == NSWVGProvisionKind.WEEK:
                 _dt = datetime.strptime(self.key, "%Y%m%d")
-                _ptns = {"date": _dt.strftime("%Y-%m-%d")}
+                self.partitions = {"date": _dt.strftime("%Y-%m-%d")}
             else:
-                raise ValueError(f"Cannot derive partitions from '{self.key}'.")
-            object.__setattr__(self, "partitions", _ptns)
-        return self
+                _msg: str = f"Cannot derive partitions from '{self.key}'."
+                raise ValueError(_msg)
 
     @property
     def key(self) -> str:
@@ -158,7 +147,8 @@ class NSWVGProvisionItem(IAbstractDomain):
 
     def load(self) -> "NSWVGProvisionItem":
         if next(self._iter_dats(), None) is None:
-            raise ValueError(f"No .DAT found under '{self.path}'.")
+            _msg: str = f"No .DAT found under '{self.path}'."
+            raise ValueError(_msg)
         self._loaded = True
         return self
 
@@ -278,7 +268,8 @@ class NSWVGProvisionItem(IAbstractDomain):
                 # Process an archive B record.
                 _t: list[str | None] = [_v or None for _v in _line.split(";")]
                 if len(_t) not in (_ARCHIVE_B_FIELDS, _MODERN_B_FIELDS):
-                    raise ValueError(f"{name}: unexpected B record with {len(_t)} fields")
+                    _msg: str = f"{name}: unexpected B record with {len(_t)} fields"
+                    raise ValueError(_msg)
                 _sales.append(_t)
             elif _kind == "C;":
                 _t = [_v or None for _v in _line.split(";")]

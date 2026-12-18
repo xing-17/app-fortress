@@ -5,7 +5,7 @@ from enum import StrEnum
 
 class AliyunIdentityType(StrEnum):
     """
-    阿里云Identity类型枚举
+    阿里云Identity类型枚举。
 
     Values:
     ----------

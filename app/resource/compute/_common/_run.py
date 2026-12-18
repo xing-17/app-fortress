@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from typing import Any, ClassVar, Self
-
-from pydantic import Field, model_validator
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
 
 from app.internal.abstract.domain import IAbstractDomain
 from app.internal.constant.computeruntime import ComputeRuntime
@@ -11,9 +10,10 @@ from app.internal.util.clock import IClock
 from app.internal.util.id import IID
 
 
+@dataclass(kw_only=True)
 class ComputeRun(IAbstractDomain):
     """
-    Record of a single execution of a compute, persisted in the compute's store table keyed by `id`
+    Record of a single execution of a compute
 
     Lifecycle: STARTED -> COMPLETED | FAILED | CANCELLED, a terminal run never changes again.
 
@@ -82,53 +82,22 @@ class ComputeRun(IAbstractDomain):
         ),
     }
 
-    id: str = Field(
-        default_factory=lambda: IID.generate_id(prefix="run", length=16),
-        description="[Optional] Run identifier",
-        min_length=1,
-    )
-    status: ComputeStatus = Field(
-        default=ComputeStatus.STARTED,
-        description="[Optional] Last known status, defaults to STARTED",
-    )
-    compute: str = Field(
-        ...,
-        description="[Required] Name of the compute that executed the run",
-    )
-    runtime: ComputeRuntime = Field(
-        ...,
-        description="[Required] Runtime of the compute",
-    )
-    payload: dict[str, Any] = Field(
-        default_factory=dict,
-        description="[Optional] JSON payload passed into the entrypoint",
-    )
-    external_id: str | None = Field(
-        default=None,
-        description="[Optional] Id assigned by the runtime",
-    )
-    result: dict[str, Any] = Field(
-        default_factory=dict,
-        description="[Optional] JSON result of a completed run",
-    )
-    error: str | None = Field(
-        default=None,
-        description="[Optional] Failure message of a failed run",
-    )
-    started_at: float | None = Field(
-        default=None,
-        description="[Optional] Start timestamp, in UTC, defaults to the creation time",
-    )
-    finished_at: float | None = Field(
-        default=None,
-        description="[Optional] Terminal status timestamp, in UTC",
-    )
+    id: str = field(default_factory=lambda: IID.generate_id(prefix="run", length=16))
+    status: ComputeStatus = ComputeStatus.STARTED
+    compute: str
+    runtime: ComputeRuntime
+    payload: dict[str, Any] = field(default_factory=dict)
+    external_id: str | None = None
+    result: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+    started_at: float | None = None
+    finished_at: float | None = None
 
-    @model_validator(mode="after")
-    def _derive_started_at(self) -> Self:
+    def __post_init__(self) -> None:
+        if not self.id:
+            raise ValueError("id must not be empty")
         if self.started_at is None:
-            object.__setattr__(self, "started_at", self._current())
-        return self
+            self.started_at = self._current()
 
     @property
     def is_finished(self) -> bool:
@@ -147,9 +116,13 @@ class ComputeRun(IAbstractDomain):
         self,
         new: ComputeStatus,
     ) -> None:
-        _allowed: frozenset[ComputeStatus] = self._transitions.get(self.status, frozenset())
+        _allowed: frozenset[ComputeStatus] = self._transitions.get(
+            self.status,
+            frozenset(),
+        )
         if new not in _allowed:
-            raise ValueError(f"Transit from '{self.status}' to '{new}' not allowed")
+            _msg: str = f"Transit from '{self.status}' to '{new}' not allowed"
+            raise ValueError(_msg)
 
     def submit(
         self,

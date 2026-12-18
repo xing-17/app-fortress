@@ -26,10 +26,9 @@ if has_settings && [ -x "$HOME_DIR/.venv/bin/python" ]; then
   ENDPOINTS="$(cd "$HOME_DIR" && .venv/bin/python - "$HOME_DIR/settings" <<'PY'
 import sys
 
-from app.resource._global.setting import GlobalSetting
+from app.service._common._settings import ServiceSettings
 
-GlobalSetting.load(sys.argv[1])
-_services = GlobalSetting.get_services()
+_services = ServiceSettings.load(sys.argv[1]).services
 for _name in ("node", "mcphost", "webhost"):
     _s = getattr(_services, _name)
     if _s.enabled:

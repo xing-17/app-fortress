@@ -26,14 +26,17 @@ def resolve_entrypoint(entrypoint: str) -> Callable[..., Any]:
     """
     _module, _sep, _name = entrypoint.partition(":")
     if not (_module and _sep and _name):
-        raise ValueError(f"Entrypoint '{entrypoint}' must be `package.module:function`")
+        _msg: str = f"Entrypoint '{entrypoint}' must be `package.module:function`"
+        raise ValueError(_msg)
     _func: Any = getattr(import_module(_module), _name)
     if not callable(_func):
-        raise TypeError(f"Entrypoint '{entrypoint}' is not callable")
+        _msg: str = f"Entrypoint '{entrypoint}' is not callable"
+        raise TypeError(_msg)
     try:
         inspect.signature(_func).bind(payload={})
     except TypeError as e:
-        raise TypeError(f"Entrypoint '{entrypoint}' must accept `payload`: {e}") from e
+        _msg: str = f"Entrypoint '{entrypoint}' must accept `payload`: {e}"
+        raise TypeError(_msg) from e
     return _func
 
 
@@ -46,7 +49,8 @@ def invoke(
     _result: Any = _callable(payload=payload)
     if not isinstance(_result, dict):
         _type_name: str = type(_result).__name__
-        raise TypeError(f"Entrypoint '{entrypoint}' must return a dict, got {_type_name}")
+        _msg: str = f"Entrypoint '{entrypoint}' must return a dict, got {_type_name}"
+        raise TypeError(_msg)
     return ensure_serializable(_result)
 
 

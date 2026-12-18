@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from typing import ClassVar
-
-from pydantic import Field, PrivateAttr
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
 
 from app.internal.constant.geocountry import GeoCountry
 from app.internal.constant.sourceboard import SourceBoard
@@ -11,14 +10,15 @@ from app.internal.constant.sourceprovider import (
     SourceProvider,
     SourceProviderType,
 )
+from app.internal.logstream import LogStream
+from app.protocol.storage.storage import Storage
 from app.resource._client.web.client import WebClient
-from app.resource.asset._common._asset import BaseAsset
 from app.resource.source._common._source import BaseSource
 from app.resource.source.abs.dataset import ABSDataset
-from app.resource.store._common._database import BaseDatabase
 from app.setting._source import ABSSourceSetting
 
 
+@dataclass(kw_only=True)
 class ABSSource(BaseSource):
     """
     ABS (Australian Bureau of Statistics) data source for AU macro statistics
@@ -26,11 +26,6 @@ class ABSSource(BaseSource):
     The ABS SDMX REST API is public, no key is needed.
 
     URL: https://data.api.abs.gov.au
-
-    Attributes:
-    ----------
-        frn (str):
-            Source FRN (Fortress resource identifier)
 
     Args:
     ----------
@@ -48,26 +43,19 @@ class ABSSource(BaseSource):
             Source name, e.g. "prod_abs"
         description (str):
             Source description, default is "ABS AU macro statistics data source."
-        timezone (str):
-            IANA timezone of the source, default is "UTC"
         timeout_seconds (float):
             Timeout of a single API request in seconds, default is 60
-        vault (BaseVault | AbstractVaultSetting | str):
-            Source landing vault, resolved through GlobalVaults
-        store (BaseStore | AbstractStoreSetting | str):
-            Source semi-structured data store, resolved through GlobalStores
-        log_stream (LogStream | LogSetting | str | None):
-            Source log stream, resolved through GlobalLogStreams,
-            a stream named after the source is used when omitted
-        tags (dict[str, str]):
-            Source tags
+        log_stream (LogStream | None):
+            Source log stream, a stream named after the source is used when omitted
+        storage (Storage | None):
+            Where the vault of the source is, handed to its datasets, default is None
+        owner (str | None):
+            Who runs the datasets, the node name, default is the source name
 
     Methods:
     ----------
         from_setting(setting: ABSSourceSetting) -> ABSSource:
             Build the source from its setting.
-        dataset(name: str) -> ABSDataset:
-            Construct a dataset by name with the source client, vault, store and log stream.
 
     """
 
@@ -83,68 +71,52 @@ class ABSSource(BaseSource):
 
     # Enforced public instance variables
     # [Inherited] name: str
-    # [Inherited] vault: BaseVault
-    # [Inherited] store: BaseStore
     # [Inherited] log_stream: LogStream
     # [Inherited] max_threads: int
     # [Inherited] provision_path: Path | str | None
-    # [Inherited] timezone: str
-    # [Inherited] tags: dict[str, str]
-    description: str = Field(
-        default="ABS AU macro statistics data source.",
-        description="[Optional] Source description.",
-    )
-    timeout_seconds: float = Field(
-        default=60,
-        description="[Optional] Timeout of a single API request in seconds.",
-        gt=0,
-    )
+    description: str = "ABS AU macro statistics data source."
+    timeout_seconds: float = 60
 
     # Private instance variables
     # [Inherited] _dataset_classes: list[type[BaseDataset]] | None
-    # [Inherited] _datasets: list[BaseDataset] | None
+    # [Inherited] _datasets: dict[str, BaseDataset]
     # [Inherited] _lock: threading.RLock
-    _client: WebClient = PrivateAttr(default_factory=WebClient)
+    _client: WebClient = field(
+        default_factory=WebClient,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+
+    def __post_init__(self) -> None:
+        if self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be greater than 0")
+        super().__post_init__()
 
     @classmethod
     def from_setting(
         cls,
         setting: ABSSourceSetting,
+        log_stream: LogStream | None = None,
+        storage: Storage | None = None,
+        owner: str | None = None,
     ) -> ABSSource:
         return cls(
             name=setting.name,
             description=setting.description,
-            timezone=setting.timezone,
             timeout_seconds=setting.timeout_seconds,
             max_threads=setting.max_threads,
-            vault=setting.vault,
-            store=setting.store,
-            log_stream=setting.log,
-            tags=setting.tags,
+            provision_path=setting.provision_path,
+            log_stream=log_stream,
+            storage=storage,
+            owner=owner,
         )
 
-    def dataset(
+    def _dataset_kwargs(
         self,
-        name: str,
-    ) -> ABSDataset:
-        _klass: type[ABSDataset] | None = self.get_dataset_class(name)
-        if not _klass:
-            raise ValueError(f"Dataset '{name}' not found.")
-        _klass_name: str = _klass.name
-        _asset: BaseAsset = self.vault.asset(
-            rel=f"{_klass_name}",
-            filekind=_klass.filekind,
-            partitions=_klass.partitions,
-        )
-        _database: BaseDatabase = self.store.database(f"{_klass_name}")
-        _instance: ABSDataset = _klass(
-            client=self._client,
-            timeout_seconds=self.timeout_seconds,
-            timezone=self.timezone,
-            asset=_asset,
-            database=_database,
-            log_stream=self.log_stream,
-            tags=self.tags,
-            _authorized=True,
-        )
-        return _instance
+        klass: type[ABSDataset],
+    ) -> dict[str, Any]:
+        return {
+            "client": self._client,
+            "timeout_seconds": self.timeout_seconds,
+        }

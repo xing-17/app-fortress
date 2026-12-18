@@ -3,7 +3,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.logstream.stream import LogStream
 from app.resource.accessory.coolant.coolant import Coolant
@@ -22,8 +21,8 @@ class TestCoolantInit:
         coolant = Coolant(interval=1.5)
         assert coolant.interval == 1.5
 
-    def test_negative_interval_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_negative_interval_raises_value_error(self):
+        with pytest.raises(ValueError):
             Coolant(interval=-0.1)
 
 

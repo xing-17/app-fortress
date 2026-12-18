@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import time
-
-from pydantic import Field
+from dataclasses import dataclass
 
 from app.resource.accessory._common._base import BaseAccessory
 
 
+@dataclass(kw_only=True)
 class Coolant(BaseAccessory):
     """
     Coolant accessory that pauses execution for a fixed interval.
@@ -25,12 +25,11 @@ class Coolant(BaseAccessory):
 
     # [Inherited] id: str
     # [Inherited] logstream: LogStream | None
-    # [Inherited] tags: dict[str, str]
-    interval: float = Field(
-        default=0.0,
-        description="The cooling interval in seconds, default is 0.0.",
-        ge=0,  # interval must be greater than or equal to 0
-    )
+    interval: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.interval < 0:
+            raise ValueError("interval must be greater than or equal to 0")
 
     def run(self) -> None:
         if self.interval > 0:

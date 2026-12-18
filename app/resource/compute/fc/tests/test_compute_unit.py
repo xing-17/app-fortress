@@ -12,25 +12,23 @@ import pytest
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.computestatus import ComputeStatus
 from app.internal.constant.platform import Platform
+from app.internal.logstream import LogStream
 from app.resource._client.fc.client import FCClient
-from app.resource._global.identities import GlobalIdentities
 from app.resource.compute._common._compute import BaseCompute
 from app.resource.compute._common._run import ComputeRun
 from app.resource.compute.fc import FCCompute
 from app.resource.identity.aliyun import AliyunIdentity
-from app.resource.store.file.store import FileStore
+from app.setting._compute import FCComputeSetting
 
 _clients: dict[str, MagicMock] = {}
 
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
-    GlobalIdentities.reset()
     # the cache lookup is patched so no test builds a real SDK client
     monkeypatch.setattr(FCClient, "get_client", classmethod(lambda cls, **_kw: _clients["current"]))
     yield
     _clients.clear()
-    GlobalIdentities.reset()
 
 
 def _make(tmp_path: Path, client: MagicMock, **kwargs: Any) -> FCCompute:
@@ -40,7 +38,6 @@ def _make(tmp_path: Path, client: MagicMock, **kwargs: Any) -> FCCompute:
         function_name="fortress-run",
         region="cn-hangzhou",
         identity=AliyunIdentity.default(),
-        store=FileStore(name="s", path=str(tmp_path / "store")),
         **kwargs,
     )
 
@@ -98,7 +95,7 @@ class TestExecute:
         _run = _compute.execute()
         assert _run.status == ComputeStatus.FAILED
         assert "boom" in _run.error
-        assert _compute.lookup(_run.id).status == ComputeStatus.FAILED
+        assert _run.status == ComputeStatus.FAILED
 
     def test_sdk_error_fails_the_run(self, tmp_path):
         _client = MagicMock()
@@ -123,13 +120,13 @@ class TestSubmit:
         _run = _compute.submit({"a": 1})
         assert _run.status == ComputeStatus.STARTED
         assert _run.external_id
-        assert _compute.lookup(_run.id).external_id == _run.external_id
+        assert _run.external_id == _run.external_id
         assert _compute.refresh(_run).status == ComputeStatus.STARTED
         _release.set()
         _done = _wait(_compute, _run)
         assert _done.status == ComputeStatus.COMPLETED
         assert _done.result == {"rows": 3}
-        assert _compute.lookup(_run.id).status == ComputeStatus.COMPLETED
+        assert _run.status == ComputeStatus.COMPLETED
 
     def test_failure_is_recorded_on_refresh(self, tmp_path):
         _client = MagicMock()
@@ -145,10 +142,10 @@ class TestSubmit:
         _compute = _make(tmp_path, _client)
         _run = _compute.submit()
         _deadline = time.monotonic() + 5
-        while _compute.refresh(_run.id).status == ComputeStatus.STARTED:
+        while _compute.refresh(_run).status == ComputeStatus.STARTED:
             assert time.monotonic() < _deadline
             time.sleep(0.01)
-        assert _compute.lookup(_run.id).result == {"ok": True}
+        assert _run.result == {"ok": True}
 
     def test_concurrent_submits_are_independent(self, tmp_path):
         _client = MagicMock()
@@ -174,7 +171,7 @@ class TestSubmit:
         _client.invoke.return_value = _reply({"ok": True})
         _compute = _make(tmp_path, _client)
         _run = _compute.submit()
-        _stale = _compute.lookup(_run.id)
+        _stale = _run
         _wait(_compute, _run)
         assert _compute.refresh(_stale).status == ComputeStatus.COMPLETED
 
@@ -184,3 +181,26 @@ class TestExport:
         _client = MagicMock()
         _compute = _make(tmp_path, _client)
         assert _compute.export()["identity"] == "aliyun_default_identity"
+
+
+class TestFromSetting:
+    def test_identity_and_log_stream_are_passed_through(self):
+        _identity = AliyunIdentity(name="given")
+        _stream = LogStream(name="given", console_verbose=False)
+        _setting = FCComputeSetting(name="demo", function_name="fn", region="cn-hangzhou")
+        _compute = FCCompute.from_setting(_setting, identity=_identity, log_stream=_stream)
+        assert _compute.identity is _identity
+        assert _compute.log_stream is _stream
+
+    def test_identity_name_of_the_setting_must_be_resolved_by_the_caller(self):
+        _setting = FCComputeSetting(name="demo", function_name="fn", region="cn-hangzhou", identity="some_name")
+        with pytest.raises(ValueError, match="resolved identity"):
+            FCCompute.from_setting(_setting)
+
+    def test_invalid_bounds_are_rejected(self):
+        with pytest.raises(ValueError):
+            FCCompute(name="demo", function_name="", region="cn-hangzhou")
+        with pytest.raises(ValueError):
+            FCCompute(name="demo", function_name="fn", region="cn-hangzhou", timeout_seconds=0)
+        with pytest.raises(ValueError):
+            FCCompute(name="demo", function_name="fn", region="cn-hangzhou", max_workers=0)

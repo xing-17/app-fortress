@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
 
 from app.resource.source.tushare.session import TushareSession
 
 
 class TestSessionValidation:
     def test_empty_key_is_rejected(self):
-        with pytest.raises(ValidationError):
+        with pytest.raises(ValueError):
             TushareSession(key="", ttl_hours=1)
 
     @pytest.mark.parametrize("ttl", [0, -1])
     def test_non_positive_ttl_is_rejected(self, ttl):
-        with pytest.raises(ValidationError):
+        with pytest.raises(ValueError):
             TushareSession(key="k", ttl_hours=ttl)
 
 

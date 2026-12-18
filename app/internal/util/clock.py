@@ -12,6 +12,7 @@ class IClock(IAbstractUtility):
     Clock Utility for timezone-aware datetime operations.
 
     Methods:
+    ----------
         current(timezone: ZoneInfo | str | None = None) -> datetime:
             Return the current time as a timezone-aware datetime object.
         current_iso(timezone: ZoneInfo | str | None = None) -> str:
@@ -28,28 +29,20 @@ class IClock(IAbstractUtility):
     """
 
     @staticmethod
-    def current(
-        timezone: ZoneInfo | str | None = None,
-    ) -> datetime:
+    def current(timezone: ZoneInfo | str | None = None) -> datetime:
         _tz: ZoneInfo = ITimezone.resolve(timezone)
         return datetime.now(tz=_tz)
 
     @staticmethod
-    def current_iso(
-        timezone: ZoneInfo | str | None = None,
-    ) -> str:
+    def current_iso(timezone: ZoneInfo | str | None = None) -> str:
         return IClock.current(timezone).isoformat()
 
     @staticmethod
-    def current_timestamp(
-        timezone: ZoneInfo | str | None = None,
-    ) -> float:
+    def current_timestamp(timezone: ZoneInfo | str | None = None) -> float:
         return IClock.current(timezone).timestamp()
 
     @staticmethod
-    def current_snapshotdate(
-        timezone: ZoneInfo | str | None = None,
-    ) -> str:
+    def current_snapshotdate(timezone: ZoneInfo | str | None = None) -> str:
         return IClock.current(timezone).strftime("%Y-%m-%d")
 
     @staticmethod

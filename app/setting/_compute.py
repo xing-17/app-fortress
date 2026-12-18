@@ -4,20 +4,21 @@ from typing import Annotated, Literal, Union
 
 from pydantic import Field
 
-from app.internal.abstract.setting import IAbstractTaggedSetting
+from app.internal.abstract.setting import IAbstractSetting
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.platform import Platform
-from app.internal.util.frn import IFrn
-from app.setting._identity import AliyunIdentitySetting, AWSIdentitySetting, LocalIdentitySetting
-from app.setting._log import LogSetting
-from app.setting._store import UnionStoreSetting
+from app.setting._identity import (
+    AliyunIdentitySetting,
+    AWSIdentitySetting,
+    LocalIdentitySetting,
+)
 
 COMPUTE_NAME_PATTERN: str = r"^[A-Za-z0-9_]+$"
 
 
-class AbstractComputeSetting(IAbstractTaggedSetting):
+class AbstractComputeSetting(IAbstractSetting):
     """
-    Abstract compute setting
+    Abstract compute setting.
 
     Attributes:
     ----------
@@ -25,10 +26,6 @@ class AbstractComputeSetting(IAbstractTaggedSetting):
         runtime (ComputeRuntime): Compute runtime type
         platform (Platform): Compute operating platform
         description (str): Compute description information
-        store (UnionStoreSetting | str | None): Store configuration or name or default store
-        log (LogSetting | str | None): Log configuration or name or default log stream
-        max_run_records (int): Maximum number of run records to keep
-        tags (dict[str, str]): Compute tags
 
     """
 
@@ -49,42 +46,6 @@ class AbstractComputeSetting(IAbstractTaggedSetting):
         default="",
         description="[Optional] description of the compute",
     )
-    store: UnionStoreSetting | str | None = Field(
-        default=None,
-        description="[Optional] Store configuration or name for the run records of the compute",
-    )
-    log: LogSetting | str | None = Field(
-        default=None,
-        description="[Optional] Log configuration or name of the compute",
-    )
-    tags: dict[str, str] = Field(
-        default_factory=dict,
-        description="[Optional] Compute tags",
-    )
-    max_run_records: int = Field(
-        default=200,
-        description="[Optional] Maximum number of run records to keep",
-        ge=1,
-    )
-
-    @property
-    def frn(self) -> str:
-        return IFrn.resolve(
-            [
-                "setting",
-                "compute",
-                f"platform={self.platform}",
-                f"runtime={self.runtime}",
-                f"name={self.name}",
-            ]
-        )
-
-    def _non_override_tags(self) -> dict[str, str]:
-        return {
-            "platform": self.platform,
-            "runtime": self.runtime,
-            "name": self.name,
-        }
 
 
 class PyEntrypointComputeSetting(AbstractComputeSetting):
@@ -99,19 +60,11 @@ class PyEntrypointComputeSetting(AbstractComputeSetting):
         runtime (Literal[ComputeRuntime.PYENTRYPOINT]): Compute runtime, fixed as PYENTRYPOINT
         identity (LocalIdentitySetting | str | None): Local identity configuration or name
         description (str): Compute description information
-        max_run_records (int): Maximum number of run records to keep
-        store (UnionStoreSetting | str | None): Store configuration or name for the run records
-        log (LogSetting | str | None): Log configuration or name
-        tags (dict[str, str]): Compute tags
 
     """
 
     # Inherited from AbstractComputeSetting
     # - description: str
-    # - store: UnionStoreSetting | str | None
-    # - log: LogSetting | str | None
-    # - tags: dict[str, str]
-    # - max_run_records: int
     entrypoint: str = Field(
         ...,
         description="[Required] Importable function in `package.module:function` form",
@@ -141,18 +94,11 @@ class FCComputeSetting(AbstractComputeSetting):
         platform (Literal[Platform.ALIYUN]): 平台类型，固定为ALIYUN
         runtime (Literal[ComputeRuntime.FC]): 运行时类型，固定为FC
         description (str): 描述信息
-        max_run_records (int | None): 最大保留的运行记录数 (可选)
-        store (UnionStoreSetting | str | None): 记录运行结果的Store配置或名称
-        tags (dict[str, str]): 标签
 
     """
 
     # Inherited from AbstractComputeSetting
     # - description: str
-    # - store: UnionStoreSetting | str | None
-    # - log: LogSetting | str | None
-    # - tags: dict[str, str]
-    # - max_run_records: int
     function_name: str = Field(
         ...,
         description="[Required] FC 函数名称",
@@ -204,18 +150,11 @@ class LambdaComputeSetting(AbstractComputeSetting):
         platform (Literal[Platform.AWS]): Platform type, fixed as AWS
         runtime (Literal[ComputeRuntime.LAMBDA]): Runtime type, fixed as LAMBDA
         description (str): Description
-        max_run_records (int): Maximum number of run records to keep
-        store (UnionStoreSetting | str | None): Store configuration or name for the run records
-        tags (dict[str, str]): Tags
 
     """
 
     # Inherited from AbstractComputeSetting
     # - description: str
-    # - store: UnionStoreSetting | str | None
-    # - log: LogSetting | str | None
-    # - tags: dict[str, str]
-    # - max_run_records: int
     function_name: str = Field(
         ...,
         description="[Required] Lambda function name or ARN",
@@ -250,11 +189,63 @@ class LambdaComputeSetting(AbstractComputeSetting):
     runtime: Literal[ComputeRuntime.LAMBDA] = ComputeRuntime.LAMBDA
 
 
+class GlueComputeSetting(AbstractComputeSetting):
+    """
+    AWS Glue compute, starts a deployed job through the StartJobRun API and polls its state.
+
+    Attributes:
+    ----------
+        name (str): Compute name
+        job_name (str): Glue job name
+        region (str): Region of the job
+        endpoint_url (str | None): Custom endpoint, default AWS
+        timeout_seconds (float): Seconds `execute` waits for the job run to end (default 3600)
+        poll_seconds (float): Seconds between two polls of `execute` (default 10)
+        identity (AWSIdentitySetting | str | None): AWS identity used to start the job
+        platform (Literal[Platform.AWS]): Platform type, fixed as AWS
+        runtime (Literal[ComputeRuntime.GLUE]): Runtime type, fixed as GLUE
+        description (str): Description
+
+    """
+
+    # Inherited from AbstractComputeSetting
+    # - description: str
+    job_name: str = Field(
+        ...,
+        description="[Required] Glue job name",
+    )
+    region: str = Field(
+        ...,
+        description="[Required] Region of the job",
+    )
+    endpoint_url: str | None = Field(
+        default=None,
+        description="[Optional] Custom endpoint, default AWS",
+    )
+    timeout_seconds: float = Field(
+        default=3600,
+        description="[Optional] Seconds execute waits for the job run to end",
+        gt=0,
+    )
+    poll_seconds: float = Field(
+        default=10,
+        description="[Optional] Seconds between two polls of execute",
+        gt=0,
+    )
+    identity: AWSIdentitySetting | str | None = Field(
+        default=None,
+        description="[Optional] AWS identity used to start the job",
+    )
+    platform: Literal[Platform.AWS] = Platform.AWS
+    runtime: Literal[ComputeRuntime.GLUE] = ComputeRuntime.GLUE
+
+
 UnionComputeSetting = Annotated[
     Union[
         PyEntrypointComputeSetting,
         FCComputeSetting,
         LambdaComputeSetting,
+        GlueComputeSetting,
     ],
     Field(discriminator="runtime"),
 ]

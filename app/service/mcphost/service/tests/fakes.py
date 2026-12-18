@@ -24,14 +24,13 @@ class FakeNodeClient(NodeClient):
                 "description": "Alpha dataset",
                 "frequency": "daily",
                 "partitions": ["date"],
-                "filekind": "parquet",
                 "provider": "fake",
             },
         ]
         self.definitions: list[dict[str, Any]] = []
         self.qualities: list[dict[str, Any]] = []
         self.runs: list[dict[str, Any]] = []
-        self.run: dict[str, Any] = {"id": "run_1", "status": "started"}
+        self.run: dict[str, Any] = {"id": "run_1", "status": "running"}
         self.result = DRADataResult(columns=["a"], types=["BIGINT"], rows=[[1]])
         self.node_health: dict[str, Any] = {"state": "running", "is_running": True}
         self.snapshots: list[dict[str, Any]] = []
@@ -79,15 +78,11 @@ class FakeNodeClient(NodeClient):
         self._call("list_assetfiles", source, dataset)
         return []
 
-    def list_metadatas(self, source, dataset, since=None, until=None):
-        self._call("list_metadatas", source, dataset)
-        return []
-
     def list_qualities(self, source, dataset, since=None, until=None):
         self._call("list_qualities", source, dataset)
         return list(self.qualities)
 
-    def list_definitions(self, source, dataset, since=None, until=None):
+    def list_definitions(self, source, dataset):
         self._call("list_definitions", source, dataset)
         return self.definitions
 

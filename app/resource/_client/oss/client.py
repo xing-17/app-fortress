@@ -162,6 +162,14 @@ class OSSClient:
                     self._client = OSSTeaClient(_cfg)
         return self._client
 
+    @staticmethod
+    def _is_not_found(error: OperationError) -> bool:
+        _cause = error.unwrap()
+        if not isinstance(_cause, ServiceError):
+            return False
+        # A HEAD 404 has no body, so the SDK reports the code as BadErrorResponse
+        return _cause.code == "NoSuchKey" or (_cause.status_code == 404 and _cause.code == "BadErrorResponse")
+
     def write_bytes(
         self,
         key: str,
@@ -186,8 +194,7 @@ class OSSClient:
             _response: GetObjectResult = self.client.get_object(_request)
             _result: bytes = _response.body.read()
         except OperationError as e:
-            _cause = e.unwrap()
-            if isinstance(_cause, ServiceError) and _cause.code == "NoSuchKey":
+            if self._is_not_found(e):
                 raise FileNotFoundError(key) from e
             raise
         return _result
@@ -287,8 +294,7 @@ class OSSClient:
             )
             _response: HeadObjectResult = self.client.head_object(_request)
         except OperationError as e:
-            _cause = e.unwrap()
-            if isinstance(_cause, ServiceError) and _cause.code == "NoSuchKey":
+            if self._is_not_found(e):
                 raise FileNotFoundError(key) from e
             raise
         _lmdt: datetime | None = _response.last_modified

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -34,9 +34,9 @@ class LabourForceMonthDataset(ABSDataset):
         "participation and hours worked from the monthly Labour Force Survey."
     )
     dataflow_id: ClassVar[str] = "LF"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description=(
                 "What is measured: M1 employed full-time, M2 employed part-time, M3 employed persons, "
@@ -49,34 +49,34 @@ class LabourForceMonthDataset(ABSDataset):
                 "M25 to M30 underemployed by full-time or part-time status, in standard and expanded analytical series."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="SEX",
             description="Sex: 1 Males, 2 Females, 3 Persons.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="AGE",
             description="Age group: 1599 Total (age), 1564 15-64 years, 1524 15-24 years, 2534 25-34 years, 3544 35-44 years, 4554 45-54 years, 5564 55-64 years, 5599 55 years and over, 6599 65 years and over, also single years and narrower bands such as 1519 and 2024.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="TSEST",
             description="Adjustment type of the series: 10 Original, 20 Seasonally Adjusted, 30 Trend, 40 Sensitivity Upper, 50 Sensitivity Lower.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description=(
                 "State or territory: AUS Australia, 1 New South Wales, 2 Victoria, 3 Queensland, 4 South Australia, "
                 "5 Western Australia, 6 Tasmania, 7 Northern Territory, 8 Australian Capital Territory, 9 Other Territories."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="UNIT_MULT",
             description="Power-of-ten multiplier of OBS_VALUE, the figure in UNIT_MEASURE is OBS_VALUE x 10^UNIT_MULT, e.g. 0 units, 3 thousands, 6 millions.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="DECIMALS",
             description="Number of decimal places ABS publishes for the value.",
         ),

@@ -3,7 +3,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.logstream.stream import LogStream
 from app.resource.accessory.paginate.paginate import Paginate, PaginatePage
@@ -31,7 +30,7 @@ class TestPaginatePage:
 
 class TestPaginateInit:
     def test_page_size_is_required(self):
-        with pytest.raises(ValidationError):
+        with pytest.raises(TypeError):
             Paginate()
 
     def test_defaults(self):
@@ -48,24 +47,24 @@ class TestPaginateInit:
         assert paginate.end_page == 5
         assert paginate.offset == 40
 
-    def test_page_size_below_one_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_page_size_below_one_raises_value_error(self):
+        with pytest.raises(ValueError):
             Paginate(page_size=0)
 
-    def test_negative_start_page_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_negative_start_page_raises_value_error(self):
+        with pytest.raises(ValueError):
             Paginate(page_size=10, start_page=-1)
 
-    def test_end_page_below_one_raises_validation_error(self):
-        with pytest.raises(ValidationError):
+    def test_end_page_below_one_raises_value_error(self):
+        with pytest.raises(ValueError):
             Paginate(page_size=10, end_page=0)
 
-    def test_start_page_equal_to_end_page_raises_validation_error(self):
-        with pytest.raises(ValidationError, match="start_page must be less than end_page"):
+    def test_start_page_equal_to_end_page_raises_value_error(self):
+        with pytest.raises(ValueError, match="start_page must be less than end_page"):
             Paginate(page_size=10, start_page=3, end_page=3)
 
-    def test_start_page_above_end_page_raises_validation_error(self):
-        with pytest.raises(ValidationError, match="start_page must be less than end_page"):
+    def test_start_page_above_end_page_raises_value_error(self):
+        with pytest.raises(ValueError, match="start_page must be less than end_page"):
             Paginate(page_size=10, start_page=5, end_page=3)
 
 
@@ -224,13 +223,8 @@ class TestPaginateAssignment:
         paginate = Paginate(page_size=10)
         paginate.run()
         paginate.run()
-        paginate.tags = {"k": "v"}
+        paginate.id = "other"
         assert paginate.offset == 20
-
-    def test_assigning_invalid_range_raises_validation_error(self):
-        paginate = Paginate(page_size=10, end_page=3)
-        with pytest.raises(ValidationError):
-            paginate.start_page = 3
 
 
 class TestPaginateClone:

@@ -7,21 +7,23 @@ from pathlib import Path
 from typing import Any, Self, get_args
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, model_validator
 from pydantic_core import PydanticUndefined
 
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 def _expand_env(value: Any) -> Any:
-    """Replace `${NAME}` in every string of a loaded YAML, a name that is not set is an error."""
+    # Replace `${NAME}` in every string of a loaded YAML
+    # a name that is not set is an error
     if isinstance(value, str):
 
         def _sub(match: re.Match[str]) -> str:
             _name = match.group(1)
             _env = os.environ.get(_name)
             if _env is None:
-                raise ValueError(f"environment variable {_name} is not set")
+                _msg: str = f"environment variable {_name} is not set"
+                raise ValueError(_msg)
             return _env
 
         return _ENV_REF.sub(_sub, value)
@@ -34,22 +36,16 @@ def _expand_env(value: Any) -> Any:
 
 class IAbstractSetting(BaseModel):
     """
-    Abstract Setting class for fortress
-
-    Attributes:
-        kind: (str)
-            Setting kind, automatically derived from the class name.
+    Abstract setting class for fortress.
 
     Methods:
-        from_yaml(path: str | Path) -> IAbstractSetting:
-            Load settings from a YAML file.
-
-        from_dict(data: dict) -> IAbstractSetting:
+    ----------
+        from_yaml(path: str | Path) -> Self:
+            Load settings from a YAML file, `${NAME}` is replaced by the environment variable.
+        from_dict(data: dict) -> Self:
             Load settings from a dictionary.
-
         export() -> dict:
             Export settings to a dictionary.
-
         describe() -> str:
             Return a JSON string representation of the settings.
 
@@ -127,29 +123,3 @@ class IAbstractSetting(BaseModel):
             ensure_ascii=False,
             sort_keys=True,
         )
-
-
-class IAbstractTaggedSetting(IAbstractSetting):
-    """
-    Abstract tagged setting class for fortress
-
-    Attributes:
-        tags (dict[str, str]): Tags associated with the setting.
-
-    """
-
-    tags: dict[str, str] = Field(
-        default_factory=dict,
-        description="Tags associated with the setting",
-    )
-
-    def _non_override_tags(self) -> dict[str, str]:
-        return {}
-
-    @model_validator(mode="after")
-    def _update_tags(self):
-        _base: dict = dict(self.tags or {})
-        for k, v in self._non_override_tags().items():
-            _base[k] = v
-        object.__setattr__(self, "tags", _base)
-        return self

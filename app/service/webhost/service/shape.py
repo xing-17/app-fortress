@@ -102,7 +102,15 @@ def local_text(
     value: Any,
     zone: tzinfo,
 ) -> str:
-    """Epoch seconds as text in the display timezone"""
+    """Epoch seconds or ISO 8601 text as text in the display timezone"""
+    if isinstance(value, str):
+        try:
+            _dt: datetime = datetime.fromisoformat(value)
+        except ValueError:
+            return "-"
+        if _dt.tzinfo is None:
+            return "-"
+        return _dt.astimezone(zone).strftime(_TIME_FORMAT)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return "-"
     try:

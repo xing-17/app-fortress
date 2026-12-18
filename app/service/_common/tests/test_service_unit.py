@@ -8,7 +8,6 @@ import pytest
 from app.internal.constant.servicekind import ServiceKind
 from app.internal.constant.servicestate import ServiceState
 from app.internal.logstream import LogStream
-from app.resource._global.logstreams import GlobalLogStreams
 from app.service._common import BaseService
 from app.setting.service import NodeServiceSetting
 
@@ -38,7 +37,7 @@ class _FakeService(BaseService[NodeServiceSetting]):
 def _fake_log(monkeypatch):
     # Avoid creating real log files under ./local/.logs.
     _log = MagicMock(spec=LogStream)
-    monkeypatch.setattr(GlobalLogStreams, "resolve", lambda value, default: _log)
+    monkeypatch.setattr(LogStream, "from_setting", classmethod(lambda cls, setting: _log))
     return _log
 
 

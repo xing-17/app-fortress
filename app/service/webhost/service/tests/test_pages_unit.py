@@ -229,11 +229,11 @@ class TestDataset:
     def test_runs_tab(self, web):
         _text = web.get("/n/centre/d/src/alpha?tab=runs", headers=HTML).text
         assert "run_0" in _text
-        assert "completed" in _text
+        assert "success" in _text
         assert "run dataset" in _text
 
     def test_started_run_is_polled(self, web, fake):
-        fake.runs = [{"id": "run_9", "status": "started", "started_at": 1.0, "duration": 1.0}]
+        fake.runs = [{"id": "run_9", "status": "running", "started_at": 1.0, "duration": 1.0}]
         assert (
             'data-poll="/n/centre/d/src/alpha/runs/run_9"'
             in web.get("/n/centre/d/src/alpha?tab=runs", headers=HTML).text
@@ -271,10 +271,10 @@ class TestRuns:
         assert _res.json() == {"error": "NodeBusyError", "message": "Dataset 'src.alpha' is already running"}
 
     def test_poll_a_run(self, web, fake):
-        fake.run = {"id": "run_1", "status": "completed", "height": 1, "width": 1}
+        fake.run = {"id": "run_1", "status": "success", "height": 1, "width": 1}
         _res = web.get("/n/centre/d/src/alpha/runs/run_1", headers=JSON)
         assert _res.status_code == 200
-        assert _res.json()["status"] == "completed"
+        assert _res.json()["status"] == "success"
         assert ("get_dataset_run", ("src", "alpha", "run_1")) in fake.calls
 
 

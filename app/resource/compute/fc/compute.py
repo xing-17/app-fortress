@@ -3,24 +3,22 @@ from __future__ import annotations
 import json
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import Any, ClassVar
-
-from pydantic import Field, PrivateAttr, model_validator
 
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.platform import Platform
-from app.internal.util.frn import IFrn
+from app.internal.logstream.stream import LogStream
 from app.internal.util.id import IID
 from app.resource._client.fc.client import FCClient
-from app.resource._global.identities import GlobalIdentities
 from app.resource.compute._common._compute import BaseCompute
 from app.resource.compute._common._run import ComputeRun
 from app.resource.identity._common._identity import BaseIdentity
 from app.resource.identity.aliyun import AliyunIdentity
 from app.setting._compute import FCComputeSetting
-from app.setting._identity import AbstractIdentitySetting
 
 
+@dataclass(kw_only=True)
 class FCCompute(BaseCompute):
     """
     阿里云函数计算(FC 3.0)计算资源，通过 InvokeFunction 调用已部署的函数。
@@ -40,8 +38,6 @@ class FCCompute(BaseCompute):
             平台类型，固定为Platform.ALIYUN
         client (FCClient):
             按 region/identity/in_vpc 缓存的 FC 客户端
-        frn (str):
-            Compute FRN
 
     Args:
     ----------
@@ -63,10 +59,6 @@ class FCCompute(BaseCompute):
             阿里云身份，默认AliyunIdentity.default()
         description (str):
             描述信息
-        store (BaseStore | AbstractStoreSetting | str | None):
-            记录运行结果的Store
-        tags (dict[str, str]):
-            标签
 
     Methods:
     ----------
@@ -76,7 +68,7 @@ class FCCompute(BaseCompute):
             同步调用函数，响应体按JSON对象写入run.result；函数抛错记为FAILED，raise_on_error时重新抛出。
         submit(payload: dict[str, Any] | None = None, raise_on_error: bool = False) -> ComputeRun:
             在本地线程池中调用函数并立即返回run，run.external_id为本地追踪用的token。
-        refresh(run: ComputeRun | str) -> ComputeRun:
+        refresh(run: ComputeRun) -> ComputeRun:
             调用结束后将run更新为COMPLETED或FAILED，结果为函数返回的JSON对象。
         export() -> dict[str, Any]:
             导出为字典，identity只保留名称。
@@ -96,58 +88,52 @@ class FCCompute(BaseCompute):
     # Enforced instance variables
     # [Inherited] name: str
     # [Inherited] description: str
-    # [Inherited] tags: dict[str, str]
-    function_name: str = Field(
-        ...,
-        description="[Required] FC 函数名称",
-        min_length=1,
-    )
-    region: str = Field(
-        ...,
-        description="[Required] FC 函数所在区域",
-    )
-    qualifier: str = Field(
-        default="LATEST",
-        description="[Optional] 函数版本或别名",
-    )
-    in_vpc: bool = Field(
-        default=False,
-        description="[Optional] 是否在VPC内访问FC",
-    )
-    timeout_seconds: float = Field(
-        default=600,
-        description="[Optional] 调用的读取超时秒数",
-        gt=0,
-    )
-    max_workers: int = Field(
-        default=8,
-        description="[Optional] submit 的本地最大并发调用数",
-        ge=1,
-    )
-    identity: AliyunIdentity | AbstractIdentitySetting | str | None = Field(
-        default=None,
-        description="[Optional] 阿里云身份用于调用函数",
-    )
+    # [Inherited] log_stream: LogStream | None
+    function_name: str
+    region: str
+    qualifier: str = "LATEST"
+    in_vpc: bool = False
+    timeout_seconds: float = 600
+    max_workers: int = 8
+    identity: AliyunIdentity | None = None
 
     # Enforced private instance variables
-    _pool: ThreadPoolExecutor | None = PrivateAttr(default=None)
-    _futures: dict[str, Future[dict[str, Any]]] = PrivateAttr(default_factory=dict)
-    _lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+    _pool: ThreadPoolExecutor | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _futures: dict[str, Future[dict[str, Any]]] = field(
+        default_factory=dict,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
 
-    @model_validator(mode="after")
-    def _derive_identity(self) -> "FCCompute":
-        _identity: BaseIdentity = GlobalIdentities.resolve(
-            value=self.identity,
-            default=AliyunIdentity.default(),
-            platform=Platform.ALIYUN,
-        )
-        object.__setattr__(self, "identity", _identity)
-        return self
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.function_name:
+            raise ValueError("function_name must not be empty")
+        if self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be greater than 0")
+        if self.max_workers < 1:
+            raise ValueError("max_workers must be at least 1")
+        if self.identity is None:
+            self.identity = AliyunIdentity.default()
 
     @classmethod
     def from_setting(
         cls,
         setting: FCComputeSetting,
+        identity: BaseIdentity | None = None,
+        log_stream: LogStream | None = None,
     ) -> FCCompute:
         return cls(
             name=setting.name,
@@ -157,12 +143,9 @@ class FCCompute(BaseCompute):
             in_vpc=setting.in_vpc,
             timeout_seconds=setting.timeout_seconds,
             max_workers=setting.max_workers,
-            identity=setting.identity,
+            identity=cls._load_identity(setting.identity, identity),
             description=setting.description,
-            store=setting.store,
-            log_stream=setting.log,
-            max_run_records=setting.max_run_records,
-            tags=setting.tags,
+            log_stream=log_stream,
         )
 
     @property
@@ -171,19 +154,6 @@ class FCCompute(BaseCompute):
             region=self.region,
             identity=self.identity,
             in_vpc=self.in_vpc,
-        )
-
-    @property
-    def frn(self) -> str:
-        return IFrn.resolve(
-            [
-                "compute",
-                f"platform={self.platform}",
-                f"runtime={self.runtime}",
-                f"region={self.region}",
-                f"function={self.function_name}",
-                f"name={self.name}",
-            ]
         )
 
     def _execute(
@@ -216,12 +186,15 @@ class FCCompute(BaseCompute):
                     max_workers=self.max_workers,
                     thread_name_prefix=f"fc_{self.name}",
                 )
-            self._futures[_token] = self._pool.submit(self._execute, payload)
+            self._futures[_token] = self._pool.submit(
+                self._execute,
+                payload,
+            )
         return _token
 
     def refresh(
         self,
-        run: ComputeRun | str,
+        run: ComputeRun,
     ) -> ComputeRun:
         # poll and record under one lock,
         # so concurrent refreshes cannot record conflicting outcomes
@@ -235,9 +208,6 @@ class FCCompute(BaseCompute):
         _external_id: str = run.external_id
         _future: Future[dict[str, Any]] | None = self._futures.get(_external_id)
         if _future is None:
-            _stored: ComputeRun | None = self.lookup(run.id)
-            if _stored is not None and _stored.is_finished:
-                return _stored
             # not submitted by this instance
             # or lost across a restart
             run.fail(error="Invocation not found")

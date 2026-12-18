@@ -42,9 +42,9 @@ class TestFileGroupResolveName:
         group = FileGroup(path=tmp_path)
         assert group._name == "default"
 
-    def test_lowercases_provided_name(self, tmp_path):
+    def test_keeps_provided_name_as_is(self, tmp_path):
         group = FileGroup(path=tmp_path, name="APP")
-        assert group._name == "app"
+        assert group._name == "APP"
 
 
 class TestFileGroupResolvePath:

@@ -313,15 +313,6 @@ class HttpNodeClient(NodeClient):
     ) -> list[dict[str, Any]]:
         return self._windowed("assetfiles", source, dataset, since, until)
 
-    def list_metadatas(
-        self,
-        source: str,
-        dataset: str,
-        since: datetime | float | None = None,
-        until: datetime | float | None = None,
-    ) -> list[dict[str, Any]]:
-        return self._windowed("metadatas", source, dataset, since, until)
-
     def list_qualities(
         self,
         source: str,
@@ -335,10 +326,11 @@ class HttpNodeClient(NodeClient):
         self,
         source: str,
         dataset: str,
-        since: datetime | float | None = None,
-        until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
-        return self._windowed("definitions", source, dataset, since, until)
+        return self._call(
+            method="GET",
+            path=f"{self._dataset_path(source, dataset)}/definitions",
+        )
 
     def list_runs(
         self,
@@ -405,7 +397,7 @@ class HttpNodeClient(NodeClient):
             body={"sql": sql},
             headers=_headers,
         )
-        return DRADataResult.model_validate(_payload)
+        return DRADataResult.from_dict(_payload)
 
     # --------------------------------------------------
     # MACHINE: State of the host machine

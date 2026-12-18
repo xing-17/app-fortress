@@ -1,6 +1,6 @@
 [project]
 name = "app-fortress"
-version = "0.7.0"
+version = "0.9.0"
 description = "Fortress station for global data assets."
 readme = "README.md"
 authors = [
@@ -10,44 +10,50 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11,<3.12"
 
+# Core: needed by every deployment (compute engine or service)
 dependencies = [
-    # ---------- System Dependencies ----------
     "pydantic",
     "pydantic-settings",
     "pyyaml",
     "polars",
     "requests",
-    "pyarrow"
+    "mashumaro>=3.23",
 ]
 
 [project.optional-dependencies]
-# ---------- Source Dependencies ----------
-tushare = ["tushare"]
-rba = ["rbadata"]
+# Naming: s_<name> = source, p_<name> = platform. 
+# Unprefixed names are legacy aliases kept during migration.
 
-# ---------- Platform Dependencies ----------
-aliyun = [
+# ---------- Sources (s_) ----------
+s_tushare = ["tushare"]
+s_rba = ["rbadata"]
+s_abs = []    # no extra dependencies
+
+# ---------- Platforms (p_) ----------
+p_aliyun = [
     "alibabacloud-oss-v2",
     "alibabacloud-fc20230330",
     "alibabacloud-tea-openapi",
-    "alibabacloud-credentials>=1.0,<2"
+    "alibabacloud-credentials>=1.0,<2",
 ]
-aws = ["boto3"]
-dev = [
-    "app-fortress[tushare]",
-    "app-fortress[aws]",
-    "pandas",
-    "pytest",
-    "pytest-benchmark",
-    "httpx",
-    "moto[server]",
-    "ruff"
-]
+p_aws = ["boto3"]
+
+# ---------- Legacy aliases (old fortress names) ----------
+tushare = ["app-fortress[s_tushare]"]
+rba = ["app-fortress[s_rba]"]
+abs = ["app-fortress[s_abs]"]
+aliyun = ["app-fortress[p_aliyun]"]
+aws = ["app-fortress[p_aws]"]
+
+# ---------- Modules ----------
 machine = ["psutil"]
-mac = ["rumps; sys_platform == 'darwin'"]
+mac = [
+    "rumps; sys_platform == 'darwin'",
+]
 node = [
     "app-fortress[machine]",
     "duckdb", 
+    "pyarrow",
     "starlette", 
     "uvicorn",
 ]
@@ -62,6 +68,19 @@ webhost = [
     "httpx",
     "jinja2",
     "pyjwt[crypto]",
+]
+
+# ---------- Development: everything + tooling ----------
+dev = [
+    "app-fortress[s_tushare,s_rba,s_abs]",
+    "app-fortress[p_aliyun,p_aws]",
+    "app-fortress[node,mcphost,webhost,mac]",
+    "httpx",
+    "moto[server]",
+    "pandas",
+    "pytest",
+    "pytest-benchmark",
+    "ruff",
 ]
 
 [project.scripts]

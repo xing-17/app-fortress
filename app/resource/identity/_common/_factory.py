@@ -50,9 +50,11 @@ class IdentityFactory:
 
         # Ensure imported class is a subclass of BaseIdentity
         if not isinstance(_klass, type):
-            raise TypeError(f"Expecting class, got {_klass!r}.")
+            _msg: str = f"Expecting class, got {_klass!r}."
+            raise TypeError(_msg)
         if not issubclass(_klass, BaseIdentity):
-            raise TypeError(f"Expecting subclass of BaseIdentity, got {_klass!r}.")
+            _msg: str = f"Expecting subclass of BaseIdentity, got {_klass!r}."
+            raise TypeError(_msg)
         return _klass
 
     @classmethod

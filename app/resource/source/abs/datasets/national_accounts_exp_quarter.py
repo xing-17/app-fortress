@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -36,9 +36,9 @@ class NationalAccountsExpQuarterDataset(ABSDataset):
         "and exports and imports of goods and services. "
     )
     dataflow_id: ClassVar[str] = "ANA_EXP"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description=(
                 "Type of the figure: VCH chain volume measures, C current prices, FCH chain price indexes, DCH implicit price deflators, "
@@ -47,7 +47,7 @@ class NationalAccountsExpQuarterDataset(ABSDataset):
                 "PCT_RCH, RC and PCT_RC are revisions."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="DATA_ITEM",
             description=(
                 "Expenditure component of GDP, e.g. FCE Final consumption expenditure, GFC Gross fixed capital formation "
@@ -55,7 +55,7 @@ class NationalAccountsExpQuarterDataset(ABSDataset):
                 "DFD Domestic final demand, IST Changes in inventories, GNE Gross national expenditure."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="SECTOR",
             description=(
                 "Institutional sector: SSS all sectors, PSS private, GSS public, PHS households, GGS general government, "
@@ -63,22 +63,22 @@ class NationalAccountsExpQuarterDataset(ABSDataset):
                 "SFS financial corporations, TCS total corporations, SOS non-residents, MSS market sector."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="TSEST",
             description="Adjustment type of the series: 10 Original, 20 Seasonally Adjusted, 30 Trend, 40 Sensitivity Upper, 50 Sensitivity Lower.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description=(
                 "State or territory: AUS Australia, 1 New South Wales, 2 Victoria, 3 Queensland, 4 South Australia, "
                 "5 Western Australia, 6 Tasmania, 7 Northern Territory, 8 Australian Capital Territory, 9 Other Territories."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="UNIT_MULT",
             description="Power-of-ten multiplier of OBS_VALUE, the figure in UNIT_MEASURE is OBS_VALUE x 10^UNIT_MULT, e.g. 0 units, 3 thousands, 6 millions.",
         ),

@@ -26,23 +26,29 @@ def _auth_new(args: argparse.Namespace) -> int:
 
 def _serve(name: str, setting_path: str | None) -> int:
     # Imported here so `--help` and `auth` work without the service extras
-    from app.resource._global.setting import GlobalSetting
+    from app.service._common._settings import ServiceSettings
 
-    GlobalSetting.load(setting_path)
-    _services = GlobalSetting.get_services()
+    _settings = ServiceSettings.load(setting_path)
+    _services = _settings.services
 
     try:
         if name == "node":
+            from app.internal.logstream import LogStream
+            from app.resource.vault import Vault
             from app.service._common.auth import TokenAuth
             from app.service.machine.service.service import MachineService
             from app.service.node.service.http import serve
             from app.service.node.service.service import NodeService
 
+            _system = _settings.system
+            _root_log = LogStream.from_setting(_system.log)
+            _vaults = {_v.name: Vault.load(_system, _v.name, log_stream=_root_log) for _v in _system.vaults}
             serve(
                 service=NodeService(
                     setting=_services.node,
+                    vaults=_vaults,
                     machine=MachineService(_services.machine),
-                    node=GlobalSetting.get_system().node,
+                    node=_system.node,
                 ),
                 auth=TokenAuth(_services.node.auth),
                 host=None,
@@ -90,10 +96,9 @@ def _start(args: argparse.Namespace) -> int:
         print("refusing to start as root, run as a normal user (the service user)", file=sys.stderr)
         return 1
 
-    from app.resource._global.setting import GlobalSetting
+    from app.service._common._settings import ServiceSettings
 
-    GlobalSetting.load(args.setting_path)
-    _services = GlobalSetting.get_services()
+    _services = ServiceSettings.load(args.setting_path).services
     _names = [_n for _n in _SERVICES if getattr(_services, _n).enabled]
     if not _names:
         print("no service to start, set `enabled: true` in services.yaml", file=sys.stderr)

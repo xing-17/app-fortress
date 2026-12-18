@@ -32,7 +32,7 @@
     return body;
   }
 
-  // Poll a run until it is no longer started, `onTick` sees every record
+  // Poll a run until it is no longer running, `onTick` sees every record
   async function follow(url, onTick) {
     let failures = 0;
     for (;;) {
@@ -41,7 +41,7 @@
         const run = await call(url);
         failures = 0;
         onTick(run);
-        if (run.status !== "started") return run;
+        if (run.status !== "running") return run;
       } catch (error) {
         if (++failures >= 5) throw error;
       }
@@ -79,7 +79,7 @@
         const done = await follow(`${panel.dataset.runUrl}/${encodeURIComponent(run.id)}`, (r) =>
           say(`${r.id} · ${r.status}`, "warn"),
         );
-        if (done.status === "completed") say(`${done.id} completed · ${done.height} × ${done.width}`);
+        if (done.status === "success") say(`${done.id} success · ${done.height} rows`);
         else say(`${done.id} failed: ${done.error || "unknown error"}`, "err");
         setTimeout(() => location.reload(), 1500);
       } catch (error) {

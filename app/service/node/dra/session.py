@@ -8,7 +8,7 @@ from collections.abc import Mapping
 
 import duckdb
 
-from app.resource.asset import DRAMount
+from app.service.node.dra.mount import DRAMount
 
 from .errors import (
     DRAError,
@@ -283,13 +283,13 @@ class DRASession:
         ]
         if m.key_id is not None:
             _key_id: str = m.key_id
-            _secret: str = m.secret.get_secret_value()
+            _secret: str = m.secret
             _parts += [
                 f"KEY_ID {_q(_key_id)}",
                 f"SECRET {_q(_secret)}",
             ]
         if m.session_token is not None:
-            _session_token: str = m.session_token.get_secret_value()
+            _session_token: str = m.session_token
             _parts.append(f"SESSION_TOKEN {_q(_session_token)}")
         _create = "CREATE OR REPLACE SECRET" if replace else "CREATE SECRET"
         return f"{_create} {name} ({', '.join(_parts)})"

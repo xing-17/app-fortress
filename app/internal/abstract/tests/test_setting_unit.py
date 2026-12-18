@@ -4,19 +4,12 @@ import json
 
 import pytest
 
-from app.internal.abstract.setting import IAbstractSetting, IAbstractTaggedSetting
+from app.internal.abstract.setting import IAbstractSetting
 
 
 class _SampleSetting(IAbstractSetting):
     value: str = "fallback"
     nullable: str | None = "default_nullable"
-
-
-class _SampleTaggedSetting(IAbstractTaggedSetting):
-    name: str = "sample"
-
-    def _non_override_tags(self) -> dict[str, str]:
-        return {"name": self.name}
 
 
 class TestIAbstractSettingPrepare:
@@ -69,13 +62,3 @@ class TestIAbstractSettingExportDescribe:
     def test_describe_returns_sorted_json_string(self):
         instance = _SampleSetting(value="a")
         assert json.loads(instance.describe()) == instance.export()
-
-
-class TestIAbstractTaggedSetting:
-    def test_tags_default_via_non_override_hook(self):
-        instance = _SampleTaggedSetting()
-        assert instance.tags == {"name": "sample"}
-
-    def test_non_override_tags_overwrite_user_supplied_tags(self):
-        instance = _SampleTaggedSetting(name="sample", tags={"name": "hijacked", "extra": "kept"})
-        assert instance.tags == {"name": "sample", "extra": "kept"}

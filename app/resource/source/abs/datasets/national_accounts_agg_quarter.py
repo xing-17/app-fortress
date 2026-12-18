@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from app.internal.constant.frequencyoption import FrequencyOption
-from app.internal.model.definition.desc import ColumnDesc
+from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.source.abs.dataset import ABSDataset
 
 
@@ -35,16 +35,16 @@ class NationalAccountsAggQuarterDataset(ABSDataset):
         "and the household saving ratio"
     )
     dataflow_id: ClassVar[str] = "ANA_AGG"
-    column_descs: ClassVar[list[ColumnDesc]] = [
-        *ABSDataset.column_descs,
-        ColumnDesc(
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        *ABSDataset.column_annotations,
+        ColumnAnnotation(
             name="MEASURE",
             description=(
                 "Type of the figure: M1 chain volume measures, M2 chain volume measures percentage changes, M3 current prices, "
                 "M4 current prices percentage changes, M5 index, M6 index percentage changes, M7 ratio."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="DATA_ITEM",
             description=(
                 "Key aggregate: GPM Gross domestic product, GPM_PCA GDP per capita, GVA_MKT Gross value added market sector, NDP Net domestic product, "
@@ -53,22 +53,22 @@ class NationalAccountsAggQuarterDataset(ABSDataset):
                 "RULC_LAB Real unit of labour costs."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="TSEST",
             description="Adjustment type of the series: 10 Original, 20 Seasonally Adjusted, 30 Trend, 40 Sensitivity Upper, 50 Sensitivity Lower.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="REGION",
             description=(
                 "State or territory: AUS Australia, 1 New South Wales, 2 Victoria, 3 Queensland, 4 South Australia, "
                 "5 Western Australia, 6 Tasmania, 7 Northern Territory, 8 Australian Capital Territory, 9 Other Territories."
             ),
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="FREQ",
             description="Frequency of the series: A annual, Q quarterly, M monthly.",
         ),
-        ColumnDesc(
+        ColumnAnnotation(
             name="UNIT_MULT",
             description="Power-of-ten multiplier of OBS_VALUE, the figure in UNIT_MEASURE is OBS_VALUE x 10^UNIT_MULT, e.g. 0 units, 3 thousands, 6 millions.",
         ),

@@ -8,9 +8,6 @@ from pathlib import Path
 import pytest
 
 from app.internal.logstream import LogStream
-from app.resource._global.identities import GlobalIdentities
-from app.resource.asset.local.vault import LocalVault
-from app.resource.store.file.store import FileStore
 
 
 class RecordCollector(logging.Handler):
@@ -84,24 +81,6 @@ def make_item(
     for _name, _data in (files or {}).items():
         (_dir / _name).write_bytes(_data)
     return _dir
-
-
-@pytest.fixture(autouse=True)
-def _reset_global_identities():
-    # GlobalIdentities holds process-wide singleton state; isolate tests from each other.
-    GlobalIdentities.reset()
-    yield
-    GlobalIdentities.reset()
-
-
-@pytest.fixture
-def vault(tmp_path):
-    return LocalVault(name="v", path=tmp_path / "vault")
-
-
-@pytest.fixture
-def store(tmp_path):
-    return FileStore(name="s", path=str(tmp_path / "store"))
 
 
 @pytest.fixture

@@ -4,6 +4,8 @@ from importlib import import_module
 from types import ModuleType
 
 from app.internal.constant.sourceprovider import SourceProvider
+from app.internal.logstream import LogStream
+from app.protocol.storage.storage import Storage
 from app.resource.source._common._source import BaseSource
 from app.setting._source import UnionSourceSetting
 
@@ -21,7 +23,7 @@ class SourceFactory:
     ----------
         get(provider: SourceProvider | str) -> type[BaseSource]:
             Resolve and return the source class registered for the given provider
-        load(setting: UnionSourceSetting) -> BaseSource:
+        load(setting: UnionSourceSetting, log_stream: LogStream | None = None, storage: Storage | None = None, owner: str | None = None) -> BaseSource:
             Construct a source instance from a setting using the resolved class
 
     Example:
@@ -30,8 +32,6 @@ class SourceFactory:
         >>> instance = klass(
         ...     name="prod_tushare",
         ...     key="token",
-        ...     vault="my_vault",
-        ...     store="my_store",
         ... )
 
     """
@@ -51,7 +51,8 @@ class SourceFactory:
     ) -> type[BaseSource]:
         _target: str | None = cls._registry.get(provider)
         if not _target:
-            raise ValueError(f"No source registered for provider '{provider}'")
+            _msg: str = f"No source registered for provider '{provider}'"
+            raise ValueError(_msg)
 
         # Dynamically import the module and callable class
         _module_path, _klass_name = _target.split(":")
@@ -60,15 +61,25 @@ class SourceFactory:
 
         # Ensure imported class is a subclass of BaseSource
         if not isinstance(_klass, type):
-            raise TypeError(f"Expecting class, got {_klass!r}.")
+            _msg: str = f"Expecting class, got {_klass!r}."
+            raise TypeError(_msg)
         if not issubclass(_klass, BaseSource):
-            raise TypeError(f"Expecting subclass of BaseSource, got {_klass!r}.")
+            _msg: str = f"Expecting subclass of BaseSource, got {_klass!r}."
+            raise TypeError(_msg)
         return _klass
 
     @classmethod
     def load(
         cls,
         setting: UnionSourceSetting,
+        log_stream: LogStream | None = None,
+        storage: Storage | None = None,
+        owner: str | None = None,
     ) -> BaseSource:
         _klass: type[BaseSource] = cls.get(setting.provider)
-        return _klass.from_setting(setting)
+        return _klass.from_setting(
+            setting=setting,
+            log_stream=log_stream,
+            storage=storage,
+            owner=owner,
+        )

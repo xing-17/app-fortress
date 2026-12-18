@@ -5,8 +5,8 @@ Read-only access to the data assets of one or more Fortress nodes.
 
 Datasets are named "<source>.<dataset>" and are tables in SQL under that exact name.
 Typical flow: list_datasets -> get_schema -> query. Use get_quality to check completeness before
-trusting a dataset. Use list_runs to see whether the last runs of a dataset completed or failed,
-and get_dataset_run to read one of them by id.
+trusting a dataset. Use list_runs to see whether the last runs of a dataset succeeded or failed,
+and get_dataset_run to read one of them by id, with the events it recorded.
 Use list_nodes to see which nodes exist and which of them are reachable.
 Use list_logs to read the latest log events of a source when a dataset misbehaves.
 Use list_machine_snapshots to see how loaded the machine of a node was (cpu, memory, disk, network).
@@ -40,7 +40,10 @@ writing SQL. The partition keys are also columns in SQL and are
 always VARCHAR: CAST them when you need numbers or dates, e.g. CAST(date AS DATE).
 The schema may differ between partitions: each entry of `definitions` is one schema with the
 number of partitions that carry it and the range (min, max as strings) of each partition key.
-Columns missing in a partition read as NULL in `query`.
+Columns missing in a partition read as NULL in `query`. Every row also has `_frts_run_id` (the run
+that fetched it) and `_frts_run_datetime`: a dataset that is overwritten per partition keeps only
+the newest run of a partition, filter on the largest `_frts_run_id` of the partition while an
+overwrite may still be in progress.
 """
 
 _GET_QUALITY_DOC = """\
@@ -48,28 +51,30 @@ Show data quality of a dataset per partition file: row count, rows without NULL,
 and the columns that contain NULLs or hold a single value.
 
 `dataset` is "<source>.<dataset>". The node that holds it is found automatically; pass `node` only
-when the same dataset exists on several nodes. Only the `limit` most recently modified files are
-returned. A file with `"checked": false` has no quality record.
+when the same dataset exists on several nodes. Only the `limit` most recently written files are
+returned. A file with `"checked": false` has no health record.
 """
 
 _LIST_RUNS_DOC = """\
 Show the run records of a dataset, newest first: when each run started and finished, how long it
-took, its status (started, completed, failed), the parameters it was called with, the rows and
-columns it wrote and, for a failed run, the error.
+took, its status (running, success, failed), who ran it (`owner`) and how it wrote (`mode`), the
+number of files (`assetfile_count`) and rows (`height`) it wrote and, for a failed run, the error.
 
 `dataset` is "<source>.<dataset>". The node that holds it is found automatically; pass `node` only
 when the same dataset exists on several nodes. Pass `status` to keep only one status, `limit` to
-cap the number of runs (default 20, at most 100). A run that stays `started` for long may have
-died without recording its end. The node keeps only its latest runs per dataset.
+cap the number of runs (default 20, at most 100). A run that stays `running` for long may have
+died without recording its end.
 """
 
 _GET_RUN_DOC = """\
 Show one run record of a dataset by `id` (from `list_runs`): status
-(started, completed, failed), start and finish time, duration, parameters, rows and columns
-written and, for a failed run, the error.
+(running, success, failed), owner, mode, start and finish time, duration, files and rows
+written and, for a failed run, the error. `events` lists what the run found worth noting
+(for example columns that are null in every row, duplicated rows), each with its partition,
+time, level, code and message.
 
 `dataset` is "<source>.<dataset>". The node that holds it is found automatically; pass `node` only
-when the same dataset exists on several nodes. A run that stays `started` for long may have died
+when the same dataset exists on several nodes. A run that stays `running` for long may have died
 without recording its end.
 """
 

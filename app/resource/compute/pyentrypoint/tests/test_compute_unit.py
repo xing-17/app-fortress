@@ -12,7 +12,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from app.internal.constant.computeruntime import ComputeRuntime
 from app.internal.constant.computestatus import ComputeStatus
@@ -22,9 +21,7 @@ from app.resource.compute._common._run import ComputeRun
 from app.resource.compute.pyentrypoint import compute as compute_module
 from app.resource.compute.pyentrypoint import runner
 from app.resource.compute.pyentrypoint.compute import PyEntrypointCompute, _Process
-from app.resource.store.file.store import FileStore
 from app.setting._compute import PyEntrypointComputeSetting
-from app.setting._store import FileStoreSetting
 
 _ENTRIES: Path = Path(__file__).parent / "_entries"
 _WAIT_SECONDS: float = 60.0
@@ -36,11 +33,10 @@ def _make(
     name: str = "demo",
     **kwargs: Any,
 ) -> PyEntrypointCompute:
-    _store = FileStore(name="s", path=str(tmp_path / "store"))
-    return PyEntrypointCompute(name=name, entrypoint=entrypoint, store=_store, **kwargs)
+    return PyEntrypointCompute(name=name, entrypoint=entrypoint, **kwargs)
 
 
-def _wait(compute: PyEntrypointCompute, run: ComputeRun | str) -> ComputeRun:
+def _wait(compute: PyEntrypointCompute, run: ComputeRun) -> ComputeRun:
     _deadline: float = time.monotonic() + _WAIT_SECONDS
     while True:
         _run: ComputeRun = compute.refresh(run)
@@ -79,29 +75,15 @@ class TestConstruction:
         assert isinstance(_make(tmp_path), BaseCompute)
 
     def test_entrypoint_is_required(self, tmp_path):
-        with pytest.raises(ValidationError):
-            PyEntrypointCompute(name="demo", store=FileStore(name="s", path=str(tmp_path)))  # type: ignore[call-arg]
+        with pytest.raises(TypeError):
+            PyEntrypointCompute(name="demo")  # type: ignore[call-arg]
 
     def test_invalid_name_is_rejected(self, tmp_path):
-        with pytest.raises(ValidationError):
+        with pytest.raises(ValueError):
             _make(tmp_path, name="bad-name")
-
-    def test_frn(self, tmp_path):
-        _frn: str = _make(tmp_path, name="local_fetch").frn
-        assert "platform=local" in _frn
-        assert "runtime=pyentrypoint" in _frn
-        assert "name=local_fetch" in _frn
 
     def test_construction_does_not_import_or_validate_the_entrypoint(self, tmp_path):
         assert _make(tmp_path, entrypoint="no_such_module_xyz:nope").entrypoint == "no_such_module_xyz:nope"
-
-    def test_from_setting_defaults_max_run_records(self, tmp_path):
-        _setting = PyEntrypointComputeSetting(
-            name="c",
-            entrypoint="fx_entries:echo",
-            store=FileStoreSetting(name="s", path=str(tmp_path / "store")),
-        )
-        assert PyEntrypointCompute.from_setting(_setting).max_run_records == 200
 
     def test_new_instance_has_no_processes(self, tmp_path):
         assert _make(tmp_path)._processes == {}
@@ -117,16 +99,11 @@ class TestConstruction:
             name="from_setting",
             entrypoint="fx_entries:echo",
             description="desc",
-            tags={"team": "data"},
-            max_run_records=5,
-            store=FileStoreSetting(name="s", path=str(tmp_path / "store")),
         )
         _compute = PyEntrypointCompute.from_setting(_setting)
-        assert _compute.max_run_records == 5
         assert _compute.name == "from_setting"
         assert _compute.entrypoint == "fx_entries:echo"
         assert _compute.description == "desc"
-        assert _compute.tags["team"] == "data"
         assert _compute.execute({"a": 1}).status == ComputeStatus.COMPLETED
 
 
@@ -137,7 +114,7 @@ class TestExecute:
         assert _run.status == ComputeStatus.COMPLETED
         assert _run.result == {"echo": {"a": 1}}
         assert _run.payload == {"a": 1}
-        assert _c.lookup(_run.id).result == {"echo": {"a": 1}}
+        assert _run.result == {"echo": {"a": 1}}
 
     def test_none_payload_is_an_empty_dict(self, tmp_path):
         assert _make(tmp_path).execute().result == {"echo": {}}
@@ -158,7 +135,7 @@ class TestExecute:
         _run = _c.execute()
         assert _run.status == ComputeStatus.FAILED
         assert _run.error == "ValueError: bad input"
-        assert _c.lookup(_run.id).status == ComputeStatus.FAILED
+        assert _run.status == ComputeStatus.FAILED
 
     def test_entrypoint_exception_raised_on_request(self, tmp_path):
         with pytest.raises(ValueError, match="bad input"):
@@ -183,17 +160,15 @@ class TestExecute:
         assert _run.error.startswith(f"{error_type}:")
 
     @pytest.mark.parametrize("payload", [["x"], "x", 1])
-    def test_non_dict_payload_is_rejected_before_a_run_is_recorded(self, tmp_path, payload):
+    def test_non_dict_payload_is_rejected(self, tmp_path, payload):
         _c = _make(tmp_path)
         with pytest.raises(ValueError):
             _c.execute(payload)
-        assert _c.list_runs() == []
 
-    def test_non_serializable_payload_is_rejected_before_a_run_is_recorded(self, tmp_path):
+    def test_non_serializable_payload_is_rejected(self, tmp_path):
         _c = _make(tmp_path)
         with pytest.raises(ValueError):
             _c.execute({"x": object()})
-        assert _c.list_runs() == []
 
     def test_caller_payload_is_not_mutated_by_the_run(self, tmp_path):
         _payload: dict[str, Any] = {"a": [1]}
@@ -203,10 +178,10 @@ class TestExecute:
 
 
 class TestSubmit:
-    def test_run_is_started_and_persisted_with_the_pid(self, tmp_path):
+    def test_run_is_started_with_the_pid(self, tmp_path):
         _c = _make(tmp_path, entrypoint="fx_entries:wait_gate")
         _run, _gate = _submit_gated(_c, tmp_path)
-        _stored = _c.lookup(_run.id)
+        _stored = _run
         assert _run.status == ComputeStatus.STARTED
         assert _run.external_id.isdigit()
         assert _stored.status == ComputeStatus.STARTED
@@ -220,8 +195,8 @@ class TestSubmit:
         _done = _wait(_c, _run)
         assert _done.status == ComputeStatus.COMPLETED
         assert _done.result == {"echo": {"a": 1}}
-        assert _c.lookup(_run.id).result == {"echo": {"a": 1}}
-        assert _c.lookup(_run.id).finished_at is not None
+        assert _run.result == {"echo": {"a": 1}}
+        assert _run.finished_at is not None
 
     def test_none_payload_is_an_empty_dict(self, tmp_path):
         _c = _make(tmp_path)
@@ -289,18 +264,16 @@ class TestSubmit:
         _wait(_c, _c.submit(_payload))
         assert _payload == {"a": [1]}
 
-    def test_non_dict_payload_is_rejected_before_a_run_is_recorded(self, tmp_path, workdirs):
+    def test_non_dict_payload_is_rejected(self, tmp_path, workdirs):
         _c = _make(tmp_path)
         with pytest.raises(ValueError):
             _c.submit(["x"])  # type: ignore[arg-type]
-        assert _c.list_runs() == []
         assert workdirs() == []
 
-    def test_non_serializable_payload_is_rejected_before_a_run_is_recorded(self, tmp_path, workdirs):
+    def test_non_serializable_payload_is_rejected(self, tmp_path, workdirs):
         _c = _make(tmp_path)
         with pytest.raises(ValueError):
             _c.submit({"x": object()})
-        assert _c.list_runs() == []
         assert workdirs() == []
 
     @pytest.mark.parametrize(
@@ -320,7 +293,7 @@ class TestSubmit:
         assert _run.status == ComputeStatus.FAILED
         assert _run.error.startswith(f"{error_type.__name__}:")
         assert _run.external_id is None
-        assert _c.lookup(_run.id).status == ComputeStatus.FAILED
+        assert _run.status == ComputeStatus.FAILED
         assert _c._processes == {}
         assert compute_module._live_processes == set()
         assert workdirs() == []
@@ -350,7 +323,6 @@ class TestSubmit:
         assert len({_r.external_id for _r in _runs}) == 3
         for _n, _r in enumerate(_runs):
             assert _wait(_c, _r).result == {"echo": {"n": _n}}
-        assert len(_c.list_runs()) == 3
 
 
 class TestFailureOutcomes:
@@ -360,7 +332,7 @@ class TestFailureOutcomes:
         assert _done.status == ComputeStatus.FAILED
         assert _done.error.startswith("ValueError: bad input")
         assert "Traceback" in _done.error
-        assert _c.lookup(_done.id).status == ComputeStatus.FAILED
+        assert _done.status == ComputeStatus.FAILED
 
     def test_system_exit_is_a_failure(self, tmp_path):
         _c = _make(tmp_path, entrypoint="fx_entries:exit_system")
@@ -418,22 +390,21 @@ class TestRefresh:
         _run, _gate = _submit_gated(_c, tmp_path)
         for _ in range(3):
             assert _c.refresh(_run).status == ComputeStatus.STARTED
-            assert _c.refresh(_run.id).status == ComputeStatus.STARTED
-        assert _c.lookup(_run.id).status == ComputeStatus.STARTED
+        assert _run.status == ComputeStatus.STARTED
         _open(_gate)
         assert _wait(_c, _run).status == ComputeStatus.COMPLETED
 
-    def test_refresh_by_id_and_by_object(self, tmp_path):
+    def test_refresh_two_runs_independently(self, tmp_path):
         _c = _make(tmp_path)
-        _by_id = _wait(_c, _c.submit({"n": 1}).id)
-        _by_obj = _wait(_c, _c.submit({"n": 2}))
-        assert _by_id.result == {"echo": {"n": 1}}
-        assert _by_obj.result == {"echo": {"n": 2}}
+        _first = _wait(_c, _c.submit({"n": 1}))
+        _second = _wait(_c, _c.submit({"n": 2}))
+        assert _first.result == {"echo": {"n": 1}}
+        assert _second.result == {"echo": {"n": 2}}
 
     def test_finished_run_is_returned_unchanged(self, tmp_path):
         _c = _make(tmp_path)
         _done = _wait(_c, _c.submit({"a": 1}))
-        _again = _c.refresh(_done.id)
+        _again = _c.refresh(_done)
         assert _again.status == ComputeStatus.COMPLETED
         assert _again.finished_at == _done.finished_at
         assert _again.result == _done.result
@@ -457,41 +428,27 @@ class TestRefresh:
         assert _c._processes == {}
         assert compute_module._live_processes == set()
 
-    def test_unknown_run_id_raises(self, tmp_path):
-        with pytest.raises(ValueError, match="not found"):
-            _make(tmp_path).refresh("run_missing")
-
     def test_invalid_run_type_raises(self, tmp_path):
         with pytest.raises(ValueError):
             _make(tmp_path).refresh(123)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            _make(tmp_path).refresh("run_id")  # type: ignore[arg-type]
 
     def test_run_from_another_instance_is_failed_as_not_found(self, tmp_path):
         _a = _make(tmp_path, entrypoint="fx_entries:wait_gate")
         _run, _gate = _submit_gated(_a, tmp_path)
         _b = _make(tmp_path, entrypoint="fx_entries:wait_gate")
-        _refreshed = _b.refresh(_run.id)
+        _refreshed = _b.refresh(_run.clone())
         assert _refreshed.status == ComputeStatus.FAILED
         assert _refreshed.error == "Process not found"
-        assert _b.lookup(_run.id).status == ComputeStatus.FAILED
+        assert _run.status == ComputeStatus.STARTED
         _open(_gate)
+        assert _wait(_a, _run).status == ComputeStatus.COMPLETED
 
     def test_run_without_external_id_is_failed_as_not_found(self, tmp_path):
         _c = _make(tmp_path)
         _run = ComputeRun(compute="demo", runtime=ComputeRuntime.PYENTRYPOINT)
-        _c._write_run(_run)
-        assert _c.refresh(_run.id).error == "Process not found"
-
-    def test_stale_run_object_does_not_overwrite_a_finished_run(self, tmp_path):
-        _c = _make(tmp_path, entrypoint="fx_entries:wait_gate")
-        _run, _gate = _submit_gated(_c, tmp_path)
-        _stale = _c.lookup(_run.id)
-        _open(_gate)
-        _process_of(_c, _run).process.wait(timeout=_WAIT_SECONDS)
-        assert _c.refresh(_run.id).status == ComputeStatus.COMPLETED
-        _refreshed = _c.refresh(_stale)
-        assert _refreshed.status == ComputeStatus.COMPLETED
-        assert _c.lookup(_run.id).status == ComputeStatus.COMPLETED
-        assert _c.lookup(_run.id).result == {"gate": "opened", "n": None}
+        assert _c.refresh(_run).error == "Process not found"
 
 
 class TestConcurrency:
@@ -502,7 +459,7 @@ class TestConcurrency:
             _run, _gate = _submit_gated(_c, tmp_path, name=f"gate{_round}")
             _open(_gate)
             _process_of(_c, _run).process.wait(timeout=_WAIT_SECONDS)
-            _stale = [_c.lookup(_run.id) for _ in range(_threads)]
+            _stale = [_run for _ in range(_threads)]
             _barrier = threading.Barrier(_threads)
 
             def _refresh(run: ComputeRun) -> ComputeRun:
@@ -512,25 +469,8 @@ class TestConcurrency:
             with ThreadPoolExecutor(_threads) as _pool:
                 _results = list(_pool.map(_refresh, _stale))
             assert [_r.status for _r in _results] == [ComputeStatus.COMPLETED] * _threads
-            assert _c.lookup(_run.id).status == ComputeStatus.COMPLETED
-            assert _c.lookup(_run.id).error is None
-
-    def test_concurrent_refresh_by_id_of_one_finished_run_is_consistent(self, tmp_path):
-        _c = _make(tmp_path, entrypoint="fx_entries:wait_gate")
-        _threads: int = 8
-        _run, _gate = _submit_gated(_c, tmp_path)
-        _open(_gate)
-        _process_of(_c, _run).process.wait(timeout=_WAIT_SECONDS)
-        _barrier = threading.Barrier(_threads)
-
-        def _refresh(_: int) -> ComputeRun:
-            _barrier.wait()
-            return _c.refresh(_run.id)
-
-        with ThreadPoolExecutor(_threads) as _pool:
-            _results = list(_pool.map(_refresh, range(_threads)))
-        assert all(_r.status == ComputeStatus.COMPLETED for _r in _results)
-        assert _c.lookup(_run.id).status == ComputeStatus.COMPLETED
+            assert _run.status == ComputeStatus.COMPLETED
+            assert _run.error is None
 
     def test_concurrent_submits(self, tmp_path):
         _c = _make(tmp_path)
@@ -552,15 +492,13 @@ class TestConcurrency:
             _done = list(_pool.map(lambda _r: _wait(_c, _r), _runs))
         assert [_d.result["echo"]["n"] for _d in _done] == list(range(_count))
 
-    def test_two_computes_sharing_a_store_keep_their_own_processes(self, tmp_path):
+    def test_two_computes_keep_their_own_processes(self, tmp_path):
         _a = _make(tmp_path, name="a")
         _b = _make(tmp_path, name="b")
         _ra = _a.submit({"who": "a"})
         _rb = _b.submit({"who": "b"})
         assert _wait(_a, _ra).result == {"echo": {"who": "a"}}
         assert _wait(_b, _rb).result == {"echo": {"who": "b"}}
-        assert [_r.id for _r in _a.list_runs()] == [_ra.id]
-        assert [_r.id for _r in _b.list_runs()] == [_rb.id]
 
 
 class TestTermination:

@@ -5,7 +5,7 @@ from enum import StrEnum
 
 class AWSIdentityType(StrEnum):
     """
-    AWS identity type enumeration
+    AWS identity type enumeration.
 
     Values:
     ----------
