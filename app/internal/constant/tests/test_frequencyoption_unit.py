@@ -32,8 +32,11 @@ class TestFrequencyOptionValues:
     def test_year_value(self):
         assert FrequencyOption.YEAR == "YEAR"
 
+    def test_na_value(self):
+        assert FrequencyOption.NA == "NA"
+
     def test_members_count(self):
-        assert len(FrequencyOption) == 8
+        assert len(FrequencyOption) == 9
 
 
 class TestFrequencyOptionBehaviour:

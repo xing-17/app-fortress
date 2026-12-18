@@ -17,6 +17,7 @@ class FrequencyOption(StrEnum):
         MONTH: str = "MONTH" per-month frequency
         QUARTER: str = "QUARTER" per-quarter frequency
         YEAR: str = "YEAR" per-year frequency
+        NA: str = "NA" irregular, no fixed frequency
 
     """
 
@@ -28,3 +29,4 @@ class FrequencyOption(StrEnum):
     MONTH = "MONTH"
     QUARTER = "QUARTER"
     YEAR = "YEAR"
+    NA = "NA"
