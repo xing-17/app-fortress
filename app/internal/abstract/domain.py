@@ -9,7 +9,15 @@ from datetime import date, datetime
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, Self, Union, get_args, get_origin, get_type_hints
+from typing import (
+    Any,
+    Literal,
+    Self,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 SECRET_MASK: str = "**********"
 
@@ -18,7 +26,11 @@ def secret_field(**kwargs: Any) -> Any:
     # A field hidden from repr and masked in export
     metadata: dict = dict(kwargs.pop("metadata", None) or {})
     metadata["secret"] = True
-    return dataclasses.field(repr=False, metadata=metadata, **kwargs)
+    return dataclasses.field(
+        repr=False,
+        metadata=metadata,
+        **kwargs,
+    )
 
 
 @lru_cache(maxsize=None)
@@ -30,7 +42,10 @@ def _hints(cls: type) -> dict[str, Any]:
         return {}
 
 
-def _coerce(tp: Any, value: Any) -> Any:
+def _coerce(
+    tp: Any,
+    value: Any,
+) -> Any:
     # Build a typed value from its plain form: nested domain, enum, datetime, path
     if value is None:
         return None
@@ -77,7 +92,10 @@ def _export(value: Any) -> Any:
     if isinstance(value, IAbstractDomain):
         return value.export()
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {f.name: _export(getattr(value, f.name)) for f in dataclasses.fields(value)}
+        _res: dict[str, Any] = {}
+        for f in dataclasses.fields(value):
+            _res[f.name] = _export(getattr(value, f.name))
+        return _res
     if isinstance(value, Enum):
         return _export(value.value)
     if isinstance(value, (datetime, date)):
@@ -127,7 +145,8 @@ class IAbstractDomain:
         if isinstance(value, cls):
             return value
         if not isinstance(value, dict):
-            raise TypeError(f"{cls.__name__}.from_dict expects a dict, got {type(value).__name__}")
+            _msg: str = f"{cls.__name__}.from_dict expects a dict, got {type(value).__name__}"
+            raise TypeError(_msg)
 
         _hints_map = _hints(cls)
         _kwargs: dict[str, Any] = {}
