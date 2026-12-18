@@ -9,40 +9,6 @@ from app.internal.constant.computestatus import ComputeStatus
 from app.protocol.run.run import Run
 from app.protocol.run.run_status import RunStatus
 from app.resource.compute.pyentrypoint.compute import PyEntrypointCompute
-from app.resource.source.nswvg.tests.conftest import dat, make_item, modern_b
-
-
-@pytest.fixture(autouse=True)
-def _fresh_vault_cache():
-    run_dataset._load_vault.cache_clear()
-    yield
-    run_dataset._load_vault.cache_clear()
-
-
-@pytest.fixture
-def system_yaml(tmp_path, monkeypatch):
-    _path = tmp_path / "system.yaml"
-    _path.write_text(
-        yaml.safe_dump(
-            {
-                "node": "node1",
-                "vaults": [
-                    {
-                        "name": "main",
-                        "filesystem": "local",
-                        "path": str(tmp_path / "lake"),
-                        "sources": [
-                            {"name": "nsw", "provider": "nswvg", "provision_path": str(tmp_path / "provision")}
-                        ],
-                    }
-                ],
-            }
-        )
-    )
-    make_item(tmp_path / "provision" / "psi_week", "20260105", {"a.DAT": dat(modern_b())})
-    monkeypatch.setenv(SYSTEM_SETTING_ENV, str(_path))
-    return _path
-
 
 _PAYLOAD = {"vault": "main", "source": "nsw", "dataset": "psi_week"}
 
@@ -71,6 +37,26 @@ class TestHandler:
     def test_unknown_vault_fails(self, system_yaml):
         with pytest.raises(ValueError, match="Vault 'x' not found"):
             handler({**_PAYLOAD, "vault": "x"})
+
+    def test_the_system_comes_from_the_payload_without_the_env(self, system_yaml, monkeypatch):
+        _system = yaml.safe_load(system_yaml.read_text())
+        monkeypatch.delenv(SYSTEM_SETTING_ENV)
+        assert handler({**_PAYLOAD, "system": _system})["status"] == "success"
+        handler({**_PAYLOAD, "system": _system})
+        assert run_dataset._load_inline_vault.cache_info().misses == 1
+
+    def test_the_env_wins_over_the_payload(self, system_yaml):
+        assert handler({**_PAYLOAD, "system": {}})["status"] == "success"
+
+    def test_no_system_setting_fails(self, system_yaml, monkeypatch):
+        monkeypatch.delenv(SYSTEM_SETTING_ENV)
+        with pytest.raises(ValueError, match="no system setting"):
+            handler(_PAYLOAD)
+
+    def test_the_payload_system_must_be_an_object(self, system_yaml, monkeypatch):
+        monkeypatch.delenv(SYSTEM_SETTING_ENV)
+        with pytest.raises(ValueError, match="must be an object"):
+            handler({**_PAYLOAD, "system": "x.yaml"})
 
 
 class TestOwner:
