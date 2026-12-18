@@ -28,8 +28,7 @@ class GlueCompute(BaseCompute):
     """
     AWS Glue compute, starts a deployed job with StartJobRun and follows it with GetJobRun.
 
-    The job script is `app/entrypoint/glue_job.py`, it receives the payload as the JSON job argument `--payload`
-    and runs the action named in the payload (`run_dataset` by default, or `compact_dataset`).
+    The job script is written by the job owner, the payload is passed as the JSON job argument `--payload`.
     The library wheel and its extras are supplied by the job (`--additional-python-modules` or `--extra-py-files`).
     Glue returns no value, so the result of a completed run is the job run id, its state and its execution seconds,
     what the job did is in the run records of the vault.
@@ -145,8 +144,16 @@ class GlueCompute(BaseCompute):
         self,
         payload: dict[str, Any],
     ) -> str:
-        _arguments: dict[str, str] = {PAYLOAD_ARGUMENT: json.dumps(payload, ensure_ascii=False)}
-        return self.client.start_job_run(self.job_name, _arguments)
+        _arguments: dict[str, str] = {
+            PAYLOAD_ARGUMENT: json.dumps(
+                payload,
+                ensure_ascii=False,
+            ),
+        }
+        return self.client.start_job_run(
+            job_name=self.job_name,
+            arguments=_arguments,
+        )
 
     def _execute(
         self,
@@ -155,7 +162,7 @@ class GlueCompute(BaseCompute):
         _run_id: str = self._submit(payload)
         _deadline: float = time.monotonic() + self.timeout_seconds
         while True:
-            _info: dict[str, Any] = self.client.get_job_run(self.job_name, _run_id)
+            _info: dict[str, Any] = self.client.get_job_run(job_name=self.job_name, run_id=_run_id)
             _state: str = _info["state"]
             if _state == _SUCCEEDED:
                 return self._result(_info)
