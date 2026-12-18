@@ -196,7 +196,8 @@ class AWSIdentity(BaseIdentity):
             return "*" * (len(value) - 4) + value[-4:]
 
     def sha256(self) -> str:
-        # describe() masks secrets and can not be a fingerprint, keys sharing the last 4 chars would collide
+        # describe() masks secrets and can not be a fingerprint, 
+        # keys sharing the last 4 chars would collide
         _encoded: bytes = json.dumps(
             self.export(),
             ensure_ascii=False,
