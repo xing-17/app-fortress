@@ -128,6 +128,11 @@
     });
   });
 
+  // The log page opens on its newest line
+  document.querySelectorAll(".term.tall").forEach((term) => {
+    term.scrollTop = term.scrollHeight;
+  });
+
   // Axis labels are placed here, the page's CSP blocks inline style attributes
   document.querySelectorAll(".yaxis [data-top]").forEach((el) => {
     el.style.top = el.dataset.top + "%";

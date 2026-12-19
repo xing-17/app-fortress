@@ -52,6 +52,22 @@ def _run_to_success(writer, run, df=None, owner="node-1", mode=WriteMode.APPEND)
     return writer.finish_run(run, healths)
 
 
+class TestCountDuplicateRows:
+    @pytest.mark.parametrize(
+        ("frame", "expected"),
+        [
+            (pl.DataFrame({"a": [1]}), 0),
+            (pl.DataFrame({"a": [1, 2, 3]}), 0),
+            (pl.DataFrame({"a": [1, 1, 2]}), 2),
+            (pl.DataFrame({"a": [1, 1, 1], "b": ["x", "x", "x"]}), 3),
+            (pl.DataFrame({"a": [1, 1, 2], "b": ["x", "y", "x"]}), 0),
+            (pl.DataFrame({"a": [None, None, 1]}), 2),
+        ],
+    )
+    def test_counts_rows_that_have_a_twin(self, frame, expected):
+        assert AssetWrite._count_duplicate_rows(frame) == expected == int(frame.is_duplicated().sum())
+
+
 class TestStart:
     def test_records_a_running_run(self, writer, reader):
         before = datetime.now(timezone.utc)

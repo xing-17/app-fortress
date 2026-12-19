@@ -37,6 +37,7 @@ _PROBE_TIMEOUT_SECONDS = 6.0
 _MACHINE_HOURS = 1.0
 _RUN_LIMIT = 30
 _LOG_LIMIT = 200
+_NODE_LOG_LIMIT = 500
 _MAX_LISTED = 300
 _MAX_SQL_CHARS = 100_000
 _MAX_QUERY_BODY_BYTES = 65_536
@@ -130,6 +131,7 @@ class WebPages:
             Route("/", self.home, methods=["GET"]),
             Route("/n/{node}", self.node_page, methods=["GET"]),
             Route("/n/{node}/machine", self.machine_page, methods=["GET"]),
+            Route("/n/{node}/logs", self.logs_page, methods=["GET"]),
             Route("/n/{node}/s/{source}/logs", self.source_logs, methods=["GET"]),
             Route(_dataset, self.dataset_page, methods=["GET"]),
             Route(f"{_dataset}/runs", self.submit_run, methods=["POST"]),
@@ -387,6 +389,39 @@ class WebPages:
             view=_view,
             hours=_hours,
             ranges=machine.HOURS,
+            notes=_notes,
+            refresh=30,
+        )
+
+    def logs_page(self, request: Request) -> Response:
+        _node: str = request.path_params["node"]
+        _client: NodeClient = self._client(_node)
+        _health: dict[str, Any] = _client.health()
+        _running: bool = bool(_health.get("is_running"))
+
+        _notes: list[str] = []
+        _events: list[dict[str, Any]] = []
+        if _running:
+            try:
+                _newest_first: list[dict[str, Any]] = _client.list_node_logs(limit=_NODE_LOG_LIMIT)
+            except Exception as e:
+                _notes.append(_describe(e))
+            else:
+                # A terminal reads oldest first
+                for _e in reversed(_newest_first):
+                    _events.append({**_e, "created_at": shape.local_iso_text(_e.get("created_at"), self._zone)})
+
+        return self._render(
+            request,
+            "logs.html",
+            page="logs",
+            node=_node,
+            nav=self._nav(_client) if _running else [],
+            endpoint=self._nodes[_node].endpoint,
+            health=_health,
+            running=_running,
+            events=_events,
+            limit=_NODE_LOG_LIMIT,
             notes=_notes,
             refresh=30,
         )

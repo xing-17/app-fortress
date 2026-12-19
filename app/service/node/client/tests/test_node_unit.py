@@ -65,6 +65,17 @@ class TestContract:
         with pytest.raises(NodeBadRequestError):
             client.list_logs("src", limit=0)
 
+    def test_list_node_logs(self, client, log):
+        log.read.return_value = [{"msg": "second"}, {"msg": "first"}]
+        assert [e["msg"] for e in client.list_node_logs()] == ["second", "first"]
+        log.read.assert_called_with(limit=None)
+        client.list_node_logs(limit=1)
+        log.read.assert_called_with(limit=1)
+
+    def test_list_node_logs_rejects_non_positive_limit(self, client):
+        with pytest.raises(NodeBadRequestError):
+            client.list_node_logs(limit=0)
+
     def test_list_datasets_of_all_and_one_source(self, client):
         assert sorted(d["dataset"] for d in client.list_datasets()) == ["src.alpha", "src.beta"]
         assert sorted(d["name"] for d in client.list_datasets("src")) == ["alpha", "beta"]

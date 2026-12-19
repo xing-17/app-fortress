@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import io
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, ClassVar
 
 import polars as pl
@@ -50,6 +51,9 @@ class ABSDataset(BaseDataset):
             Dataflow version, e.g. "2.0.0", default is None (the latest version)
         key (str):
             SDMX series key, default is "all"
+        low_memory (bool):
+            Read every column but `OBS_VALUE` as Categorical instead of String, for a dataflow too big to hold as
+            strings (millions of rows); the stored dtypes follow, default is False
         base_url (str):
             ABS SDMX REST API root
         jitter (Jitter):
@@ -125,6 +129,7 @@ class ABSDataset(BaseDataset):
         ),
     ]
     key: ClassVar[str] = "all"
+    low_memory: ClassVar[bool] = False
     base_url: ClassVar[str] = "https://data.api.abs.gov.au/rest"
     jitter: ClassVar[Jitter] = Jitter(
         min_seconds=0.5,
@@ -172,6 +177,7 @@ class ABSDataset(BaseDataset):
                 "GET",
                 self._data_url(),
                 params=params,
+                stream=True,
                 timeout=self.timeout_seconds,
             )
         except requests.HTTPError as e:
@@ -184,15 +190,32 @@ class ABSDataset(BaseDataset):
             if not _is_none and _is_404 and _is_no_rec:
                 return pl.DataFrame()
             raise
-        if not _response.content.strip():
-            return pl.DataFrame()
 
+        # The body goes to disk, a big dataflow is over a gigabyte and must not sit in memory as bytes
+        with tempfile.TemporaryDirectory() as _dir:
+            _path: Path = Path(_dir) / "data.csv"
+            try:
+                with _path.open("wb") as _file:
+                    for _chunk in _response.iter_content(chunk_size=1024 * 1024):
+                        _file.write(_chunk)
+            finally:
+                _response.close()
+            if _path.stat().st_size <= 4096 and not _path.read_bytes().strip():
+                return pl.DataFrame()
+            return self._read_csv(_path)
+
+    def _read_csv(
+        self,
+        path: Path,
+    ) -> pl.DataFrame:
         # Everything is read as string
         # `transform` owns the typing
-        return pl.read_csv(
-            io.BytesIO(_response.content),
-            infer_schema=False,
-        )
+        if not self.low_memory:
+            return pl.read_csv(path, infer_schema=False)
+
+        _columns: list[str] = pl.read_csv(path, n_rows=1, infer_schema=False).columns
+        _schema: dict[str, Any] = {_c: pl.String if _c == "OBS_VALUE" else pl.Categorical for _c in _columns}
+        return pl.read_csv(path, schema_overrides=_schema, low_memory=True)
 
     def _fetch(
         self,

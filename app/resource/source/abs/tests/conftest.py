@@ -29,6 +29,7 @@ def make_response(
     )
     _resp.url = url
     _resp._content = body.encode("utf-8")
+    _resp._content_consumed = True
     return _resp
 
 

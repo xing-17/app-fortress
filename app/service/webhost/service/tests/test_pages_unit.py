@@ -127,6 +127,36 @@ class TestNode:
         assert web.get("/n/centre/s/src/logs?limit=x", headers=JSON).status_code == 400
 
 
+class TestLogsPage:
+    _EVENT = {"level": "WARNING", "created_at": "2026-01-01T00:00:00+0000", "msg": "recovered 1 run", "metadata": {}}
+
+    def test_shows_the_events_oldest_first(self, web, fake):
+        fake.node_logs = [{**self._EVENT, "msg": "newer"}, {**self._EVENT, "msg": "older"}]
+        _text = web.get("/n/centre/logs", headers=HTML).text
+        assert _text.index("older") < _text.index("newer")
+        assert "lv-WARNING" in _text
+
+    def test_asks_for_a_bounded_number_of_events(self, web, fake):
+        web.get("/n/centre/logs", headers=HTML)
+        assert ("list_node_logs", (500,)) in fake.calls
+
+    def test_no_events_is_said(self, web):
+        assert "no log events" in web.get("/n/centre/logs", headers=HTML).text
+
+    def test_a_node_that_cannot_list_logs_shows_why(self, web, fake):
+        fake.list_node_logs = lambda limit=None: (_ for _ in ()).throw(NodeUnavailableError("lost"))
+        _res = web.get("/n/centre/logs", headers=HTML)
+        assert _res.status_code == 200
+        assert "lost" in _res.text
+
+    def test_is_marked_and_linked_in_the_sidebar(self, web):
+        _text = web.get("/n/centre/logs", headers=HTML).text
+        assert 'class="item on" href="/n/centre/logs"' in _text
+
+    def test_node_down_is_a_502_page(self, web):
+        assert web.get("/n/ghost/logs", headers=HTML).status_code == 502
+
+
 class TestDisplayTimezone:
     @pytest.fixture
     def sydney(self, log, fake):

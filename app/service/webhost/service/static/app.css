@@ -255,6 +255,7 @@ details[open] summary { color: var(--text); }
 .term .lv-WARNING { color: #ffb24d; }
 .term .lv-ERROR, .term .lv-CRITICAL { color: var(--red); }
 .term .lv-DEBUG { color: #2b9c5c; }
+.term.tall { max-height: 72vh; }
 .term .ts { color: #2b9c5c; }
 .term::after { content: "▍"; animation: blink 1.1s steps(2, start) infinite; }
 @keyframes blink { to { visibility: hidden; } }

@@ -35,6 +35,7 @@ class FakeNodeClient(NodeClient):
         self.node_health: dict[str, Any] = {"state": "running", "is_running": True}
         self.snapshots: list[dict[str, Any]] = []
         self.logs: list[dict[str, Any]] = []
+        self.node_logs: list[dict[str, Any]] = []
 
     def _call(self, name: str, *args: Any) -> None:
         self.calls.append((name, args))
@@ -57,6 +58,10 @@ class FakeNodeClient(NodeClient):
         if not any(s["name"] == source for s in self.sources):
             raise NodeSourceNotFoundError(f"Source '{source}' not found on this node")
         return list(self.logs)
+
+    def list_node_logs(self, limit=None):
+        self._call("list_node_logs", limit)
+        return list(self.node_logs)
 
     def list_datasets(self, source=None):
         self._call("list_datasets", source)

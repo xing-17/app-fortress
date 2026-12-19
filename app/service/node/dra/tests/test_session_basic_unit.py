@@ -438,7 +438,9 @@ class TestDRASessionSecretSql:
         assert "URL_STYLE 'vhost'" in _sql
         assert "USE_SSL true" in _sql
         assert "SCOPE 's3://bkt/ds/'" in _sql
-        assert "KEY_ID" not in _sql
+        # Explicit empty keys stop the engine from falling back to the node's AWS_* env
+        assert "KEY_ID ''" in _sql
+        assert "SECRET ''" in _sql
         assert "SESSION_TOKEN" not in _sql
 
     def test_credentials_are_included(self):

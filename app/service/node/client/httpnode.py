@@ -276,6 +276,19 @@ class HttpNodeClient(NodeClient):
             params=_params,
         )
 
+    def list_node_logs(
+        self,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        _params: dict[str, str] | None = None
+        if limit is not None:
+            _params = {"limit": str(limit)}
+        return self._call(
+            method="GET",
+            path="/internal/logs",
+            params=_params,
+        )
+
     def list_datasets(
         self,
         source: str | None = None,

@@ -65,6 +65,12 @@ class LocalNodeClient(NodeClient):
             limit=limit,
         )
 
+    def list_node_logs(
+        self,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        return self._service.list_node_logs(limit=limit)
+
     def list_datasets(
         self,
         source: str | None = None,

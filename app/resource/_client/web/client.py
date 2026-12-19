@@ -81,6 +81,8 @@ class WebClient:
         try:
             _response.raise_for_status()
         except requests.HTTPError:
+            # A streamed body is gone once closed, callers read the error text from it
+            _response.content
             _response.close()
             raise
         return _response

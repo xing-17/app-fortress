@@ -287,6 +287,26 @@ class TestSubmitAndGetRun:
         assert client.get(f"{self._URL}/x").status_code == 401
 
 
+class TestNodeLogs:
+    _URL = "/internal/logs"
+
+    def test_needs_a_token(self, client):
+        assert client.get(self._URL).status_code == 401
+
+    def test_lists_the_events_of_the_node(self, client, headers, log):
+        log.read.return_value = [{"msg": "recovered"}]
+        _res = client.get(self._URL, params={"limit": "5"}, headers=headers)
+        assert _res.status_code == 200
+        assert _res.json() == [{"msg": "recovered"}]
+        log.read.assert_called_with(limit=5)
+
+    @pytest.mark.parametrize("limit", ["abc", "0", "-1"])
+    def test_bad_limit_is_a_400(self, client, headers, limit):
+        _res = client.get(self._URL, params={"limit": limit}, headers=headers)
+        assert _res.status_code == 400
+        assert _res.json()["error"] == "NodeBadRequestError"
+
+
 class TestMachine:
     _URL = "/internal/machine/snapshots"
 

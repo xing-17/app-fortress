@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Fortress · {{ node }} · logs{% endblock %}
+{% block body %}
+  <section class="hero">
+    <div class="row">
+      <span class="dot {{ health.get('state', 'unknown') }}"></span>
+      <h1>{{ node }} <span class="muted">· logs</span></h1>
+      <span class="state {{ health.get('state', 'unknown') }}">{{ health.get("state", "unknown") }}</span>
+    </div>
+    <p class="muted mono small">{{ endpoint }}</p>
+    <div class="actions">
+      <a href="/n/{{ node|urlencode }}">sources</a>
+      {% if running %}<a href="/n/{{ node|urlencode }}/machine">machine</a>{% endif %}
+    </div>
+  </section>
+
+  {% if not running %}
+    <p class="warn">The node is not running.</p>
+  {% else %}
+    {% for n in notes %}<p class="warn small">{{ n }}</p>{% endfor %}
+    <p class="muted small">The last {{ limit }} events of the node, newest at the bottom.</p>
+    <pre class="term tall">{% for e in events %}<span class="lv-{{ e.level }}"><span class="ts">{{ e.created_at }}</span> {{ "%-7s"|format(e.level) }} {{ e.msg }}{% if e.metadata %} {{ e.metadata|tojson }}{% endif %}
+</span>{% else %}no log events
+{% endfor %}</pre>
+  {% endif %}
+{% endblock %}

@@ -95,6 +95,8 @@ class NodeService(BaseService[NodeServiceSetting]):
             One source with its dataset names
         list_logs(source, limit=None) -> list[dict]:
             Log events of a source, newest first, capped at `limit` when given
+        list_node_logs(limit=None) -> list[dict]:
+            Log events of the node itself (start, stop, recovered runs, failures), newest first, capped at `limit` when given
         list_datasets(source=None) -> list[dict]:
             Datasets of one source or all
         get_dataset(source, dataset) -> dict:
@@ -285,6 +287,15 @@ class NodeService(BaseService[NodeServiceSetting]):
             raise NodeBadRequestError("'limit' must be greater than 0")
         _, _source = self._resolve_source(source)
         return _source.list_logs(limit=limit)
+
+    def list_node_logs(
+        self,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        # `not > 0` also rejects NaN
+        if limit is not None and not limit > 0:
+            raise NodeBadRequestError("'limit' must be greater than 0")
+        return list(self.log.read(limit=limit))
 
     # Dataset Info
     def _retrieve_dataset_info(

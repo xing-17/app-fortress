@@ -288,6 +288,8 @@ class DRASession:
                 f"KEY_ID {_q(_key_id)}",
                 f"SECRET {_q(_secret)}",
             ]
+        else:
+            _parts += ["KEY_ID ''", "SECRET ''"]
         if m.session_token is not None:
             _session_token: str = m.session_token
             _parts.append(f"SESSION_TOKEN {_q(_session_token)}")

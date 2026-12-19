@@ -44,6 +44,7 @@ class NodeHttp:
         GET  /internal/sources
         GET  /internal/sources/{source}
         GET  /internal/sources/{source}/logs[?limit=]
+        GET  /internal/logs[?limit=]
         GET  /internal/datasets[?source=]
         GET  /internal/datasets/{source}/{dataset}
         GET  /internal/datasets/{source}/{dataset}/assetfiles[?since=&until=]
@@ -102,6 +103,7 @@ class NodeHttp:
             Route(f"{_prefix}/sources", self._list_sources, methods=["GET"]),
             Route(f"{_prefix}/sources/{{source}}", self._get_source, methods=["GET"]),
             Route(f"{_prefix}/sources/{{source}}/logs", self._list_logs, methods=["GET"]),
+            Route(f"{_prefix}/logs", self._list_node_logs, methods=["GET"]),
             Route(f"{_prefix}/datasets", self._list_datasets, methods=["GET"]),
             Route(_dataset, self._get_dataset, methods=["GET"]),
             Route(f"{_dataset}/assetfiles", self._windowed("list_assetfiles"), methods=["GET"]),
@@ -237,6 +239,10 @@ class NodeHttp:
         _source: str = request.path_params["source"]
         _limit: int | None = self._limit(request)
         _res: list[dict[str, Any]] = self._service.list_logs(_source, _limit)
+        return JsonResponse(_res)
+
+    def _list_node_logs(self, request: Request) -> Response:
+        _res: list[dict[str, Any]] = self._service.list_node_logs(self._limit(request))
         return JsonResponse(_res)
 
     def _list_datasets(self, request: Request) -> Response:

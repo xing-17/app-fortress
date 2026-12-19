@@ -436,7 +436,7 @@ class AssetWrite:
         definition_hash: str,
     ) -> PartitionHealth:
         _complete_rows: int = int(group.select(pl.all_horizontal(pl.all().is_not_null()).sum()).item())
-        _duplicate_rows: int = int(group.is_duplicated().sum())
+        _duplicate_rows: int = AssetWrite._count_duplicate_rows(group)
 
         _columns: list[ColumnQuality] = []
         for _c in group.columns:
@@ -459,6 +459,20 @@ class AssetWrite:
             duplicate_rows=_duplicate_rows,
             columns=_columns,
         )
+
+    # Rows that have a twin; `is_duplicated` on millions of rows takes gigabytes,
+    # so only the rows whose row hash repeats are compared in full
+    @staticmethod
+    def _count_duplicate_rows(group: pl.DataFrame) -> int:
+        if group.height < 2:
+            return 0
+        _hashes: pl.Series = group.hash_rows()
+        _sorted: pl.Series = _hashes.sort()
+        _same: pl.Series = _sorted.slice(1) == _sorted.slice(0, _sorted.len() - 1)
+        if not _same.any():
+            return 0
+        _repeated: pl.Series = _sorted.slice(1).filter(_same)
+        return int(group.filter(_hashes.is_in(_repeated.implode())).is_duplicated().sum())
 
     # Only the files directly in the partition folder, and never one of the same or a newer run
     def _delete_older(

@@ -29,6 +29,8 @@ class NodeClient(ABC):
             One source with its dataset names
         list_logs(source, limit=None) -> list[dict]:
             Log events of a source, newest first, capped at `limit` when given
+        list_node_logs(limit=None) -> list[dict]:
+            Log events of the node itself, newest first, capped at `limit` when given
         list_datasets(source=None) -> list[dict]:
             Datasets of one source or all
         get_dataset(source, dataset) -> dict:
@@ -76,6 +78,13 @@ class NodeClient(ABC):
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """Log events of a source, newest first."""
+
+    @abstractmethod
+    def list_node_logs(
+        self,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Log events of the node itself, newest first."""
 
     @abstractmethod
     def list_datasets(

@@ -37,6 +37,8 @@ class BuildingApprovalsGCCSAMonthDataset(ABSDataset):
         "Catalogue number: 8731.0"
     )
     dataflow_id: ClassVar[str] = "BA_GCCSA"
+    # 1.2 GB of CSV, 19 million rows: as strings it needs more than 4 GB of memory
+    low_memory: ClassVar[bool] = True
     column_annotations: ClassVar[list[ColumnAnnotation]] = [
         *ABSDataset.column_annotations,
         ColumnAnnotation(
