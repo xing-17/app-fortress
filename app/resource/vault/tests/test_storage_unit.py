@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.internal.constant.awsidentitytype import AWSIdentityType
-from app.protocol.storage.local_storage import LocalStorage
+from app.resource._client.local.client import LocalObjectClient
 from app.resource._client.oss.client import OSSClient
 from app.resource._client.s3.client import S3Client
 from app.resource.identity.aliyun.identity import AliyunIdentity
@@ -27,8 +27,10 @@ class TestBuildStorage:
     def test_local_vault_is_rooted_at_its_path(self, tmp_path):
         _setting = LocalVaultSetting(name="v", path=str(tmp_path / "lake"))
         _storage = build_storage(_setting)
-        assert isinstance(_storage, LocalStorage)
-        assert _storage.root == (tmp_path / "lake").resolve()
+        assert isinstance(_storage, ObjectStorage)
+        assert isinstance(_storage.client, LocalObjectClient)
+        assert _storage.prefix == ""
+        assert _storage.client.root == (tmp_path / "lake").resolve()
 
 
 class TestBuildS3Storage:

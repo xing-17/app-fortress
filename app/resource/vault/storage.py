@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TypeVar
 
-from app.protocol.storage.local_storage import LocalStorage
 from app.protocol.storage.storage import Storage
+from app.resource._client.local.client import LocalObjectClient
 from app.resource.identity._common._factory import IdentityFactory
 from app.resource.identity._common._identity import BaseIdentity
 from app.resource.vault.object_storage import ObjectStorage
@@ -74,7 +74,7 @@ def build_storage(
 
     """
     if isinstance(setting, LocalVaultSetting):
-        return LocalStorage(setting.path)
+        return ObjectStorage(LocalObjectClient(setting.path))
 
     if isinstance(setting, S3VaultSetting):
         from app.resource._client.s3.client import S3Client

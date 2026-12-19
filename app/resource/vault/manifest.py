@@ -98,7 +98,7 @@ def write_manifest(
 ) -> list[dict[str, Any]]:
     """Build the manifest of a vault and put it at the vault root, returns its rows."""
     _rows: list[dict[str, Any]] = build_manifest(vault, now)
-    vault.storage.put(MANIFEST_LOCATION, dump_rows(_rows))
+    vault.storage.put(MANIFEST_LOCATION, dump_rows(_rows, indent=2))
     return _rows
 
 
@@ -121,8 +121,8 @@ def _dataset_state(
     _read: AssetRead = dataset.asset_read()
     _latest: RunRecord | None = None
     _success: RunRecord | None = None
-    for _month in run_months(vault.storage, _layout):
-        _records: list[RunRecord] = _read.list_runs([_month])
+    for _day in run_days(vault.storage, _layout):
+        _records: list[RunRecord] = _read.list_runs([_day])
         if _records and _latest is None:
             _latest = _records[-1]
         _success = next((_r for _r in reversed(_records) if _r.status == RunStatus.SUCCESS), None)
@@ -138,15 +138,15 @@ def _dataset_state(
     return _state
 
 
-# Months that hold a run of the dataset, newest first, from the listing of the runs folder alone
-def run_months(
+# Days that hold a run of the dataset, newest first, from the listing of the runs folder alone
+def run_days(
     storage: Storage,
     layout: AssetLayout,
 ) -> list[str]:
-    _months: set[str] = set()
+    _days: set[str] = set()
     for _o in storage.list_objects(layout.kind_path(Kind.RUNS)):
         try:
-            _months.add(Run(run_id=AssetLayoutParse.parse(_o.location).run_id).month)
+            _days.add(Run(run_id=AssetLayoutParse.parse(_o.location).run_id).day)
         except ValueError:
             continue
-    return sorted(_months, reverse=True)
+    return sorted(_days, reverse=True)
