@@ -6,7 +6,8 @@ import pytest
 
 from app.internal.logstream import LogStream
 from app.resource.source._common.tests.fakes.base import FakeSource
-from app.resource.vault.local_storage import LocalStorage
+from app.resource._client.local.client import LocalObjectClient
+from app.resource.vault.object_storage import ObjectStorage
 
 
 class RecordCollector(logging.Handler):
@@ -33,7 +34,7 @@ def source(log_stream):
 
 @pytest.fixture
 def storage(tmp_path):
-    return LocalStorage(tmp_path / "vault")
+    return ObjectStorage(LocalObjectClient(tmp_path / "vault"))
 
 
 @pytest.fixture

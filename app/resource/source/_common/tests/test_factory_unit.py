@@ -9,7 +9,8 @@ from app.resource.source._common._source import BaseSource
 from app.resource.source.abs.source import ABSSource
 from app.resource.source.rba.source import RBASource
 from app.resource.source.tushare.source import TushareSource
-from app.resource.vault.local_storage import LocalStorage
+from app.resource._client.local.client import LocalObjectClient
+from app.resource.vault.object_storage import ObjectStorage
 from app.setting._source import (
     ABSSourceSetting,
     NSWVGSourceSetting,
@@ -94,7 +95,7 @@ class TestSourceFactoryLoad:
         ],
     )
     def test_load_passes_storage_and_owner_to_every_provider(self, setting, tmp_path):
-        _storage = LocalStorage(tmp_path)
+        _storage = ObjectStorage(LocalObjectClient(tmp_path))
         source = SourceFactory.load(setting, storage=_storage, owner="node1")
         assert (source.storage, source.owner) == (_storage, "node1")
         _dataset = source.list_datasets()[0]
