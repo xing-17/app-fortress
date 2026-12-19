@@ -106,7 +106,9 @@ class AssetRead:
         self,
         partition: dict[str, str] | None = None,
     ) -> pl.DataFrame:
-        _frames: list[pl.DataFrame] = [self.read_file(_location) for _location in self.list_files(partition)]
+        _frames: list[pl.DataFrame] = []
+        for _location in self.list_files(partition):
+            _frames.append(self.read_file(_location))
         if not _frames:
             return pl.DataFrame()
 
@@ -114,8 +116,11 @@ class AssetRead:
         if self.layout.tier != Tier.COMPACT or not partition:
             return _df
 
-        # The compact files hold the partition columns, so the filter is applied to the rows
-        _filter: dict[str, str] = {_k: str(_v) for _k, _v in partition.items()}
+        # The compact files hold the partition columns,
+        # so the filter is applied to the rows
+        _filter: dict[str, str] = {}
+        for _k, _v in partition.items():
+            _filter[_k] = str(_v)
         if any(_k not in _df.columns for _k in _filter):
             return _df.clear()
         return _df.filter([pl.col(_k) == _v for _k, _v in _filter.items()])
@@ -124,7 +129,8 @@ class AssetRead:
         self,
         location: str,
     ) -> pl.DataFrame:
-        _df: pl.DataFrame = pl.read_parquet(io.BytesIO(self.storage.get(location)))
+        _bytes: bytes = io.BytesIO(self.storage.get(location))
+        _df: pl.DataFrame = pl.read_parquet(_bytes)
 
         # An origin file does not hold the partition columns
         # add them back in front

@@ -81,9 +81,18 @@ class AssetCompact:
         self.storage = storage
         self.layout = layout
         self.target_bytes = target_bytes
-        self._compact_layout: AssetLayout = replace(layout, tier=Tier.COMPACT)
-        self._origin = AssetRead(storage, layout)
-        self._compacted = AssetRead(storage, self._compact_layout)
+        self._compact_layout: AssetLayout = replace(
+            layout,
+            tier=Tier.COMPACT,
+        )
+        self._origin = AssetRead(
+            storage=storage,
+            layout=layout,
+        )
+        self._compacted = AssetRead(
+            storage=storage,
+            layout=self._compact_layout,
+        )
 
     def compact(
         self,
@@ -91,14 +100,20 @@ class AssetCompact:
         grace: timedelta = timedelta(hours=1),
     ) -> list[RunFile]:
         _run: Run = run or Run.new()
-        _groups: list[list[ObjectInfo]] = self._group(self._plan())
+        _plan: list[ObjectInfo] = self._plan()
+        _groups: list[list[ObjectInfo]] = self._group(_plan)
         if not _groups:
             return []
 
         _files: list[RunFile] = []
         try:
             for _seq, _group in enumerate(_groups):
-                _files.append(self._write_group(_run, _seq, [_o.location for _o in _group]))
+                _run_file: RunFile = self._write_group(
+                    run=_run,
+                    seq=_seq,
+                    locations=[_o.location for _o in _group],
+                )
+                _files.append(_run_file)
         except Exception:
             self._discard(_run)
             raise
@@ -109,8 +124,8 @@ class AssetCompact:
 
         # The commit, a reader sees the whole new snapshot or the previous one
         self.storage.put(
-            self._compact_layout.snapshot_location(),
-            dump_rows([_f.to_row() for _f in _files]),
+            location=self._compact_layout.snapshot_location(),
+            data=dump_rows([_f.to_row() for _f in _files]),
         )
         self._remove_stale(_run, grace)
         return _files
@@ -118,7 +133,8 @@ class AssetCompact:
     # The origin data files in the order they are compacted
     def _plan(self) -> list[ObjectInfo]:
         _found: list[tuple[tuple[tuple[str, ...], str], ObjectInfo]] = []
-        for _o in self.storage.list_objects(self.layout.kind_path(Kind.PARTITIONS)):
+        _path: str = self.layout.kind_path(Kind.PARTITIONS)
+        for _o in self.storage.list_objects(_path):
             if not _o.location.endswith(".parquet"):
                 continue
             try:
@@ -159,17 +175,31 @@ class AssetCompact:
                 if _key not in _keys:
                     _keys.append(_key)
 
-        _frames: list[pl.DataFrame] = [self._origin.read_file(_location) for _location in locations]
-        _df: pl.DataFrame = pl.concat(_frames, how="diagonal_relaxed")
+        _frames: list[pl.DataFrame] = []
+        for _location in locations:
+            _frames.append(self._origin.read_file(_location))
+
+        _df: pl.DataFrame = pl.concat(
+            _frames,
+            how="diagonal_relaxed",
+        )
         del _frames
 
         _buffer = io.BytesIO()
         _df.write_parquet(_buffer)
         _data: bytes = _buffer.getvalue()
 
-        # Health counts the business columns only, like the health of an origin file
-        _business: list[str] = [_c for _c in _df.columns if _c not in _keys and not _c.startswith(RESERVED_PREFIX)]
-        _location: str = self._compact_layout.compact_location(run.run_id, seq)
+        # Health counts the business columns only
+        # like the health of an origin file
+        _business: list[str] = []
+        for _c in _df.columns:
+            if _c not in _keys and not _c.startswith(RESERVED_PREFIX):
+                _business.append(_c)
+
+        _location: str = self._compact_layout.compact_location(
+            run_id=run.run_id,
+            seq=seq,
+        )
         _health: PartitionHealth = AssetWrite.build_health(
             location=_location,
             group=_df.select(_business),
@@ -177,8 +207,14 @@ class AssetCompact:
             run=run,
             definition_hash="",  # a compact file mixes the versions of the definition
         )
-        self.storage.put(self._compact_layout.health_location(_location), dump_rows(_health.to_rows()))
-        self.storage.put(_location, _data)
+        self.storage.put(
+            location=self._compact_layout.health_location(_location),
+            data=dump_rows(_health.to_rows()),
+        )
+        self.storage.put(
+            location=_location,
+            data=_data,
+        )
         return RunFile(
             run_id=run.run_id,
             location=_location,
@@ -186,7 +222,8 @@ class AssetCompact:
             bytes=len(_data),
         )
 
-    # A newer run already switched, replacing its snapshot would only make the compact tier older
+    # A newer run already switched
+    # replacing its snapshot would only make the compact tier older
     def _superseded(
         self,
         run: Run,
@@ -208,7 +245,9 @@ class AssetCompact:
                 if _parsed.run_id == run.run_id:
                     self.storage.delete(_o.location)
 
-    # Files of older runs, once they are older than the grace period, data before health
+    # Files of older runs,
+    # once they are older than the grace period,
+    # data before health
     def _remove_stale(
         self,
         run: Run,

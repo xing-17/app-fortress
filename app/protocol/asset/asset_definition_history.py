@@ -60,7 +60,8 @@ class AssetDefinitionHistory:
         if not _versions:
             return None
         _location = self.layout.definition_location(*_versions[-1])
-        _rows: list[dict[str, Any]] = load_rows(self.storage.get(_location))
+        _bytes: bytes = self.storage.get(_location)
+        _rows: list[dict[str, Any]] = load_rows(_bytes)
         return AssetDefinition.from_rows(_rows)
 
     def is_current(
