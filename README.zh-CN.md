@@ -4,7 +4,7 @@
 
 全球数据资产、元数据与算力的统一管理和交互终端。
 
-- 管理数据源（Source）下的数据集（Dataset）：抓取数据，连同 definition、run、event、health 一起以 parquet 与 JSON 文件写入 **vault**（一个数据湖），全部由路径协议表达（见 [docs/upgrade.md](docs/upgrade.md)）。
+- 管理数据源（Source）下的数据集（Dataset）：抓取数据，连同 definition、run、event、health 一起以 parquet 与 JSON 文件写入 **vault**（一个数据湖），全部由路径协议表达（见 [Vault 目录](#vault-目录)）。
 - 既是 library（写入、compact、在 FC / Lambda / Glue 等 Compute 上运行），也是 server（在其上增加查询与服务）。
 - 以 **Node** 的形式对外提供 HTTP 接口，查询数据集、提交运行、执行只读 SQL。
 - 在 Node 前面可选挂 **MCP Host**（给 ChatGPT/Codex 等连接）和 **Web Host**（浏览器控制台）。
@@ -14,16 +14,16 @@
 ```
 app/
   cline.py          CLI 入口（fortress 命令）
-  entrypoint/       Compute（FC、Lambda、Glue）调用的 handler：run_dataset / compact_dataset / glue_job
+  entrypoint/       Compute（FC、Lambda、Glue）调用的 handler：run_dataset / compact_dataset / run_datasets / compact_datasets
   protocol/         Fortress Lake Protocol：路径、run、metadata、asset 读写与 compact（自包含）
   resource/         资源层：identity / vault / source(+dataset) / compute / accessory / _client
   service/          服务层：machine / node / mcphost / webhost
   setting/          Pydantic 配置模型（system.yaml / services.yaml 的结构）
   internal/         基础设施（日志、工具等）
 settings/           配置文件目录（system.yaml、services.yaml、.env，已 gitignore）
-local/              运行时数据：.auth 密钥、.logs 日志、vault、provision（已 gitignore）
-deploy/             服务器与 macOS 菜单栏部署脚本
-docs/               设计文档（升级路线图、auth / cluster / deploy / network / node）
+local/              运行时数据：.logs（服务日志）、vault、provision（已 gitignore）
+deploy/             服务器（systemd）与 macOS 菜单栏部署脚本
+docs/               设计文档（auth / cluster / deploy / network / node）
 ```
 
 ## Setup
@@ -56,6 +56,7 @@ uv sync --extra dev   # 或只装需要的 extra
 | `node` | 运行 Node（duckdb、pyarrow、starlette、uvicorn、psutil） |
 | `mcphost` | 运行 MCP Host（含 `node`） |
 | `webhost` | 运行 Web Host（含 `node`） |
+| `mac` | macOS 菜单栏壳（rumps），见 `make mac-install` |
 | `dev` | 开发与测试（以上全部，加 pytest、ruff、moto 等） |
 
 旧名字 `aws`、`aliyun`、`tushare`、`rba`、`abs` 仍作为别名可用。核心安装（polars、pydantic、pyyaml、requests、mashumaro）不需要 duckdb、pyarrow、mcp。
@@ -105,7 +106,7 @@ vaults:
 - 使用 OSS 时，vault 写 `filesystem: oss`，并提供 `identity`、`bucket`、`region`、`prefix`、`in_vpc`。
 - 使用 AWS 时（需安装 `p_aws` extra），identity 写 `platform: aws`（`type: chain` 走 boto3 凭证链，或 `type: ak` 并提供 `access_key_id` / `secret_access_key` / 可选 `session_token`），vault 写 `filesystem: s3`，并提供 `identity`、`bucket`、`region`、`prefix`，兼容 S3 的服务可加 `endpoint_url`；compute 写 `platform: aws`，`runtime` 为 `lambda` 或 `glue`，字段见 `app/setting/_compute.py`。
 - vault 名在系统内唯一，source 名在所属 vault 内唯一。顶层还支持 `identities` / `computes` 独立声明，供 vault 和 compute 按名称引用。
-- 本地 vault 的目录：`<root>/sources/<source>/datasets/<dataset>/{origin,compact,definitions,runs}/`，详见 [docs/upgrade.md](docs/upgrade.md)。
+- vault 的所有路径都由它的根推导，见 [Vault 目录](#vault-目录)。
 
 **`settings/services.yaml`** 控制服务选择和认证。以下示例启用三个服务。替换域名、邮箱、AUD 和密钥，每个独立令牌用 `fortress auth new` 生成。
 
@@ -201,7 +202,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 ### 直接以代码运行数据集
 
-不经过 Node，直接用 `entrypoint` 里的 handler（也是部署到 FC、Lambda、Glue 等 Compute 时使用的入口）。system 配置取自环境变量 `FORTRESS_SYSTEM_SETTING` 指向的文件（默认 `./system.yaml`）：
+不经过 Node，直接用 `entrypoint` 里的 handler（也是部署到 FC、Lambda、Glue 等 Compute 时使用的入口）。system 配置取自环境变量 `FORTRESS_SYSTEM_SETTING` 指向的文件，没有则取 payload 的 `system`（字典），都没有就失败：
 
 ```python
 from app.entrypoint.run_dataset import handler
@@ -217,7 +218,31 @@ handler(
 # -> {"ok": True, "vault": ..., "source": ..., "dataset": ..., "run_id": ..., "status": "success", "file_count": ..., "row_count": ...}
 ```
 
-`app.entrypoint.compact_dataset` 的 payload 与上面相同（不含 `params`），把 origin 里的小文件合并成少量大文件（写入 `compact/`）。`app.entrypoint.glue_job` 是 AWS Glue job 的脚本，`--payload` 的 JSON 里用 `action` 选择 `run_dataset` 或 `compact_dataset`。
+`app.entrypoint.compact_dataset` 的 payload 与上面相同（不含 `params`），把 origin 里的小文件合并成少量大文件（写入 `compact/`）。`app.entrypoint.run_datasets` 和 `app.entrypoint.compact_datasets` 接收 `vault`、`source` 和可选的 `datasets`（逗号分隔的 pattern，如 `"psi_*, cpi_*"`，不填则跑 source 的全部 dataset），按顺序依次执行，有 dataset 失败则在最后报错。Glue job 自己写脚本，加载 vault 并运行 dataset。
+
+### Vault 目录
+
+vault 是一个数据湖（本地目录，或 OSS / S3 的 bucket 加 prefix）。location 是一个文件的地址，path 是一个文件夹的地址，都相对 vault 根，用 `/` 分隔。
+
+```
+<root>/
+  manifest.json                          # 每个 dataset 一行，由 Node 刷新，只是缓存
+  sources/<source>/datasets/<dataset>/
+    definitions/<run_id>-<hash8>.json    # schema 版本，仅在 schema 变化时写新版本
+    origin/                              # source 写入的内容
+      partitions/<k=v>/.../<run_id>.parquet
+      health/<k=v>/.../<run_id>.json     # 一个数据文件的质量
+    compact/                             # origin 的小文件合并结果，可重建
+      partitions/<run_id>-<seq>.parquet
+      health/<run_id>-<seq>.json
+      snapshot.json                      # 最近一次完成的 compact run 的文件清单
+    runs/date=<yyyy-mm-dd>/
+      <run_id>.json                      # run 记录（running、success、failed）
+      <run_id>.files.json                # 本次 run 写出的文件
+      <run_id>.events.json               # 仅当 run 有 event 时
+```
+
+`run_id` 形如 `20240101T000000Z-0a1b2c3d`（UTC 时间加 8 位十六进制），按字典序即时间序。每个数据文件带保留列 `_frts_run_id` 和 `_frts_run_datetime`。代码在 `app/protocol/`（`AssetLayout` 推导所有 location）。
 
 ### 已有数据源与数据集
 
@@ -243,11 +268,12 @@ make clean             # 清理构建与缓存
 
 ## 文档
 
-- [docs/summary.md](docs/summary.md)：项目定位
-- [docs/upgrade.md](docs/upgrade.md)：湖协议、分层与 Fortress 2 路线图
 - [docs/auth/](docs/auth/)：令牌与访问控制
 - [docs/cluster/architecture.md](docs/cluster/architecture.md)：集群架构
 - [docs/network/cloudflare.md](docs/network/cloudflare.md)：Cloudflare 隧道
+- [docs/deploy/](docs/deploy/)：EC2 与大陆节点部署
+- [docs/node/architecture.md](docs/node/architecture.md)：Node 的职责与调用路径
+- `app/service/**/_ABOUT.md`：各服务的实现说明（英文）
 
 ## 打包与部署
 
@@ -259,3 +285,13 @@ make image ARCH=aarch64 IMAGE_EXTRAS="p_aws s_tushare node mcphost webhost"
 ```
 
 容器默认执行 `fortress start --setting-path /opt/fortress/settings`。运行时将配置目录只读挂载到该路径，确保容器用户能读取配置。详见 [EC2 部署](docs/deploy/ec2.md)、[大陆节点部署](docs/deploy/mainland.md) 和 [Node 架构](docs/node/architecture.md)。
+
+不用容器、直接作为服务运行：
+
+```bash
+sudo make setup      # Linux：创建 fortress 用户、uv sync、systemd 单元；可选 EXTRAS="..." 与 CLOUDFLARED_TOKEN=...
+sudo make restart    # 重启，起不来就报错
+make status          # 检查服务、端口、隧道与公网域名
+make logs            # journalctl -u fortress -f
+make mac-install     # macOS：菜单栏壳作为 LaunchAgent（另有 mac-uninstall、mac-status）
+```

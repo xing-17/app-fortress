@@ -26,7 +26,7 @@ webhost: {enabled: false}
 | 请求 | 执行路径 | 返回结果 |
 |---|---|---|
 | 目录与质量 | NodeService 解析 Source 和 Dataset，读取资源定义及元数据 | 数据集、文件、分区、字段和质量记录 |
-| SQL 查询 | 为调用者取得 DRA 会话，从 Asset 获取挂载信息，由 DuckDB 在本节点执行 | 列、类型、行及截断信息 |
+| SQL 查询 | 为调用者取得 DRA 会话，由 `dataset_mount` 把各数据集 origin 层的 parquet 文件挂载成视图，DuckDB 在本节点执行 | 列、类型、行及截断信息 |
 | 提交运行 | 先预留执行名额并创建运行记录，再提交到数据源的线程池 | HTTP 202 和运行记录，可按 ID 轮询 |
 | 机器快照 | MachineService 周期采样，Node 返回保留窗口内的记录 | 本节点的资源使用历史 |
 

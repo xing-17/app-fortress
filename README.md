@@ -4,7 +4,7 @@
 
 A unified console for managing and interacting with global data assets, metadata and compute.
 
-- Manages datasets under data sources: fetching and writing parquet files into a **vault** (a data lake) together with their definitions, runs, events and health, all as plain files under a path protocol (see [docs/upgrade.md](docs/upgrade.md)).
+- Manages datasets under data sources: fetching and writing parquet files into a **vault** (a data lake) together with their definitions, runs, events and health, all as plain files under a path protocol (see [Vault layout](#vault-layout)).
 - Works as a library (write, compact, run in a compute such as FC, Lambda or Glue) and as a server (query and services on top of it).
 - Exposes an HTTP interface through a **Node**: query datasets, submit runs, execute read-only SQL.
 - Optionally fronts the Node with an **MCP Host** (for ChatGPT/Codex etc.) and a **Web Host** (browser console).
@@ -14,16 +14,16 @@ A unified console for managing and interacting with global data assets, metadata
 ```
 app/
   cline.py          CLI entry point (the `fortress` command)
-  entrypoint/       Handlers invoked by a compute (FC, Lambda, Glue): run_dataset / compact_dataset / glue_job
+  entrypoint/       Handlers invoked by a compute (FC, Lambda, Glue): run_dataset / compact_dataset / run_datasets / compact_datasets
   protocol/         Fortress Lake Protocol: paths, runs, metadata, asset read/write/compact (self-contained)
   resource/         Resource layer: identity / vault / source(+dataset) / compute / accessory / _client
   service/          Service layer: machine / node / mcphost / webhost
   setting/          Pydantic setting models (schema of system.yaml / services.yaml)
   internal/         Infrastructure (logging, utilities, ...)
 settings/           Setting files (system.yaml, services.yaml, .env; gitignored)
-local/              Runtime data: .auth keys, .logs, vault, provision (gitignored)
-deploy/             Server and macOS menu bar deployment scripts
-docs/               Design docs (upgrade roadmap, auth / cluster / deploy / network / node)
+local/              Runtime data: .logs (service logs), vault, provision (gitignored)
+deploy/             Server (systemd) and macOS menu bar deployment scripts
+docs/               Design docs (auth / cluster / deploy / network / node)
 ```
 
 ## Setup
@@ -56,6 +56,7 @@ Optional extras:
 | `node` | Run the Node (duckdb, pyarrow, starlette, uvicorn, psutil) |
 | `mcphost` | Run the MCP Host (includes `node`) |
 | `webhost` | Run the Web Host (includes `node`) |
+| `mac` | macOS menu bar shell (rumps), see `make mac-install` |
 | `dev` | Development and testing (everything above plus pytest, ruff, moto, ...) |
 
 The old names `aws`, `aliyun`, `tushare`, `rba` and `abs` still work as aliases. The core install (polars, pydantic, pyyaml, requests, mashumaro) does not need duckdb, pyarrow or mcp.
@@ -105,7 +106,7 @@ Notes:
 - For OSS, use `filesystem: oss` and provide `identity`, `bucket`, `region`, `prefix`, `in_vpc`.
 - For AWS (install the `p_aws` extra), use an identity with `platform: aws` (`type: chain` for the boto3 credential chain, or `type: ak` with `access_key_id` / `secret_access_key` / optional `session_token`), then `filesystem: s3` with `identity`, `bucket`, `region`, `prefix` and optional `endpoint_url` for S3-compatible services. Computes use `platform: aws` with `runtime: lambda` or `glue`, see `app/setting/_compute.py`.
 - Vault names are unique in the system, source names are unique within a vault. The top level also accepts standalone `identities` / `computes` that vaults and computes reference by name.
-- Local vault layout: `<root>/sources/<source>/datasets/<dataset>/{origin,compact,definitions,runs}/`, see [docs/upgrade.md](docs/upgrade.md).
+- Every path of a vault is derived from its root, see [Vault layout](#vault-layout).
 
 **`settings/services.yaml`** selects services and configures authentication. This example enables all three services. Replace the hostnames, email, audiences and secrets. Generate each distinct secret with `fortress auth new`.
 
@@ -201,7 +202,7 @@ Main routes:
 
 ### Run a dataset from code
 
-Without the Node, call the handler in `entrypoint` directly (it is also the entry used when deployed to a compute such as FC, Lambda or Glue). The system setting is read from the file in the env `FORTRESS_SYSTEM_SETTING` (default `./system.yaml`):
+Without the Node, call the handler in `entrypoint` directly (it is also the entry used when deployed to a compute such as FC, Lambda or Glue). The system setting is read from the file in the env `FORTRESS_SYSTEM_SETTING`, else from the payload key `system` (a dict), else the call fails:
 
 ```python
 from app.entrypoint.run_dataset import handler
@@ -217,7 +218,31 @@ handler(
 # -> {"ok": True, "vault": ..., "source": ..., "dataset": ..., "run_id": ..., "status": "success", "file_count": ..., "row_count": ...}
 ```
 
-`app.entrypoint.compact_dataset` takes the same payload without `params` and merges the small origin files into a few large ones (`compact/`). `app.entrypoint.glue_job` is the script of an AWS Glue job, its `--payload` JSON carries an `action` of `run_dataset` or `compact_dataset`.
+`app.entrypoint.compact_dataset` takes the same payload without `params` and merges the small origin files into a few large ones (`compact/`). `app.entrypoint.run_datasets` and `app.entrypoint.compact_datasets` take `vault`, `source` and an optional `datasets` of comma separated patterns (`"psi_*, cpi_*"`, every dataset of the source when omitted), run them one after another, and fail at the end if any dataset failed. A Glue job writes its own script that loads the vault and runs the dataset.
+
+### Vault layout
+
+A vault is one data lake (a local directory, or an OSS / S3 bucket plus prefix). A location is the address of a file and a path the address of a folder, both relative to the vault root and separated by `/`.
+
+```
+<root>/
+  manifest.json                          # one row per dataset, refreshed by the Node, only a cache
+  sources/<source>/datasets/<dataset>/
+    definitions/<run_id>-<hash8>.json    # schema versions, a new one only when the schema changes
+    origin/                              # what the source wrote
+      partitions/<k=v>/.../<run_id>.parquet
+      health/<k=v>/.../<run_id>.json     # quality of one data file
+    compact/                             # small origin files merged, can be rebuilt
+      partitions/<run_id>-<seq>.parquet
+      health/<run_id>-<seq>.json
+      snapshot.json                      # files of the newest complete compact run
+    runs/date=<yyyy-mm-dd>/
+      <run_id>.json                      # run record (running, success, failed)
+      <run_id>.files.json                # files the run wrote
+      <run_id>.events.json               # only when the run has events
+```
+
+A `run_id` looks like `20240101T000000Z-0a1b2c3d` (UTC time plus 8 hex chars), so it sorts by time. Every data file carries the reserved columns `_frts_run_id` and `_frts_run_datetime`. The code is in `app/protocol/` (`AssetLayout` derives every location).
 
 ### Available sources and datasets
 
@@ -243,11 +268,12 @@ make clean             # remove build artifacts and caches
 
 ## Docs
 
-- [docs/summary.md](docs/summary.md): project overview
-- [docs/upgrade.md](docs/upgrade.md): lake protocol, layering and the Fortress 2 roadmap
 - [docs/auth/](docs/auth/): tokens and access control
 - [docs/cluster/architecture.md](docs/cluster/architecture.md): cluster architecture
 - [docs/network/cloudflare.md](docs/network/cloudflare.md): Cloudflare tunnel
+- [docs/deploy/](docs/deploy/): EC2 and mainland node deployment
+- [docs/node/architecture.md](docs/node/architecture.md): Node responsibilities and request paths (Chinese)
+- `app/service/**/_ABOUT.md`: implementation notes of the services (English)
 
 ## Packaging and deployment
 
@@ -259,3 +285,13 @@ make image ARCH=aarch64 IMAGE_EXTRAS="p_aws s_tushare node mcphost webhost"
 ```
 
 The image runs `fortress start --setting-path /opt/fortress/settings`. Mount the settings directory read-only at that path and grant the container user read access. See [EC2](docs/deploy/ec2.md), [mainland nodes](docs/deploy/mainland.md) and [node architecture](docs/node/architecture.md) (Chinese).
+
+To run it as a service without a container:
+
+```bash
+sudo make setup      # Linux: fortress user, uv sync, systemd unit; EXTRAS="..." and CLOUDFLARED_TOKEN=... are optional
+sudo make restart    # restart and fail if it does not stay up
+make status          # service, ports, tunnel and public names
+make logs            # journalctl -u fortress -f
+make mac-install     # macOS: menu bar shell as a LaunchAgent (also mac-uninstall, mac-status)
+```

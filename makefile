@@ -1,4 +1,4 @@
-# Makefile for FinConnect Application
+# Makefile for Fortress (伽蓝)
 APP_NAME := $(shell grep '^name' pyproject.toml | head -1 | cut -d '"' -f2)
 APP_ALIAS := 伽蓝
 APP_VERS := $(shell grep '^version' pyproject.toml | head -1 | cut -d '"' -f2)

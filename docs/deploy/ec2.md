@@ -56,7 +56,9 @@ uv python install 3.11
 uv sync --frozen --python 3.11 --extra mcphost --extra webhost
 ```
 
-按实际配置追加 `--extra aliyun`、`--extra aws`、`--extra tushare` 或 `--extra rba`。后续升级保持相同的 extras。只跑 MCP Host 时可省略 WebHost 依赖，并在配置中禁用 Node 和 WebHost。
+按实际配置追加 `--extra p_aliyun`、`--extra p_aws`、`--extra s_tushare` 或 `--extra s_rba`（旧名 `aliyun`、`aws`、`tushare`、`rba` 仍可用）。后续升级保持相同的 extras。只跑 MCP Host 时可省略 WebHost 依赖，并在配置中禁用 Node 和 WebHost。
+
+也可以用仓库里的脚本代替手动安装与 systemd 配置：`sudo make setup`（可用 `EXTRAS` 指定 extras，`CLOUDFLARED_TOKEN` 同时装好隧道）、`sudo make restart`、`make status`，见 `deploy/`。下面第 6 节的单元文件即 `setup` 写入的内容（另加了 `NoNewPrivileges`、`PrivateTmp`）。
 
 ## 5. 配置文件
 

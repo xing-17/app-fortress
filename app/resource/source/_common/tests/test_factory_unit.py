@@ -4,12 +4,12 @@ import pytest
 
 from app.internal.constant.sourceprovider import SourceProvider
 from app.internal.logstream import LogStream
+from app.resource._client.local.client import LocalObjectClient
 from app.resource.source._common._factory import SourceFactory
 from app.resource.source._common._source import BaseSource
 from app.resource.source.abs.source import ABSSource
 from app.resource.source.rba.source import RBASource
 from app.resource.source.tushare.source import TushareSource
-from app.resource._client.local.client import LocalObjectClient
 from app.resource.vault.object_storage import ObjectStorage
 from app.setting._source import (
     ABSSourceSetting,

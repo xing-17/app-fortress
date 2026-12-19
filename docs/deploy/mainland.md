@@ -39,7 +39,7 @@ flowchart LR
 ```bash
 # 以服务用户在项目根目录运行，先按 EC2 文档安装 uv
 uv python install 3.11
-uv sync --frozen --python 3.11 --extra node --extra aliyun  # 按需追加 --extra tushare 或 --extra aws
+uv sync --frozen --python 3.11 --extra node --extra p_aliyun  # 按需追加 --extra s_tushare 或 --extra p_aws
 ```
 
 `settings/system.yaml`：同本机，`node` 名字记下来，EC2 侧要写成一致。数据在阿里云 OSS 时，identity 在这里配置，凭证只留在大陆机器上。

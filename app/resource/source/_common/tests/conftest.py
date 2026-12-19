@@ -5,8 +5,8 @@ import logging
 import pytest
 
 from app.internal.logstream import LogStream
-from app.resource.source._common.tests.fakes.base import FakeSource
 from app.resource._client.local.client import LocalObjectClient
+from app.resource.source._common.tests.fakes.base import FakeSource
 from app.resource.vault.object_storage import ObjectStorage
 
 

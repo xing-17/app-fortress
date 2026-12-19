@@ -222,6 +222,6 @@ The server instructions and each tool description are the AI's only manual, so t
 ## Design rules
 
 - **No data, no SQL logic** in the host. If a rule is about data access, it belongs in the node.
-- **One host, one node.** To serve several nodes, run several hosts.
+- **One host, many nodes.** The host serves every node of `mcphost.nodes`; each node is reached through its own `NodeClient`, and a node that is down never stops the others.
 - **Fail at start**, not at the first AI call: node down, wrong endpoint and wrong token are all caught by `start()`.
 - **No auth, no app.** `asgi_app` never serves without a `TokenAuth`.
