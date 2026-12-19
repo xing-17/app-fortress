@@ -25,7 +25,7 @@ def _none_means_default(cls: type) -> frozenset[str]:
         has_any_default = has_default or has_default_factory
 
         # Condition 2: Does this field's type accept None
-        # Optional[int] is equivalent to Union[int, None], 
+        # Optional[int] is equivalent to Union[int, None],
         # get_args returns (int, NoneType)
         # Regular int, get_args returns an empty tuple ()
         field_type = type_hints.get(field.name, Any)

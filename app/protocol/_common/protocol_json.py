@@ -27,7 +27,7 @@ def from_iso(value: str) -> datetime:
 
 # Every metadata file is an array of objects that hold scalars only
 def dump_rows(
-    rows: list[dict[str, Any]], 
+    rows: list[dict[str, Any]],
     indent: int | None = None,
 ) -> bytes:
     for _row in rows:
@@ -39,7 +39,7 @@ def dump_rows(
         if _bad:
             _msg: str = f"protocol_json: non-scalar values in {_bad}"
             raise ValueError(_msg)
-    
+
     _dumped: str = json.dumps(
         rows,
         ensure_ascii=False,

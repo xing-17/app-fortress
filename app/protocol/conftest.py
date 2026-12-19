@@ -3,12 +3,12 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from app.protocol import LocalStorage
+from app.protocol.storage.tests.memory_storage import MemoryStorage
 
 
 @pytest.fixture
-def storage(tmp_path):
-    return LocalStorage(tmp_path / "lake")
+def storage():
+    return MemoryStorage()
 
 
 @pytest.fixture

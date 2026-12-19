@@ -29,7 +29,6 @@ from .run.run import Run
 from .run.run_file import RunFile
 from .run.run_record import RunRecord
 from .run.run_status import RunStatus
-from .storage.local_storage import LocalStorage
 from .storage.object_info import ObjectInfo
 from .storage.storage import Storage
 
@@ -50,7 +49,6 @@ __all__ = [
     "ColumnQuality",
     "EventLevel",
     "Kind",
-    "LocalStorage",
     "ObjectInfo",
     "ParsedLocation",
     "PartitionEvent",
