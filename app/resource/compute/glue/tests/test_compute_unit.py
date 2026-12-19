@@ -112,14 +112,14 @@ class TestExecute:
         _run = _make(_c).execute({"vault": "v"})
         assert _run.status == ComputeStatus.COMPLETED
         assert _run.result == {"job_run_id": "jr_1", "state": "SUCCEEDED", "execution_seconds": 7}
-        _job, _arguments = _c.start_job_run.call_args.args
-        assert _job == "fortress-job"
-        assert json.loads(_arguments["--payload"]) == {"vault": "v"}
+        _kwargs = _c.start_job_run.call_args.kwargs
+        assert _kwargs["job_name"] == "fortress-job"
+        assert json.loads(_kwargs["arguments"]["--payload"]) == {"vault": "v"}
 
     def test_payload_keeps_non_ascii_characters(self):
         _c = _client(_info("SUCCEEDED"))
         _make(_c).execute({"name": "数据"})
-        assert "数据" in _c.start_job_run.call_args.args[1]["--payload"]
+        assert "数据" in _c.start_job_run.call_args.kwargs["arguments"]["--payload"]
 
     @pytest.mark.parametrize("state", ["FAILED", "ERROR", "TIMEOUT", "EXPIRED", "STOPPED"])
     def test_end_states_other_than_succeeded_fail_the_run(self, state):
