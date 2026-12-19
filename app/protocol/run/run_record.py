@@ -65,6 +65,7 @@ class RunRecord(IProtocolDomain):
         Run(run_id=self.run_id)
         if not self.owner:
             raise ValueError("RunRecord: owner cannot be empty")
+
         _started_naive: bool = self.started_at.tzinfo is None
         _finished_naive: bool = self.finished_at is not None and self.finished_at.tzinfo is None
         if _started_naive or _finished_naive:
@@ -76,7 +77,10 @@ class RunRecord(IProtocolDomain):
         _is_running: bool = self.status == RunStatus.RUNNING
         _has_finished: bool = self.finished_at is not None
         if _is_running == _has_finished:
-            _msg: str = f"RunRecord: finished_at is set exactly when the run is not running (status={self.status}, finished_at={self.finished_at})"
+            _msg: str = (
+                f"RunRecord: finished_at is set exactly when the run is not running "
+                f"(status={self.status}, finished_at={self.finished_at})"
+            )
             raise ValueError(_msg)
         if self.status == RunStatus.FAILED and not self.error:
             raise ValueError("RunRecord: a failed run needs an error")
@@ -100,7 +104,10 @@ class RunRecord(IProtocolDomain):
         ]
 
     @classmethod
-    def from_rows(cls, rows: list[dict[str, Any]]) -> RunRecord:
+    def from_rows(
+        cls,
+        rows: list[dict[str, Any]],
+    ) -> RunRecord:
         if len(rows) != 1:
             raise ValueError("RunRecord: expected exactly one row")
         _row = rows[0]

@@ -10,10 +10,10 @@ RUN = "20240102T030405Z-0a1b2c3d"
 
 
 class TestRun:
-    def test_datetime_and_month_come_from_the_run_id(self):
+    def test_datetime_and_day_come_from_the_run_id(self):
         run = Run(run_id=RUN)
         assert run.run_datetime == datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
-        assert run.month == "2024-01"
+        assert run.day == "2024-01-02"
 
     def test_malformed_id_is_rejected(self):
         with pytest.raises(ValueError):
@@ -23,8 +23,8 @@ class TestRun:
         run = Run.new(datetime(2024, 5, 6, 7, 8, 9, tzinfo=timezone.utc))
         assert run.run_id.startswith("20240506T070809Z-")
 
-    def test_month_is_the_utc_month(self):
-        assert Run(run_id="20240131T235959Z-0a1b2c3d").month == "2024-01"
+    def test_day_is_the_utc_day(self):
+        assert Run(run_id="20240131T235959Z-0a1b2c3d").day == "2024-01-31"
 
     def test_properties_are_not_exported(self):
         assert Run(run_id=RUN).to_dict() == {"run_id": RUN}

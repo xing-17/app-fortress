@@ -29,8 +29,8 @@ class Run(IProtocolDomain):
     ----------
         run_datetime (datetime):
             Start time in UTC, to the second.
-        month (str):
-            `YYYY-MM` of the start time, the folder the run record lives in.
+        day (str):
+            `YYYY-MM-DD` of the start time, the folder the run record lives in.
 
     Methods:
     ----------
@@ -63,8 +63,9 @@ class Run(IProtocolDomain):
     @property
     def run_datetime(self) -> datetime:
         _stamp: str = self.run_id.split("-", 1)[0]
-        return datetime.strptime(_stamp, _RUN_TIME_FORMAT).replace(tzinfo=timezone.utc)
+        _dt: datetime = datetime.strptime(_stamp, _RUN_TIME_FORMAT)
+        return _dt.replace(tzinfo=timezone.utc)
 
     @property
-    def month(self) -> str:
-        return self.run_datetime.strftime("%Y-%m")
+    def day(self) -> str:
+        return self.run_datetime.strftime("%Y-%m-%d")
