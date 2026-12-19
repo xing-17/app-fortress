@@ -22,7 +22,7 @@ from app.protocol.run.run_record import RunRecord
 from app.protocol.run.run_status import RunStatus
 from app.resource.source._common._dataset import BaseDataset
 from app.resource.source._common._source import BaseSource
-from app.resource.vault import Vault, run_months, write_manifest
+from app.resource.vault import Vault, run_days, write_manifest
 from app.service._common._service import BaseService
 from app.service._common.auth import Principal
 from app.service.machine.service.service import MachineService
@@ -543,10 +543,10 @@ class NodeService(BaseService[NodeServiceSetting]):
         _read: AssetRead = _dataset.asset_read()
         _layout: AssetLayout = AssetLayout(source=_dataset.source, dataset=_dataset.name)
 
-        # Newest month first, stop as soon as the limit is met
+        # Newest day first, stop as soon as the limit is met
         _runs: list[RunRecord] = []
-        for _month in run_months(_dataset.storage, _layout):
-            for _record in reversed(_read.list_runs([_month])):
+        for _day in run_days(_dataset.storage, _layout):
+            for _record in reversed(_read.list_runs([_day])):
                 if status is None or _record.status.value == status:
                     _runs.append(_record)
             if limit is not None and len(_runs) >= limit:

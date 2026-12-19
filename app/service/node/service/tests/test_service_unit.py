@@ -273,14 +273,14 @@ class TestRuns:
     def test_dataset_without_runs_is_empty(self, service):
         assert service.list_runs("src", "alpha") == []
 
-    def test_newest_first_and_limit_across_months(self, service, vault):
+    def test_newest_first_and_limit_across_days(self, service, vault):
         _dataset = vault.dataset("src", "alpha")
-        for _id in ("20240115T000000Z-00000001", "20240215T000000Z-00000002", "20240315T000000Z-00000003"):
+        for _id in ("20240115T000000Z-00000001", "20240116T000000Z-00000002", "20240215T000000Z-00000003"):
             _dataset.run(run=Run(run_id=_id))
         _all = service.list_runs("src", "alpha")
         assert [r["id"] for r in _all] == [
-            "20240315T000000Z-00000003",
-            "20240215T000000Z-00000002",
+            "20240215T000000Z-00000003",
+            "20240116T000000Z-00000002",
             "20240115T000000Z-00000001",
         ]
         assert [r["id"] for r in service.list_runs("src", "alpha", limit=2)] == [r["id"] for r in _all[:2]]
@@ -509,7 +509,7 @@ class TestRecoverRunsOnStart:
         assert _dataset.asset_read().read_run(_run.run_id).status == RunStatus.RUNNING
 
     def test_an_unreadable_vault_does_not_block_the_start(self, log, vault, monkeypatch):
-        def _boom(self, months=None):
+        def _boom(self, days=None):
             raise OSError("storage down")
 
         monkeypatch.setattr(FakeDataset, "fail_interrupted", _boom)

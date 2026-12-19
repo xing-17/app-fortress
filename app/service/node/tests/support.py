@@ -7,9 +7,10 @@ import polars as pl
 from app.internal.logstream import LogStream
 from app.protocol.run.run import Run
 from app.protocol.run.run_record import RunRecord
-from app.protocol.storage.local_storage import LocalStorage
+from app.resource._client.local.client import LocalObjectClient
 from app.resource.source._common.tests.fakes.base import FakeSource
 from app.resource.vault import Vault
+from app.resource.vault.object_storage import ObjectStorage
 from app.setting import LocalVaultSetting
 
 
@@ -22,7 +23,7 @@ def build_vault(
 ) -> Vault:
     """A local vault under `root` with one fake source (datasets alpha and beta), the way the node tests use it."""
     _path: Path = root / name
-    _storage: LocalStorage = LocalStorage(_path)
+    _storage: ObjectStorage = ObjectStorage(LocalObjectClient(_path))
     _source: FakeSource = FakeSource(
         name=source,
         max_threads=max_threads,
