@@ -175,7 +175,7 @@ class TestRunEventsOfTheRun:
 
 
 class TestFailInterrupted:
-    # The current month, where fail_interrupted looks by default
+    # A run of today, where fail_interrupted looks by default
     def _running(self, dataset, owner: str) -> str:
         _run_id: str = Run.new().run_id
         _writer: AssetWrite = dataset.asset_write()

@@ -76,9 +76,9 @@ class BaseDataset(
         run(params: dict[str, Any] | None = None, run: Run | None = None) -> RunRecord:
             Run the dataset once and return the finished record, a failure is recorded and re-raised.
             Pass the `run` of an earlier attempt to redrive it. Only the partitions the run wrote are cleaned.
-        fail_interrupted(months: list[str] | None = None) -> list[RunRecord]:
-            Mark the records of this owner that are still running as failed (error `interrupted`), months
-            default to this and last. Call it only when no run of the owner can be alive, e.g. a node that
+        fail_interrupted(days: list[str] | None = None) -> list[RunRecord]:
+            Mark the records of this owner that are still running as failed (error `interrupted`), days
+            default to the last 7. Call it only when no run of the owner can be alive, e.g. a node that
             has just started, never from a compute. Nothing calls it for you.
         asset_read(tier: Tier = Tier.ORIGIN) -> AssetRead:
             Reader of a tier of the dataset, origin by default.
@@ -154,9 +154,9 @@ class BaseDataset(
 
     def fail_interrupted(
         self,
-        months: list[str] | None = None,
+        days: list[str] | None = None,
     ) -> list[RunRecord]:
-        _failed: list[RunRecord] = self.asset_write().fail_interrupted(self.owner, months)
+        _failed: list[RunRecord] = self.asset_write().fail_interrupted(self.owner, days)
         if _failed:
             self.log_stream.warning(f"Dataset {self.name} failed {len(_failed)} interrupted runs of {self.owner}")
         return _failed

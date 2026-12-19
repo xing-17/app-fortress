@@ -5,8 +5,8 @@ import logging
 import pytest
 
 from app.internal.logstream import LogStream
-from app.protocol.storage.local_storage import LocalStorage
 from app.resource.source._common.tests.fakes.base import FakeSource
+from app.resource.vault.local_storage import LocalStorage
 
 
 class RecordCollector(logging.Handler):

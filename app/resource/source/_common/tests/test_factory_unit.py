@@ -4,12 +4,12 @@ import pytest
 
 from app.internal.constant.sourceprovider import SourceProvider
 from app.internal.logstream import LogStream
-from app.protocol.storage.local_storage import LocalStorage
 from app.resource.source._common._factory import SourceFactory
 from app.resource.source._common._source import BaseSource
 from app.resource.source.abs.source import ABSSource
 from app.resource.source.rba.source import RBASource
 from app.resource.source.tushare.source import TushareSource
+from app.resource.vault.local_storage import LocalStorage
 from app.setting._source import (
     ABSSourceSetting,
     NSWVGSourceSetting,
