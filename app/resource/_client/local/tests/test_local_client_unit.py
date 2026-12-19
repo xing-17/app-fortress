@@ -13,268 +13,165 @@ def _set_mtime(path: Path, timestamp: float) -> None:
     os.utime(path, (timestamp, timestamp))
 
 
-class TestWriteBytes:
-    def test_writes_content_to_new_file(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        LocalObjectClient.write_bytes(_target, b"hello")
-        assert _target.read_bytes() == b"hello"
-
-    def test_creates_missing_parent_directories(self, tmp_path):
-        _target = tmp_path / "nested" / "deeper" / "a.txt"
-        LocalObjectClient.write_bytes(_target, b"hello")
-        assert _target.exists()
-
-    def test_overwrites_existing_file(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        _target.write_bytes(b"old")
-        LocalObjectClient.write_bytes(_target, b"new")
-        assert _target.read_bytes() == b"new"
-
-    def test_writes_empty_bytes(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        LocalObjectClient.write_bytes(_target, b"")
-        assert _target.read_bytes() == b""
-
-    def test_existing_parent_directory_is_not_disturbed(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        LocalObjectClient.write_bytes(_target, b"hello")
-        assert tmp_path.is_dir()
+@pytest.fixture
+def client(tmp_path):
+    return LocalObjectClient(tmp_path / "bucket")
 
 
-class TestReadBytes:
-    def test_reads_back_written_content(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        _target.write_bytes(b"payload")
-        assert LocalObjectClient.read_bytes(_target) == b"payload"
+def _keys(client: LocalObjectClient, **kwargs) -> list[str]:
+    return [o["key"] for o in client.list_objects(**kwargs)]
 
-    def test_missing_file_raises_file_not_found_error(self, tmp_path):
-        _target = tmp_path / "missing.txt"
+
+class TestRoot:
+    def test_root_is_created(self, tmp_path):
+        LocalObjectClient(tmp_path / "a" / "b")
+        assert (tmp_path / "a" / "b").is_dir()
+
+
+class TestWriteRead:
+    def test_write_then_read_creates_parents(self, client):
+        client.write_bytes("a/b/c.bin", b"hello")
+        assert client.read_bytes("a/b/c.bin") == b"hello"
+        assert (client.root / "a" / "b" / "c.bin").is_file()
+
+    def test_write_overwrites(self, client):
+        client.write_bytes("a.bin", b"1")
+        client.write_bytes("a.bin", b"22")
+        assert client.read_bytes("a.bin") == b"22"
+
+    def test_write_empty_bytes(self, client):
+        client.write_bytes("a.bin", b"")
+        assert client.read_bytes("a.bin") == b""
+
+    def test_write_leaves_no_temporary_file(self, client):
+        client.write_bytes("d/a.bin", b"1")
+        assert [p.name for p in (client.root / "d").iterdir()] == ["a.bin"]
+
+    def test_read_missing_raises_file_not_found(self, client):
         with pytest.raises(FileNotFoundError):
-            LocalObjectClient.read_bytes(_target)
-
-    def test_directory_raises_is_a_directory_error(self, tmp_path):
-        with pytest.raises(IsADirectoryError):
-            LocalObjectClient.read_bytes(tmp_path)
+            client.read_bytes("missing.bin")
 
 
 class TestGetObject:
-    def test_returns_path_key_as_path_instance(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        _target.write_bytes(b"payload")
-        _meta = LocalObjectClient.get_object(_target)
-        assert isinstance(_meta["path"], Path)
-        assert _meta["path"] == _target
+    def test_reports_key_size_and_mtime(self, client):
+        client.write_bytes("a.bin", b"payload")
+        _set_mtime(client.root / "a.bin", 1_000_000)
+        assert client.get_object("a.bin") == {"key": "a.bin", "size": 7, "last_modified": 1_000_000}
 
-    def test_stat_dict_reports_actual_file_size(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        _target.write_bytes(b"payload")
-        _meta = LocalObjectClient.get_object(_target)
-        assert _meta["stat"]["st_size"] == len(b"payload")
-
-    def test_stat_dict_contains_expected_keys(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        _target.write_bytes(b"payload")
-        _meta = LocalObjectClient.get_object(_target)
-        assert set(_meta["stat"].keys()) == {
-            "st_mode",
-            "st_ino",
-            "st_dev",
-            "st_nlink",
-            "st_uid",
-            "st_gid",
-            "st_size",
-            "st_atime",
-            "st_mtime",
-            "st_ctime",
-        }
-
-    def test_missing_file_raises_file_not_found_error(self, tmp_path):
+    def test_missing_raises_file_not_found(self, client):
         with pytest.raises(FileNotFoundError):
-            LocalObjectClient.get_object(tmp_path / "missing.txt")
+            client.get_object("missing.bin")
 
-    def test_directory_is_accepted_without_error(self, tmp_path):
-        # Docstring claims "single file" but get_object has no is_file() guard;
-        # calling it on a directory silently succeeds instead of raising.
-        _meta = LocalObjectClient.get_object(tmp_path)
-        assert _meta["path"] == tmp_path
-
-
-class TestListObjectsBasics:
-    def test_missing_directory_returns_empty_list(self, tmp_path):
-        assert LocalObjectClient.list_objects(tmp_path / "missing") == []
-
-    def test_file_path_instead_of_directory_returns_empty_list(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        _target.write_bytes(b"x")
-        assert LocalObjectClient.list_objects(_target) == []
-
-    def test_empty_directory_returns_empty_list(self, tmp_path):
-        assert LocalObjectClient.list_objects(tmp_path) == []
-
-    def test_lists_files_at_top_level(self, tmp_path):
-        (tmp_path / "a.txt").write_bytes(b"a")
-        (tmp_path / "b.txt").write_bytes(b"b")
-        _result = LocalObjectClient.list_objects(tmp_path)
-        assert {m["path"] for m in _result} == {tmp_path / "a.txt", tmp_path / "b.txt"}
-
-    def test_recurses_into_nested_directories(self, tmp_path):
-        _nested = tmp_path / "sub"
-        _nested.mkdir()
-        (_nested / "c.txt").write_bytes(b"c")
-        _result = LocalObjectClient.list_objects(tmp_path)
-        assert _nested / "c.txt" in {m["path"] for m in _result}
-
-    def test_directories_themselves_are_excluded_from_results(self, tmp_path):
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "c.txt").write_bytes(b"c")
-        _result = LocalObjectClient.list_objects(tmp_path)
-        assert all(p["path"].is_file() for p in _result)
-        assert (tmp_path / "sub") not in {m["path"] for m in _result}
-
-    def test_results_are_sorted_by_path(self, tmp_path):
-        (tmp_path / "b.txt").write_bytes(b"b")
-        (tmp_path / "a.txt").write_bytes(b"a")
-        (tmp_path / "c.txt").write_bytes(b"c")
-        _paths = [m["path"] for m in LocalObjectClient.list_objects(tmp_path)]
-        assert _paths == sorted(_paths)
-
-    def test_each_entry_matches_get_object_shape(self, tmp_path):
-        (tmp_path / "a.txt").write_bytes(b"a")
-        _result = LocalObjectClient.list_objects(tmp_path)
-        assert _result[0].keys() == {"path", "stat"}
+    def test_folder_raises_file_not_found(self, client):
+        client.write_bytes("d/x.bin", b"1")
+        with pytest.raises(FileNotFoundError):
+            client.get_object("d")
 
 
-class TestListObjectsSinceUntilFilters:
-    def _make_files_with_mtimes(self, tmp_path) -> dict[str, Path]:
-        _old = tmp_path / "old.txt"
-        _mid = tmp_path / "mid.txt"
-        _new = tmp_path / "new.txt"
-        for _p in (_old, _mid, _new):
-            _p.write_bytes(b"x")
-        _set_mtime(_old, 1_000_000)
-        _set_mtime(_mid, 2_000_000)
-        _set_mtime(_new, 3_000_000)
-        return {"old": _old, "mid": _mid, "new": _new}
-
-    def test_since_as_float_excludes_older_files(self, tmp_path):
-        _files = self._make_files_with_mtimes(tmp_path)
-        _result = LocalObjectClient.list_objects(tmp_path, since=1_500_000)
-        assert {m["path"] for m in _result} == {_files["mid"], _files["new"]}
-
-    def test_since_as_datetime_is_converted_to_timestamp(self, tmp_path):
-        _files = self._make_files_with_mtimes(tmp_path)
-        _since = datetime.fromtimestamp(1_500_000)
-        _result = LocalObjectClient.list_objects(tmp_path, since=_since)
-        assert {m["path"] for m in _result} == {_files["mid"], _files["new"]}
-
-    def test_until_as_float_excludes_newer_files(self, tmp_path):
-        _files = self._make_files_with_mtimes(tmp_path)
-        _result = LocalObjectClient.list_objects(tmp_path, until=2_500_000)
-        assert {m["path"] for m in _result} == {_files["old"], _files["mid"]}
-
-    def test_until_as_datetime_is_converted_to_timestamp(self, tmp_path):
-        _files = self._make_files_with_mtimes(tmp_path)
-        _until = datetime.fromtimestamp(2_500_000)
-        _result = LocalObjectClient.list_objects(tmp_path, until=_until)
-        assert {m["path"] for m in _result} == {_files["old"], _files["mid"]}
-
-    def test_since_and_until_combined_selects_middle_range(self, tmp_path):
-        _files = self._make_files_with_mtimes(tmp_path)
-        _result = LocalObjectClient.list_objects(
-            tmp_path,
-            since=1_500_000,
-            until=2_500_000,
-        )
-        assert {m["path"] for m in _result} == {_files["mid"]}
-
-    def test_since_boundary_is_inclusive(self, tmp_path):
-        _files = self._make_files_with_mtimes(tmp_path)
-        _result = LocalObjectClient.list_objects(tmp_path, since=2_000_000)
-        assert _files["mid"] in {m["path"] for m in _result}
-
-    def test_until_boundary_is_inclusive(self, tmp_path):
-        _files = self._make_files_with_mtimes(tmp_path)
-        _result = LocalObjectClient.list_objects(tmp_path, until=2_000_000)
-        assert _files["mid"] in {m["path"] for m in _result}
+class TestDeleteObject:
+    def test_removes_and_tolerates_missing(self, client):
+        client.write_bytes("a.bin", b"1")
+        client.delete_object("a.bin")
+        client.delete_object("a.bin")
+        assert _keys(client) == []
 
 
-class TestListObjectsRecursive:
-    def _make_nested_files(self, tmp_path) -> None:
-        (tmp_path / "top.txt").write_bytes(b"top")
-        _nested = tmp_path / "sub"
-        _nested.mkdir()
-        (_nested / "nested.txt").write_bytes(b"nested")
+class TestListObjects:
+    def test_empty_bucket(self, client):
+        assert client.list_objects() == []
 
-    def test_recursive_true_includes_nested_files(self, tmp_path):
-        self._make_nested_files(tmp_path)
-        _result = LocalObjectClient.list_objects(tmp_path, recursive=True)
-        assert {m["path"] for m in _result} == {
-            tmp_path / "top.txt",
-            tmp_path / "sub" / "nested.txt",
-        }
+    def test_is_recursive_sorted_and_sized(self, client):
+        client.write_bytes("d/b.bin", b"22")
+        client.write_bytes("d/a/c.bin", b"1")
+        client.write_bytes("e/x.bin", b"1")
+        assert [(o["key"], o["size"]) for o in client.list_objects("d/")] == [("d/a/c.bin", 1), ("d/b.bin", 2)]
 
-    def test_recursive_false_excludes_nested_files(self, tmp_path):
-        self._make_nested_files(tmp_path)
-        _result = LocalObjectClient.list_objects(tmp_path, recursive=False)
-        assert {m["path"] for m in _result} == {tmp_path / "top.txt"}
+    def test_entry_shape(self, client):
+        client.write_bytes("a.bin", b"1")
+        assert client.list_objects()[0].keys() == {"key", "size", "last_modified"}
 
-    def test_recursive_defaults_to_true(self, tmp_path):
-        self._make_nested_files(tmp_path)
-        _result = LocalObjectClient.list_objects(tmp_path)
-        assert tmp_path / "sub" / "nested.txt" in {m["path"] for m in _result}
+    def test_prefix_is_a_string_prefix(self, client):
+        client.write_bytes("year=2023/a.bin", b"1")
+        client.write_bytes("year=20230/a.bin", b"1")
+        client.write_bytes("yearly.bin", b"1")
+        assert _keys(client, prefix="year=2023/") == ["year=2023/a.bin"]
+        assert _keys(client, prefix="year=2023") == ["year=2023/a.bin", "year=20230/a.bin"]
+        assert _keys(client, prefix="year") == ["year=2023/a.bin", "year=20230/a.bin", "yearly.bin"]
+
+    def test_missing_prefix_is_empty(self, client):
+        assert client.list_objects("nothing/here/") == []
+
+    def test_temporary_files_are_not_listed(self, client):
+        client.write_bytes("d/a.bin", b"1")
+        (client.root / "d" / "half.bin.ab12.tmp").write_bytes(b"x")
+        assert _keys(client, prefix="d/") == ["d/a.bin"]
+
+    def test_a_file_deleted_during_the_listing_is_skipped(self, client, monkeypatch):
+        client.write_bytes("d/a.bin", b"1")
+        client.write_bytes("d/b.bin", b"22")
+        real_stat = Path.stat
+
+        def stat(self, *args, **kwargs):
+            if self.name == "a.bin":
+                raise FileNotFoundError(self)
+            return real_stat(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", stat)
+        assert _keys(client, prefix="d/") == ["d/b.bin"]
+
+    def test_pattern_matches_the_key(self, client):
+        client.write_bytes("d/a.csv", b"1")
+        client.write_bytes("d/b.bin", b"1")
+        assert _keys(client, pattern="*.csv") == ["d/a.csv"]
+
+    def test_recursive_false_lists_direct_children_only(self, client):
+        client.write_bytes("top.bin", b"1")
+        client.write_bytes("sub/nested.bin", b"1")
+        assert _keys(client, recursive=False) == ["top.bin"]
+        assert _keys(client, prefix="sub/", recursive=False) == ["sub/nested.bin"]
+
+
+class TestListObjectsSinceUntil:
+    @pytest.fixture
+    def timed(self, client):
+        for _name, _ts in (("old", 1_000_000), ("mid", 2_000_000), ("new", 3_000_000)):
+            client.write_bytes(f"{_name}.bin", b"x")
+            _set_mtime(client.root / f"{_name}.bin", _ts)
+        return client
+
+    def test_since_excludes_older(self, timed):
+        assert _keys(timed, since=1_500_000) == ["mid.bin", "new.bin"]
+
+    def test_until_excludes_newer(self, timed):
+        assert _keys(timed, until=2_500_000) == ["mid.bin", "old.bin"]
+
+    def test_since_and_until_select_the_middle(self, timed):
+        assert _keys(timed, since=1_500_000, until=2_500_000) == ["mid.bin"]
+
+    def test_bounds_are_inclusive(self, timed):
+        assert _keys(timed, since=2_000_000, until=2_000_000) == ["mid.bin"]
+
+    def test_datetime_bounds_are_converted(self, timed):
+        _bound = datetime.fromtimestamp(1_500_000)
+        assert _keys(timed, since=_bound) == ["mid.bin", "new.bin"]
+        assert _keys(timed, until=_bound) == ["old.bin"]
 
 
 class TestListFolders:
-    def test_missing_directory_returns_empty_list(self, tmp_path):
-        assert LocalObjectClient.list_folders(tmp_path / "missing") == []
+    def test_empty_bucket(self, client):
+        assert client.list_folders() == []
 
-    def test_file_path_instead_of_directory_returns_empty_list(self, tmp_path):
-        _target = tmp_path / "a.txt"
-        _target.write_bytes(b"x")
-        assert LocalObjectClient.list_folders(_target) == []
+    def test_lists_nested_folders_with_a_trailing_slash(self, client):
+        client.write_bytes("a/b/x.bin", b"1")
+        client.write_bytes("c/y.bin", b"1")
+        assert client.list_folders() == [{"prefix": "a/"}, {"prefix": "a/b/"}, {"prefix": "c/"}]
 
-    def test_empty_directory_returns_empty_list(self, tmp_path):
-        assert LocalObjectClient.list_folders(tmp_path) == []
+    def test_recursive_false_lists_direct_children_only(self, client):
+        client.write_bytes("a/b/x.bin", b"1")
+        assert client.list_folders(recursive=False) == [{"prefix": "a/"}]
+        assert client.list_folders("a/", recursive=False) == [{"prefix": "a/b/"}]
 
-    def test_lists_top_level_folders(self, tmp_path):
-        (tmp_path / "sub1").mkdir()
-        (tmp_path / "sub2").mkdir()
-        _result = LocalObjectClient.list_folders(tmp_path)
-        assert {m["path"] for m in _result} == {tmp_path / "sub1", tmp_path / "sub2"}
-
-    def test_files_are_excluded_from_results(self, tmp_path):
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "a.txt").write_bytes(b"a")
-        _result = LocalObjectClient.list_folders(tmp_path)
-        assert all(p["path"].is_dir() for p in _result)
-        assert (tmp_path / "a.txt") not in {m["path"] for m in _result}
-
-    def test_results_are_sorted_by_path(self, tmp_path):
-        (tmp_path / "b").mkdir()
-        (tmp_path / "a").mkdir()
-        (tmp_path / "c").mkdir()
-        _paths = [m["path"] for m in LocalObjectClient.list_folders(tmp_path)]
-        assert _paths == sorted(_paths)
-
-    def test_recursive_true_includes_nested_folders(self, tmp_path):
-        _nested = tmp_path / "sub" / "deeper"
-        _nested.mkdir(parents=True)
-        _result = LocalObjectClient.list_folders(tmp_path, recursive=True)
-        assert {m["path"] for m in _result} == {tmp_path / "sub", _nested}
-
-    def test_recursive_false_excludes_nested_folders(self, tmp_path):
-        _nested = tmp_path / "sub" / "deeper"
-        _nested.mkdir(parents=True)
-        _result = LocalObjectClient.list_folders(tmp_path, recursive=False)
-        assert {m["path"] for m in _result} == {tmp_path / "sub"}
-
-    def test_recursive_defaults_to_true(self, tmp_path):
-        _nested = tmp_path / "sub" / "deeper"
-        _nested.mkdir(parents=True)
-        _result = LocalObjectClient.list_folders(tmp_path)
-        assert _nested in {m["path"] for m in _result}
-
-    def test_each_entry_matches_get_object_shape(self, tmp_path):
-        (tmp_path / "sub").mkdir()
-        _result = LocalObjectClient.list_folders(tmp_path)
-        assert _result[0].keys() == {"path", "stat"}
+    def test_pattern_matches_the_prefix(self, client):
+        client.write_bytes("a/x.bin", b"1")
+        client.write_bytes("b/x.bin", b"1")
+        assert client.list_folders(pattern="b*") == [{"prefix": "b/"}]

@@ -1,152 +1,180 @@
 from __future__ import annotations
 
 import os
+import secrets
+from collections.abc import Iterator
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from app.internal.util.clock import IClock
+
+_TMP_SUFFIX = ".tmp"
 
 
 class LocalObjectClient:
     """
-    Local filesystem object management.
+    A directory used like a bucket, same calls as `S3Client` and `OSSClient`, keys are "/" paths under the root.
+
+    A write goes to a sibling file ending with ".tmp", is synced, then renamed over the target;
+    the temporary files are never listed.
+
+    Args:
+    ----------
+        root (Path | str):
+            Directory acting as the bucket, created when missing.
 
     Methods:
     ----------
-        write_bytes(path, data) -> None:
-            Write raw bytes to path, creating parent directories as needed.
-        read_bytes(path) -> bytes:
-            Read raw bytes from path.
-        list_objects(path, pattern=None, since=None, until=None, recursive=True) -> list[dict[str, Any]]:
-            List files under path (directories are excluded), optionally filtered by pattern/modified time.
-            When recursive is False, only direct children of path are listed.
-        list_folders(path, pattern=None, recursive=True) -> list[dict[str, Any]]:
-            List subdirectories under path. When recursive is False, only direct children of path are listed.
-        get_object(path) -> dict[str, Any]:
-            Return path and stat metadata for a single filesystem entry.
-        delete_object(path) -> None:
-            Delete path if it is a file, or recursively delete its contents if it is a directory.
+        write_bytes(key, data) -> None:
+            Write an object atomically, creating parent directories as needed.
+        read_bytes(key) -> bytes:
+            Read an object, raises FileNotFoundError when it does not exist.
+        list_objects(prefix="", pattern=None, since=None, until=None, recursive=True) -> list[dict[str, Any]]:
+            List objects whose key starts with the prefix, sorted by key.
+            When recursive is False, only the objects directly under the prefix are listed.
+        list_folders(prefix="", pattern=None, recursive=True) -> list[dict[str, Any]]:
+            List folders (a "prefix" ending with "/") whose key starts with the prefix, sorted by prefix.
+        get_object(key) -> dict[str, Any]:
+            Get metadata of one object; raises FileNotFoundError when the key is missing or is a folder.
+        delete_object(key) -> None:
+            Delete the object at key, a missing one is not an error.
+
+    Example:
+    ----------
+        >>> client = LocalObjectClient("/data/vault")
+        >>> client.write_bytes("path/to/key", b"hello world")
 
     """
 
-    @staticmethod
-    def write_bytes(
-        path: Path,
-        data: bytes,
+    def __init__(
+        self,
+        root: Path | str,
     ) -> None:
-        path.parent.mkdir(
+        self.root: Path = Path(root).expanduser().resolve()
+        self.root.mkdir(
             parents=True,
             exist_ok=True,
         )
-        path.write_bytes(data)
 
-    @staticmethod
-    def read_bytes(path: Path) -> bytes:
-        return path.read_bytes()
+    def write_bytes(
+        self,
+        key: str,
+        data: bytes,
+    ) -> None:
+        _target: Path = self._path(key)
+        _target.parent.mkdir(parents=True, exist_ok=True)
+        _tmp: Path = _target.with_name(f"{_target.name}.{secrets.token_hex(4)}{_TMP_SUFFIX}")
+        try:
+            with open(_tmp, "wb") as _f:
+                _f.write(data)
+                _f.flush()
+                os.fsync(_f.fileno())
+            os.replace(_tmp, _target)
+        finally:
+            _tmp.unlink(missing_ok=True)
 
-    @staticmethod
-    def _get_glob_iter(
-        path: Path,
-        recursive: bool = True,
-    ) -> Iterator[Path]:
-        if recursive:
-            return path.rglob("*")
-        else:
-            return path.glob("*")
+    def read_bytes(
+        self,
+        key: str,
+    ) -> bytes:
+        return self._path(key).read_bytes()
 
-    @staticmethod
     def list_objects(
-        path: Path,
+        self,
+        prefix: str = "",
         pattern: str | None = None,
         since: datetime | float | None = None,
         until: datetime | float | None = None,
         recursive: bool = True,
     ) -> list[dict[str, Any]]:
-        _om_list: list[dict[str, Any]] = []
-        if not path.is_dir():
-            return []
-        if since is not None and isinstance(since, datetime):
-            _dt: datetime = IClock.from_datetime(since, timezone="UTC")
-            since = _dt.timestamp()
-        if until is not None and isinstance(until, datetime):
-            _dt: datetime = IClock.from_datetime(until, timezone="UTC")
-            until = _dt.timestamp()
-        _iter = LocalObjectClient._get_glob_iter(
-            path=path,
-            recursive=recursive,
-        )
-        for _path in _iter:
-            if _path.is_file():
-                _res: Path = _path.resolve()
-                if pattern and not fnmatchcase(str(_res), pattern):
-                    continue
-                _meta: dict[str, Any] = LocalObjectClient.get_object(_res)
-                _m_stat: dict[str, Any] = _meta.get("stat", {})
-                _st_mtime: float | None = _m_stat.get("st_mtime", None)
-                if since is not None and _st_mtime is not None and _st_mtime < since:
-                    continue
-                if until is not None and _st_mtime is not None and _st_mtime > until:
-                    continue
-                _om_list.append(_meta)
-        _om_list: list[dict[str, Any]] = sorted(
-            _om_list,
-            key=lambda x: x["path"],
-        )
-        return _om_list
+        if isinstance(since, datetime):
+            since = IClock.from_datetime(since, timezone="UTC").timestamp()
+        if isinstance(until, datetime):
+            until = IClock.from_datetime(until, timezone="UTC").timestamp()
 
-    @staticmethod
+        _found: list[dict[str, Any]] = []
+        for _dir, _, _names in self._walk(prefix, recursive):
+            for _name in _names:
+                # A write in progress, not an object yet
+                if _name.endswith(_TMP_SUFFIX):
+                    continue
+                _file: Path = _dir / _name
+                _key: str = _file.relative_to(self.root).as_posix()
+                if not _key.startswith(prefix):
+                    continue
+                if pattern and not fnmatchcase(_key, pattern):
+                    continue
+                # A concurrent delete may remove the file after the walk saw it
+                try:
+                    _stat: os.stat_result = _file.stat()
+                except FileNotFoundError:
+                    continue
+                if since is not None and _stat.st_mtime < since:
+                    continue
+                if until is not None and _stat.st_mtime > until:
+                    continue
+                _found.append({"key": _key, "size": _stat.st_size, "last_modified": _stat.st_mtime})
+        return sorted(_found, key=lambda x: x["key"])
+
     def list_folders(
-        path: Path,
+        self,
+        prefix: str = "",
         pattern: str | None = None,
         recursive: bool = True,
     ) -> list[dict[str, Any]]:
-        _folders: list[dict[str, Any]] = []
-        if not path.is_dir():
-            return []
-        _iter = LocalObjectClient._get_glob_iter(
-            path=path,
-            recursive=recursive,
-        )
-        for _path in _iter:
-            if _path.is_dir():
-                _res: Path = _path.resolve()
-                if pattern and not fnmatchcase(str(_res), pattern):
+        _found: list[dict[str, Any]] = []
+        for _dir, _names, _ in self._walk(prefix, recursive):
+            for _name in _names:
+                _folder: str = (_dir / _name).relative_to(self.root).as_posix() + "/"
+                if not _folder.startswith(prefix):
                     continue
-                _meta: dict[str, Any] = LocalObjectClient.get_object(_res)
-                _folders.append(_meta)
-        _folders = sorted(
-            _folders,
-            key=lambda x: x["path"],
+                if pattern and not fnmatchcase(_folder, pattern):
+                    continue
+                _found.append({"prefix": _folder})
+        return sorted(
+            _found,
+            key=lambda x: x["prefix"],
         )
-        return _folders
 
-    @staticmethod
-    def get_object(path: Path) -> dict[str, Any]:
-        _stat: os.stat_result = path.stat()
+    def get_object(
+        self,
+        key: str,
+    ) -> dict[str, Any]:
+        _file: Path = self._path(key)
+        if not _file.is_file():
+            raise FileNotFoundError(key)
+        _stat: os.stat_result = _file.stat()
         return {
-            "path": path,
-            "stat": {
-                "st_mode": _stat.st_mode,
-                "st_ino": _stat.st_ino,
-                "st_dev": _stat.st_dev,
-                "st_nlink": _stat.st_nlink,
-                "st_uid": _stat.st_uid,
-                "st_gid": _stat.st_gid,
-                "st_size": _stat.st_size,
-                "st_atime": _stat.st_atime,
-                "st_mtime": _stat.st_mtime,
-                "st_ctime": _stat.st_ctime,
-            },
+            "key": key,
+            "size": _stat.st_size,
+            "last_modified": _stat.st_mtime,
         }
 
-    @staticmethod
-    def delete_object(path: Path) -> None:
-        if path.exists():
-            if path.is_file():
-                path.unlink()
-            elif path.is_dir():
-                for child in path.iterdir():
-                    LocalObjectClient.delete_object(child)
-                path.rmdir()
+    def delete_object(
+        self,
+        key: str,
+    ) -> None:
+        self._path(key).unlink(missing_ok=True)
+
+    def _path(
+        self,
+        key: str,
+    ) -> Path:
+        return self.root.joinpath(*key.split("/"))
+
+    def _walk(
+        self,
+        prefix: str,
+        recursive: bool,
+    ) -> Iterator[tuple[Path, list[str], list[str]]]:
+        # The folder part of the prefix bounds the walk, the name part is matched by the caller
+        _folder: str = prefix.rpartition("/")[0]
+        _base: Path = self._path(_folder) if _folder else self.root
+        if not _base.is_dir():
+            return
+        for _dir, _dirs, _files in os.walk(_base):
+            yield Path(_dir), _dirs, _files
+            if not recursive:
+                _dirs.clear()
