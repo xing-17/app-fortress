@@ -16,6 +16,8 @@ from app.protocol.run.run_record import RunRecord
 from app.protocol.run.run_status import RunStatus
 from app.protocol.storage.storage import Storage
 
+_DEFAULT_DAYS = 7
+
 
 class AssetRead:
     """
@@ -58,9 +60,9 @@ class AssetRead:
             Files a run wrote, empty when the run has not finished.
         read_events(run_id: str) -> list[PartitionEvent]:
             Events of a run in the order they were recorded, empty when it has none.
-        list_runs(months: list[str] | None = None) -> list[RunRecord]:
-            Records of the runs that started in the months (`YYYY-MM`), oldest first, default is this and last month.
-        list_running(months: list[str] | None = None, owner: str | None = None) -> list[RunRecord]:
+        list_runs(days: list[str] | None = None) -> list[RunRecord]:
+            Records of the runs that started on the days (`YYYY-MM-DD`), oldest first, default is the last 7 days.
+        list_running(days: list[str] | None = None, owner: str | None = None) -> list[RunRecord]:
             The runs still running, optionally of one owner. The caller judges whether one has timed out.
 
     Raises:
@@ -187,11 +189,12 @@ class AssetRead:
 
     def list_runs(
         self,
-        months: list[str] | None = None,
+        days: list[str] | None = None,
     ) -> list[RunRecord]:
         _records: list[RunRecord] = []
-        for _month in months or self._default_months():
-            for _o in self.storage.list_objects(self.layout.run_path(_month)):
+        for _day in days or self._default_days():
+            _run_path: str = self.layout.run_path(_day)
+            for _o in self.storage.list_objects(_run_path):
                 try:
                     _run_id: str = AssetLayoutParse.parse(_o.location).run_id
                 except ValueError:
@@ -206,11 +209,11 @@ class AssetRead:
 
     def list_running(
         self,
-        months: list[str] | None = None,
+        days: list[str] | None = None,
         owner: str | None = None,
     ) -> list[RunRecord]:
         _results: list[RunRecord] = []
-        for _r in self.list_runs(months):
+        for _r in self.list_runs(days):
             if _r.status != RunStatus.RUNNING:
                 continue
             if owner is not None and _r.owner != owner:
@@ -218,15 +221,15 @@ class AssetRead:
             _results.append(_r)
         return _results
 
-    # This month and the month before it, a run near a month boundary can sit in either
+    # A run that died stays running, so look back a week
     @staticmethod
-    def _default_months() -> list[str]:
+    def _default_days() -> list[str]:
         _now: datetime = datetime.now(timezone.utc)
-        _last_day_prev: datetime = _now.replace(day=1) - timedelta(days=1)
-        return [
-            _last_day_prev.strftime("%Y-%m"),
-            _now.strftime("%Y-%m"),
-        ]
+        _res: list[str] = []
+        for _n in range(_DEFAULT_DAYS - 1, -1, -1):
+            _day: str = (_now - timedelta(days=_n)).strftime("%Y-%m-%d")
+            _res.append(_day)
+        return _res
 
     def _load(
         self,

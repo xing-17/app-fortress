@@ -83,9 +83,9 @@ class AssetWrite:
             Delete the health that has no data file and whose run started more than `grace` ago, so a run in
             progress is not raced. A dataset calls it after each run with the partitions the run wrote;
             None scans the whole dataset and is for manual operation only.
-        fail_interrupted(owner: str, months: list[str] | None = None) -> list[RunRecord]:
+        fail_interrupted(owner: str, days: list[str] | None = None) -> list[RunRecord]:
             Fail the runs of the owner that are still running, for a node restart that knows they are dead.
-            Months are `YYYY-MM`, default is this and last month. Files they left are not touched.
+            Days are `YYYY-MM-DD`, default is the last 7 days. Files they left are not touched.
         build_health(location: str, group: pl.DataFrame, data: bytes, run: Run, definition_hash: str) -> PartitionHealth:
             Health of a file whose business columns are `group` and whose bytes are `data`, shared with `AssetCompact`.
 
@@ -281,10 +281,10 @@ class AssetWrite:
     def fail_interrupted(
         self,
         owner: str,
-        months: list[str] | None = None,
+        days: list[str] | None = None,
     ) -> list[RunRecord]:
         _failed_records: list[RunRecord] = []
-        for _record in self._reader.list_running(months, owner):
+        for _record in self._reader.list_running(days, owner):
             _failed: RunRecord = _record.clone(
                 status=RunStatus.FAILED,
                 finished_at=self._now(),
@@ -344,7 +344,9 @@ class AssetWrite:
         df: pl.DataFrame,
         run: Run,
     ) -> AssetDefinition:
-        _annotations: dict[str, ColumnAnnotation] = {_a.name: _a for _a in self.column_annotations}
+        _annotations: dict[str, ColumnAnnotation] = {}
+        for _a in self.column_annotations:
+            _annotations[_a.name] = _a
 
         # Partition columns come first and are strings, because their values come from the location
         _typed: list[tuple[str, str]] = [(_k, str(pl.String)) for _k in self.partitions]

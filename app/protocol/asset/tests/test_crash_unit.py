@@ -21,7 +21,7 @@ R1 = Run(run_id="20240101T000000Z-00000001")
 R2 = Run(run_id="20240102T000000Z-00000002")
 R3 = Run(run_id="20240103T000000Z-00000003")
 YEARS = ["2022", "2023", "2024"]
-MONTHS = ["2024-01"]
+DAYS = ["2024-01-01"]
 
 
 class Crash(RuntimeError):
@@ -140,7 +140,7 @@ class TestCrashDuringAppend:
             record = reader.read_run(R1.run_id)
             if record is not None:
                 assert record.status is RunStatus.RUNNING
-            _writer(store, layout).fail_interrupted("node", MONTHS)
+            _writer(store, layout).fail_interrupted("node", DAYS)
             if record is not None:
                 assert reader.read_run(R1.run_id).status is RunStatus.FAILED
 

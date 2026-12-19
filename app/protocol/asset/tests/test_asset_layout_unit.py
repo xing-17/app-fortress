@@ -59,12 +59,14 @@ class TestPaths:
             layout.partition_path({"year": "1"}, kind)
 
     def test_run_path(self, layout):
-        assert layout.run_path("2024-01") == f"{BASE}/runs/2024-01"
+        assert layout.run_path("2024-01-02") == f"{BASE}/runs/date=2024-01-02"
 
-    @pytest.mark.parametrize("month", ["", "2024-1", "2024-13", "2024-00", "24-01", "2024/01", None])
-    def test_invalid_month_is_rejected(self, layout, month):
+    @pytest.mark.parametrize(
+        "day", ["", "2024-01", "2024-1-2", "2024-13-01", "2024-00-01", "2024-02-30", "24-01-02", "2024/01/02", None]
+    )
+    def test_invalid_day_is_rejected(self, layout, day):
         with pytest.raises(ValueError):
-            layout.run_path(month)
+            layout.run_path(day)
 
 
 class TestLocations:
@@ -111,10 +113,11 @@ class TestLocations:
         with pytest.raises(ValueError):
             layout.definition_location(RUN, hash8)
 
-    def test_run_locations_sit_in_the_month_of_the_run(self, layout):
-        assert layout.run_location(RUN) == f"{BASE}/runs/2024-01/{RUN}.json"
-        assert layout.files_location(RUN) == f"{BASE}/runs/2024-01/{RUN}.files.json"
-        assert layout.events_location(RUN) == f"{BASE}/runs/2024-01/{RUN}.events.json"
+    def test_run_locations_sit_in_the_day_of_the_run(self, layout):
+        _day = f"{BASE}/runs/date=2024-01-02"
+        assert layout.run_location(RUN) == f"{_day}/{RUN}.json"
+        assert layout.files_location(RUN) == f"{_day}/{RUN}.files.json"
+        assert layout.events_location(RUN) == f"{_day}/{RUN}.events.json"
 
 
 class TestCompactLocations:

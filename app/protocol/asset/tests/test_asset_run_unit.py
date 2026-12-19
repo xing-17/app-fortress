@@ -20,7 +20,7 @@ from app.protocol._common.protocol_json import load_rows
 R1 = Run(run_id="20240101T000000Z-00000001")
 R2 = Run(run_id="20240102T000000Z-00000002")
 R3 = Run(run_id="20240203T000000Z-00000003")
-MONTHS = ["2024-01", "2024-02"]
+DAYS = ["2024-01-01", "2024-01-02", "2024-02-03"]
 
 
 @pytest.fixture
@@ -62,11 +62,11 @@ class TestStart:
         assert record.started_at >= before
         assert (record.finished_at, record.error, record.file_count, record.row_count) == (None, "", 0, 0)
 
-    def test_the_record_is_one_flat_row_in_the_month_of_the_run(self, writer, storage, layout):
+    def test_the_record_is_one_flat_row_in_the_day_of_the_run(self, writer, storage, layout):
         writer.start_run(R1, "node-1", "append")
         rows = load_rows(storage.get(layout.run_location(R1.run_id)))
         assert len(rows) == 1
-        assert layout.run_location(R1.run_id).endswith(f"/runs/2024-01/{R1.run_id}.json")
+        assert layout.run_location(R1.run_id).endswith(f"/runs/date=2024-01-01/{R1.run_id}.json")
         assert set(rows[0]) == {
             "run_id",
             "owner",
@@ -232,32 +232,33 @@ class TestListing:
         _run_to_success(writer, R3, _frame(values=(1, 1)))
         _run_to_success(writer, R1)
         writer.start_run(R2, "node-1", "append")
-        runs = reader.list_runs(MONTHS)
+        runs = reader.list_runs(DAYS)
         assert [r.run_id for r in runs] == [R1.run_id, R2.run_id, R3.run_id]
         assert [r.status for r in runs] == [RunStatus.SUCCESS, RunStatus.RUNNING, RunStatus.SUCCESS]
 
-    def test_list_runs_reads_only_the_given_months(self, writer, reader):
+    def test_list_runs_reads_only_the_given_days(self, writer, reader):
         _run_to_success(writer, R1)
         _run_to_success(writer, R3)
-        assert [r.run_id for r in reader.list_runs(["2024-02"])] == [R3.run_id]
-        assert reader.list_runs(["2023-12"]) == []
+        assert [r.run_id for r in reader.list_runs(["2024-02-03"])] == [R3.run_id]
+        assert [r.run_id for r in reader.list_runs(["2024-01-01"])] == [R1.run_id]
+        assert reader.list_runs(["2023-12-31"]) == []
 
-    def test_the_default_is_this_and_last_month(self, writer, reader):
+    def test_the_default_is_the_last_seven_days(self, writer, reader):
         now = datetime.now(timezone.utc)
-        last = Run.new(now.replace(day=1) - timedelta(days=1))
+        recent = Run.new(now - timedelta(days=6))
         current = Run.new(now)
-        old = Run.new(now.replace(day=1) - timedelta(days=70))
-        for run in (old, last, current):
+        old = Run.new(now - timedelta(days=8))
+        for run in (old, recent, current):
             writer.start_run(run, "node-1", "append")
-        assert [r.run_id for r in reader.list_runs()] == [last.run_id, current.run_id]
+        assert [r.run_id for r in reader.list_runs()] == [recent.run_id, current.run_id]
 
     def test_list_running_keeps_the_running_ones_of_the_owner(self, writer, reader):
         writer.start_run(R1, "node-1", "append")
         writer.start_run(R2, "node-2", "append")
         _run_to_success(writer, R3, owner="node-1")
-        assert [r.run_id for r in reader.list_running(MONTHS)] == [R1.run_id, R2.run_id]
-        assert [r.run_id for r in reader.list_running(MONTHS, owner="node-1")] == [R1.run_id]
-        assert reader.list_running(MONTHS, owner="node-3") == []
+        assert [r.run_id for r in reader.list_running(DAYS)] == [R1.run_id, R2.run_id]
+        assert [r.run_id for r in reader.list_running(DAYS, owner="node-1")] == [R1.run_id]
+        assert reader.list_running(DAYS, owner="node-3") == []
 
     def test_an_unknown_run_reads_as_none(self, reader):
         assert reader.read_run(R1.run_id) is None
@@ -269,7 +270,7 @@ class TestFailInterrupted:
     def test_fails_the_running_runs_of_the_owner(self, writer, reader):
         writer.start_run(R1, "node-1", "append")
         writer.start_run(R2, "node-2", "append")
-        failed = writer.fail_interrupted("node-1", MONTHS)
+        failed = writer.fail_interrupted("node-1", DAYS)
         assert [r.run_id for r in failed] == [R1.run_id]
         record = reader.read_run(R1.run_id)
         assert (record.status, record.error) == (RunStatus.FAILED, "interrupted")
@@ -280,7 +281,7 @@ class TestFailInterrupted:
         done = _run_to_success(writer, R1)
         writer.start_run(R2, "node-1", "append")
         writer.fail_run(R2, "boom")
-        assert writer.fail_interrupted("node-1", MONTHS) == []
+        assert writer.fail_interrupted("node-1", DAYS) == []
         assert reader.read_run(R1.run_id) == done
         assert reader.read_run(R2.run_id).error == "boom"
 
@@ -288,23 +289,23 @@ class TestFailInterrupted:
         writer.start_run(R1, "node-1", "append")
         writer.write(_frame(), R1)
         before = reader.list_files()
-        writer.fail_interrupted("node-1", MONTHS)
+        writer.fail_interrupted("node-1", DAYS)
         assert reader.list_files() == before
 
-    def test_the_default_months_are_this_and_last(self, writer, reader):
+    def test_the_default_days_are_the_last_seven(self, writer, reader):
         now = datetime.now(timezone.utc)
         recent = Run.new(now)
-        old = Run.new(now.replace(day=1) - timedelta(days=70))
+        old = Run.new(now - timedelta(days=8))
         writer.start_run(recent, "node-1", "append")
         writer.start_run(old, "node-1", "append")
         assert [r.run_id for r in writer.fail_interrupted("node-1")] == [recent.run_id]
         assert reader.read_run(old.run_id).status is RunStatus.RUNNING
 
     def test_nothing_to_fail(self, writer):
-        assert writer.fail_interrupted("node-1", MONTHS) == []
+        assert writer.fail_interrupted("node-1", DAYS) == []
 
     def test_an_interrupted_run_can_be_started_again(self, writer, reader):
         writer.start_run(R1, "node-1", "append")
-        writer.fail_interrupted("node-1", MONTHS)
+        writer.fail_interrupted("node-1", DAYS)
         writer.start_run(R1, "node-1", "append")
         assert reader.read_run(R1.run_id).status is RunStatus.RUNNING

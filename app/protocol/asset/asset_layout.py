@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 
 from app.protocol._common.protocol_domain import IProtocolDomain
 from app.protocol.constant.constant import Kind, Tier
 from app.protocol.run.run import Run
 
 _NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_]*$")
-_MONTH_PATTERN = re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])$")
+_DAY_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HASH8_PATTERN = re.compile(r"^[0-9a-f]{8}$")
 _MAX_SEQ = 100_000  # the sequence is five digits
 
@@ -24,7 +25,7 @@ class AssetLayout(IProtocolDomain):
         definitions/<run_id>-<hash8>.json
         <tier>/partitions/<k=v>/.../<run_id>.parquet
         <tier>/health/<k=v>/.../<run_id>.json
-        runs/<yyyy-mm>/<run_id>.json | <run_id>.files.json | <run_id>.events.json
+        runs/date=<yyyy-mm-dd>/<run_id>.json | <run_id>.files.json | <run_id>.events.json
         compact/partitions/<run_id>-<seq>.parquet, compact/health/<run_id>-<seq>.json, compact/snapshot.json
 
     A compact file holds many partitions, so it has no partition folder and is named by the compact run and a
@@ -49,8 +50,8 @@ class AssetLayout(IProtocolDomain):
             Folder of a kind, partitions and health sit under the tier, definitions and runs beside it.
         partition_path(partitions: dict[str, str], kind: Kind = Kind.PARTITIONS) -> str:
             Folder of a partition under partitions or health.
-        run_path(month: str) -> str:
-            Folder of the run objects of a month, `YYYY-MM`.
+        run_path(day: str) -> str:
+            Folder of the run objects of a day, `YYYY-MM-DD` becomes `runs/date=YYYY-MM-DD`.
         data_location(partitions: dict[str, str], run_id: str) -> str:
             Location of a data file.
         compact_location(run_id: str, seq: int) -> str:
@@ -74,7 +75,7 @@ class AssetLayout(IProtocolDomain):
 
     Raises:
     ----------
-        ValueError: A name, partition, month, hash or run id breaks the naming rule.
+        ValueError: A name, partition, day, hash or run id breaks the naming rule.
 
     Example:
     ----------
@@ -129,12 +130,17 @@ class AssetLayout(IProtocolDomain):
 
     def run_path(
         self,
-        month: str,
+        day: str,
     ) -> str:
-        if not isinstance(month, str) or not _MONTH_PATTERN.match(month):
-            _msg: str = f"AssetLayout: invalid month {month!r}"
+        if not isinstance(day, str) or _DAY_PATTERN.match(day) is None:
+            _msg: str = f"AssetLayout: invalid day {day!r}"
             raise ValueError(_msg)
-        return f"{self.kind_path(Kind.RUNS)}/{month}"
+        try:
+            datetime.strptime(day, "%Y-%m-%d")
+        except ValueError:
+            _msg: str = f"AssetLayout: invalid day {day!r}"
+            raise ValueError(_msg) from None
+        return f"{self.kind_path(Kind.RUNS)}/date={day}"
 
     def data_location(
         self,
@@ -187,21 +193,24 @@ class AssetLayout(IProtocolDomain):
         self,
         run_id: str,
     ) -> str:
-        _run_path: str = self.run_path(Run(run_id=run_id).month)
+        _run_day: str = Run(run_id=run_id).day
+        _run_path: str = self.run_path(_run_day)
         return f"{_run_path}/{run_id}.json"
 
     def files_location(
         self,
         run_id: str,
     ) -> str:
-        _run_path: str = self.run_path(Run(run_id=run_id).month)
+        _run_day: str = Run(run_id=run_id).day
+        _run_path: str = self.run_path(_run_day)
         return f"{_run_path}/{run_id}.files.json"
 
     def events_location(
         self,
         run_id: str,
     ) -> str:
-        _run_path: str = self.run_path(Run(run_id=run_id).month)
+        _run_day: str = Run(run_id=run_id).day
+        _run_path: str = self.run_path(_run_day)
         return f"{_run_path}/{run_id}.events.json"
 
     def _require_compact(self) -> None:

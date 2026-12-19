@@ -149,9 +149,11 @@ class AssetLayoutParse:
             _msg: str = f"AssetLayoutParse: invalid run location: {location!r}"
             raise ValueError(_msg)
 
-        # The month folder must be the month of the run id
+        # The folder must be the day of the run id
         _run_id: str = _match.group("run_id")
-        if Run(run_id=_run_id).month != rest[0]:
+        _run_day: str = Run(run_id=_run_id).day
+        _run_path: str = layout.run_path(_run_day)
+        if _run_path != f"{layout.kind_path(Kind.RUNS)}/{rest[0]}":
             _msg: str = f"AssetLayoutParse: invalid run location: {location!r}"
             raise ValueError(_msg)
 
