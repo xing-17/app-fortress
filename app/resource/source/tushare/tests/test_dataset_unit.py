@@ -149,8 +149,8 @@ class TestColumnHelpers:
     def test_add_date_is_the_trade_date_not_the_run_day(self, dataset, monkeypatch):
         _now = datetime(2026, 11, 10, 17, 0, tzinfo=ZoneInfo("UTC"))
         monkeypatch.setattr(
-            IClock, 
-            "current", 
+            IClock,
+            "current",
             staticmethod(lambda timezone=None: _now.astimezone(ITimezone.resolve(timezone))),
         )
         _df = dataset._col_format_date_value(pl.DataFrame({"trade_date": ["20260601", "20260602"]}), ["trade_date"])
