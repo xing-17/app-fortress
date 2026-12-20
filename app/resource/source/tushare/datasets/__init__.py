@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from .tradedates import TradedateDataset
+from .full_tradedates import FullTradedates
 
 __all__ = [
-    "TradedateDataset",
+    "FullTradedates",
 ]

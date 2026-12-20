@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Callable, ClassVar
 
 import polars as pl
@@ -33,6 +34,9 @@ class TushareDataset(BaseDataset):
             Partition keys of the dataset, default is []
         frequency (FrequencyOption):
             Update frequency, default is FrequencyOption.DAY
+        timezone (str):
+            Time zone of every date the dataset takes or stamps (params, delta window, snapshotdate),
+            fixed to "Asia/Shanghai" as Tushare dates are China dates
         write_mode (WriteMode):
             Default is WriteMode.OVERWRITE, a run of the same day replaces the snapshot
         description (str):
@@ -57,7 +61,8 @@ class TushareDataset(BaseDataset):
         call(method: str, params: dict) -> pl.DataFrame:
             Call a Tushare API method page by page with retry, and concatenate the pages.
         fetch(params: dict | None = None) -> pl.DataFrame:
-            Fetch raw data by calling the declared `method`.
+            Fetch raw data by calling the declared `method`, every param named `*_date` is given as
+            `YYYY-MM-DD` or `YYYYMMDD` and sent to Tushare as `YYYYMMDD`.
         transform(df: pl.DataFrame) -> pl.DataFrame:
             Transform the fetched data, declared by the subclass.
 
@@ -67,6 +72,7 @@ class TushareDataset(BaseDataset):
     provider: ClassVar[SourceProvider] = SourceProvider.TUSHARE
     write_mode: ClassVar[WriteMode] = WriteMode.OVERWRITE
     frequency: ClassVar[FrequencyOption] = FrequencyOption.DAY
+    timezone: ClassVar[str] = "Asia/Shanghai"
     # [Inherited] name: ClassVar[str] = ?
     # [Inherited] partitions: ClassVar[str] = ?
     # [Inherited] description: ClassVar[str] = ""
@@ -163,8 +169,22 @@ class TushareDataset(BaseDataset):
     ) -> pl.DataFrame:
         return self.call(
             method=self.method,
-            params=params,
+            params={_k: self._param_value(_k, _v) for _k, _v in (params or {}).items()},
         )
+
+    # Tushare takes YYYYMMDD only
+    def _param_value(
+        self,
+        key: str,
+        value: object,
+    ) -> object:
+        if not key.endswith("_date") or value is None:
+            return value
+        try:
+            return IClock.from_iso(str(value), self.timezone).strftime("%Y%m%d")
+        except ValueError as e:
+            _msg: str = f"Param '{key}' must be YYYY-MM-DD or YYYYMMDD, got {value!r}"
+            raise ValueError(_msg) from e
 
     @abstractmethod
     def transform(
@@ -181,7 +201,7 @@ class TushareDataset(BaseDataset):
         # A column-less empty frame would otherwise broadcast the literal into one bogus row
         if frame.is_empty():
             return frame
-        _snapshotdate: str = IClock.current_snapshotdate()
+        _snapshotdate: str = IClock.current_snapshotdate(self.timezone)
         return frame.with_columns(pl.lit(_snapshotdate).alias("snapshotdate"))
 
     def _col_format_date_value(
@@ -213,3 +233,57 @@ class TushareDataset(BaseDataset):
             if col in df.columns:
                 df = df.with_columns(pl.col(col).cast(pl.Boolean))
         return df
+
+    # Tushare writes "-" for a value that does not apply, a float cast would fail on it
+    def _col_dash_to_null(
+        self,
+        df: pl.DataFrame,
+        cols: list[str],
+    ) -> pl.DataFrame:
+        for col in cols:
+            if col in df.columns:
+                _text = pl.col(col).cast(pl.String)
+                df = df.with_columns(pl.when(_text.str.strip_chars() == "-").then(None).otherwise(_text).alias(col))
+        return df
+
+
+class TushareDeltaDataset(TushareDataset):
+    """
+    Base class for Tushare delta-load datasets, partitioned by trade_date
+
+    A delta dataset is run every natural day and fetches whatever is available, each trade date it
+    fetches is written as one partition and overwritten by the next run. Datasets that reload the
+    whole table every run are the full-load ones, they extend `TushareDataset` directly.
+
+    Args:
+    ----------
+        origin (list[str]):
+            Columns of the Tushare API response, declared by the subclass
+        lookback_days (int):
+            Days before today a default run starts from, default is 1
+
+    Methods:
+    ----------
+        fetch(params: dict | None = None) -> pl.DataFrame:
+            `params` go to Tushare as given. Without `start_date`, `end_date` and `trade_date` the window
+            is `today - lookback_days` .. `today` (both ends included), and `fields` defaults
+            to every column of `origin`, Tushare leaves some columns out otherwise.
+
+    """
+
+    origin: ClassVar[list[str]]
+    lookback_days: ClassVar[int] = 1
+
+    def fetch(
+        self,
+        params: dict | None = None,
+    ) -> pl.DataFrame:
+        _params: dict = dict(params or {})
+        # An unfiltered call returns the latest rows,
+        # which cut the newest date short and would overwrite its partition
+        if not any(_k in _params for _k in ("start_date", "end_date", "trade_date")):
+            _today = IClock.current(self.timezone)
+            _params["start_date"] = (_today - timedelta(days=self.lookback_days)).strftime("%Y%m%d")
+            _params["end_date"] = _today.strftime("%Y%m%d")
+        _params.setdefault("fields", ",".join(self.origin))
+        return super().fetch(_params)

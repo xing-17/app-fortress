@@ -9,14 +9,14 @@ from app.resource.accessory.paginate.paginate import Paginate
 from app.resource.source.tushare.dataset import TushareDataset
 
 
-class ETFListDataset(TushareDataset):
+class FullETFList(TushareDataset):
     """
     Tushare ETF list dataset, partitioned by snapshotdate
 
     Args:
     ----------
         name (str):
-            Dataset name, fixed to "etf_list"
+            Dataset name, fixed to "full_etf_list"
         partitions (list[str]):
             Partition keys of the dataset, fixed to ["snapshotdate"]
         method (str):
@@ -31,7 +31,7 @@ class ETFListDataset(TushareDataset):
 
     """
 
-    name: ClassVar[str] = "etf_list"
+    name: ClassVar[str] = "full_etf_list"
     partitions: ClassVar[list[str]] = ["snapshotdate"]
     description: ClassVar[str] = "Dataset for Tushare ETF list."
     column_annotations: ClassVar[list[ColumnAnnotation]] = [

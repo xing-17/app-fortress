@@ -17,6 +17,14 @@ class FakeApi:
         self.calls: list[dict] = []
         self.fail_times: int = 0
         self.tradecal: pd.DataFrame = pd.DataFrame()
+        self.etfindex: pd.DataFrame = pd.DataFrame()
+        self.funddaily: pd.DataFrame = pd.DataFrame()
+        self.fundadj: pd.DataFrame = pd.DataFrame()
+        self.etflimit: pd.DataFrame = pd.DataFrame()
+        self.fundfactorpro: pd.DataFrame = pd.DataFrame()
+        self.etfsharesize: pd.DataFrame = pd.DataFrame()
+        self.etfshcons: pd.DataFrame = pd.DataFrame()
+        self.etfszcons: pd.DataFrame = pd.DataFrame()
 
     def demo(self, **params) -> pd.DataFrame:
         self.calls.append(params)
@@ -30,6 +38,38 @@ class FakeApi:
     def trade_cal(self, **params) -> pd.DataFrame:
         self.calls.append(params)
         return self.tradecal
+
+    def etf_index(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.etfindex
+
+    def fund_daily(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.funddaily
+
+    def fund_adj(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.fundadj
+
+    def etf_limit(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.etflimit
+
+    def fund_factor_pro(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.fundfactorpro
+
+    def etf_share_size(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.etfsharesize
+
+    def etf_sh_cons(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.etfshcons
+
+    def etf_sz_cons(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.etfszcons
 
 
 @pytest.fixture(autouse=True)

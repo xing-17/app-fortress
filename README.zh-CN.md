@@ -251,7 +251,7 @@ vault 是一个数据湖（本地目录，或 OSS / S3 的 bucket 加 prefix）�
 | `abs` | `labour_force_month`、`price_index_cpi_quarter`、`population_erp_quarter` 等 |
 | `rba` | `g1_cpi_quarter`、`f6_lending_rates_housing_month` 等（需 `s_rba` extra） |
 | `nswvg` | `psi_week`、`psi_year`（读取放在 `local/provision/source/<source>/` 下的文件） |
-| `tushare` | `tradedates`、`etf_list`（需 `s_tushare` extra 和 key） |
+| `tushare` | `tradedates`、`etf_list`、`etf_index`、`etf_dayline`、`etf_adj_factor`（需 `s_tushare` extra 和 key） |
 
 完整列表见 `app/resource/source/<provider>/datasets/`。
 

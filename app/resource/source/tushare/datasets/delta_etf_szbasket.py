@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from typing import ClassVar
+
+import polars as pl
+
+from app.protocol.metadata.column_annotation import ColumnAnnotation
+from app.resource.accessory.paginate.paginate import Paginate
+from app.resource.source.tushare.dataset import TushareDeltaDataset
+
+
+class DeltaETFSzbasket(TushareDeltaDataset):
+    """
+    Tushare SZSE ETF basket (PCF) dataset, partitioned by trade_date
+
+    The creation and redemption list of every SZSE ETF, one row per constituent per ETF per trade date.
+    It is disclosed before the market opens, Tushare does not document the exact time.
+    The SSE counterpart is `delta_etf_shbasket`, its cash substitute columns differ.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "delta_etf_szbasket"
+        partitions (list[str]):
+            Partition keys of the dataset, fixed to ["trade_date"]
+        method (str):
+            Tushare API method name, fixed to "etf_sz_cons"
+        paginate (Paginate):
+            Pagination configuration, 3000 rows per page (the API maximum) and at most 300 pages,
+            a trade date carries the constituents of every ETF so it takes far more pages than the other datasets
+
+    Methods:
+    ----------
+        transform(df: pl.DataFrame) -> pl.DataFrame:
+            Parse `trade_date` into dates, turn the "-" of the rate and amount columns into null and cast them to float.
+
+    """
+
+    name: ClassVar[str] = "delta_etf_szbasket"
+    partitions: ClassVar[list[str]] = ["trade_date"]
+    description: ClassVar[str] = "Dataset for Tushare SZSE ETF basket (PCF) constituents, disclosed before the open."
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        ColumnAnnotation(
+            name="trade_date",
+            description="交易日期",
+        ),
+        ColumnAnnotation(
+            name="ts_code",
+            description="ETF代码",
+        ),
+        ColumnAnnotation(
+            name="con_code",
+            description="成分代码",
+        ),
+        ColumnAnnotation(
+            name="con_name",
+            description="成分名称",
+        ),
+        ColumnAnnotation(
+            name="qty",
+            description="股票数量(股)",
+        ),
+        ColumnAnnotation(
+            name="sub_flag",
+            description="现金替代标志(允许 必须)",
+        ),
+        ColumnAnnotation(
+            name="cpr",
+            description="申购现金替代保证金率(%)，不适用时为空",
+        ),
+        ColumnAnnotation(
+            name="rdr",
+            description="赎回现金替代保证金率(%)，不适用时为空",
+        ),
+        ColumnAnnotation(
+            name="sub_cc",
+            description="申购替代金额(人民币元)，不适用时为空",
+        ),
+        ColumnAnnotation(
+            name="red_cc",
+            description="赎回替代金额(人民币元)，不适用时为空",
+        ),
+        ColumnAnnotation(
+            name="exchange",
+            description="成分所在交易所(HK港交所 SH上交所 SZ深交所 OTH其他 BJ北交所 IB银行间 SGEX上海黄金交易所)",
+        ),
+    ]
+    origin: ClassVar[list[str]] = [
+        "trade_date",  # 交易日期(格式：YYYYMMDD)
+        "ts_code",  # ETF代码
+        "con_code",  # 成分代码
+        "con_name",  # 成分名称
+        "qty",  # 股票数量(股)
+        "sub_flag",  # 现金替代标志(允许 必须)
+        "cpr",  # 申购现金替代保证金率(%)
+        "rdr",  # 赎回现金替代保证金率(%)
+        "sub_cc",  # 申购替代金额(人民币元)
+        "red_cc",  # 赎回替代金额(人民币元)
+        "exchange",  # 成分所在交易所
+    ]
+    method: ClassVar[str] = "etf_sz_cons"
+    paginate: ClassVar[Paginate] = Paginate(
+        page_size=3000,
+        end_page=300,
+    )
+    # [Inherited] lookback_days: ClassVar[int] = 1
+    # [Inherited] jitter: ClassVar[Jitter]
+    # [Inherited] coolant: ClassVar[Coolant]
+    # [Inherited] retry: ClassVar[Retry]
+
+    def transform(
+        self,
+        df: pl.DataFrame,
+    ) -> pl.DataFrame:
+        df: pl.DataFrame = self._col_format_date_value(
+            df,
+            cols=["trade_date"],
+        )
+        df: pl.DataFrame = self._col_dash_to_null(
+            df,
+            cols=["cpr", "rdr", "sub_cc", "red_cc"],
+        )
+        df: pl.DataFrame = self._col_ensure_float_columns(
+            df,
+            cols=["cpr", "rdr", "sub_cc", "red_cc"],
+        )
+        return df

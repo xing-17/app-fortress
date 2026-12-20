@@ -81,7 +81,7 @@ class LambdaCompute(BaseCompute):
     Example:
     ----------
         >>> compute = LambdaCompute(name="lambda_fetch", function_name="fortress-run", region="us-east-1")
-        >>> run = compute.submit({"source": "tushare_prod", "dataset": "tradedates"})
+        >>> run = compute.submit({"source": "tushare_prod", "dataset": "full_tradedates"})
         >>> compute.refresh(run).status
 
     """

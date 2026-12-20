@@ -76,7 +76,7 @@ class FCCompute(BaseCompute):
     Example:
     ----------
         >>> compute = FCCompute(name="fc_fetch", function_name="fortress-run", region="cn-hangzhou")
-        >>> run = compute.submit({"source": "tushare_prod", "dataset": "tradedates"})
+        >>> run = compute.submit({"source": "tushare_prod", "dataset": "full_tradedates"})
         >>> compute.refresh(run).status
 
     """

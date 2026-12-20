@@ -10,7 +10,7 @@ import pytest
 from app.internal.util.clock import IClock
 from app.internal.util.timezone import ITimezone
 from app.resource.accessory.paginate.paginate import Paginate
-from app.resource.source.tushare.dataset import TushareDataset
+from app.resource.source.tushare.dataset import TushareDataset, TushareDeltaDataset
 
 
 class DemoDataset(TushareDataset):
@@ -21,6 +21,25 @@ class DemoDataset(TushareDataset):
 
     def transform(self, df: pl.DataFrame) -> pl.DataFrame:
         return df
+
+
+class DemoDeltaDataset(TushareDeltaDataset):
+    name: ClassVar[str] = "delta_demo"
+    partitions: ClassVar[list[str]] = ["part"]
+    origin: ClassVar[list[str]] = ["id", "part"]
+    method: ClassVar[str] = "demo"
+    paginate: ClassVar[Paginate] = Paginate(page_size=2, end_page=5)
+
+    def transform(self, df: pl.DataFrame) -> pl.DataFrame:
+        return df
+
+
+@pytest.fixture
+def delta(session, log_stream):
+    return DemoDeltaDataset(
+        session=session,
+        log_stream=log_stream,
+    )
 
 
 @pytest.fixture
@@ -100,6 +119,18 @@ class TestColumnHelpers:
         _df = dataset._col_ensure_float_columns(pl.DataFrame({"x": [1, 2]}), cols=["x"])
         assert _df.schema["x"] == pl.Float64
 
+    def test_dash_to_null_lets_the_float_cast_pass(self, dataset):
+        _df = pl.DataFrame({"x": ["15", "-", " - "], "y": [1.5, 2.0, 3.0]})
+        _df = dataset._col_dash_to_null(_df, cols=["x", "y", "absent"])
+        _df = dataset._col_ensure_float_columns(_df, cols=["x", "y"])
+        assert _df["x"].to_list() == [15.0, None, None]
+        assert _df["y"].to_list() == [1.5, 2.0, 3.0]
+
+    def test_dash_to_null_leaves_other_text_to_fail_the_cast(self, dataset):
+        _df = dataset._col_dash_to_null(pl.DataFrame({"x": ["15", "n/a"]}), cols=["x"])
+        with pytest.raises(pl.exceptions.InvalidOperationError):
+            dataset._col_ensure_float_columns(_df, cols=["x"])
+
     def test_add_snapshotdate_adds_one_constant_column(self, dataset):
         _df = dataset._col_add_snapshotdate(pl.DataFrame({"x": [1, 2]}))
         assert _df["snapshotdate"].n_unique() == 1
@@ -107,10 +138,78 @@ class TestColumnHelpers:
     def test_add_snapshotdate_keeps_empty_frame_empty(self, dataset):
         assert dataset._col_add_snapshotdate(pl.DataFrame()).is_empty()
 
-    def test_add_snapshotdate_is_dated_in_utc(self, dataset, monkeypatch):
+    def test_add_snapshotdate_is_dated_in_china_time(self, dataset, monkeypatch):
         # 17:00 UTC on the 10th is already the 11th in Shanghai
         _now = datetime(2026, 11, 10, 17, 0, tzinfo=ZoneInfo("UTC"))
         monkeypatch.setattr(
             IClock, "current", staticmethod(lambda timezone=None: _now.astimezone(ITimezone.resolve(timezone)))
         )
-        assert dataset._col_add_snapshotdate(pl.DataFrame({"x": [1]}))["snapshotdate"][0] == "2026-11-10"
+        assert dataset._col_add_snapshotdate(pl.DataFrame({"x": [1]}))["snapshotdate"][0] == "2026-11-11"
+
+
+class TestDeltaFetch:
+    @pytest.fixture(autouse=True)
+    def _shanghai_morning(self, monkeypatch):
+        # 17:00 UTC on the 10th is the 11th in Shanghai
+        _now = datetime(2026, 11, 10, 17, 0, tzinfo=ZoneInfo("UTC"))
+        monkeypatch.setattr(
+            IClock, "current", staticmethod(lambda timezone=None: _now.astimezone(ITimezone.resolve(timezone)))
+        )
+
+    def test_default_window_is_yesterday_to_today_in_china_time(self, delta, api):
+        delta.fetch()
+        assert (api.calls[-1]["start_date"], api.calls[-1]["end_date"]) == ("20261110", "20261111")
+
+    def test_lookback_days_sets_the_window(self, delta, api, monkeypatch):
+        monkeypatch.setattr(DemoDeltaDataset, "lookback_days", 0)
+        delta.fetch()
+        assert (api.calls[-1]["start_date"], api.calls[-1]["end_date"]) == ("20261111", "20261111")
+
+    def test_given_dates_are_passed_as_they_are(self, delta, api):
+        delta.fetch({"start_date": "20200101", "end_date": "20200101"})
+        assert (api.calls[-1]["start_date"], api.calls[-1]["end_date"]) == ("20200101", "20200101")
+
+    @pytest.mark.parametrize(
+        "given", [{"start_date": "20200101"}, {"end_date": "20200101"}, {"trade_date": "20200101"}]
+    )
+    def test_a_given_date_key_switches_the_default_window_off(self, delta, api, given):
+        delta.fetch(given)
+        assert {"start_date", "end_date", "trade_date"} & set(api.calls[-1]) == set(given)
+
+    def test_other_params_are_kept(self, delta, api):
+        delta.fetch({"ts_code": "510330.SH"})
+        assert api.calls[-1]["ts_code"] == "510330.SH"
+        assert "start_date" in api.calls[-1]
+
+    def test_fields_default_to_origin_and_can_be_given(self, delta, api):
+        delta.fetch()
+        assert api.calls[-1]["fields"] == "id,part"
+        delta.fetch({"fields": "id"})
+        assert api.calls[-1]["fields"] == "id"
+
+
+class TestDateParams:
+    @pytest.mark.parametrize("given", ["2026-12-20", "20261220", 20261220])
+    def test_date_params_are_sent_as_yyyymmdd(self, dataset, api, given):
+        dataset.fetch({"start_date": given, "trade_date": given, "pub_date": given})
+        _call = api.calls[-1]
+        assert (_call["start_date"], _call["trade_date"], _call["pub_date"]) == ("20261220",) * 3
+
+    def test_the_caller_dict_is_not_changed(self, dataset, api):
+        _given = {"start_date": "2026-12-20"}
+        dataset.fetch(_given)
+        assert _given == {"start_date": "2026-12-20"}
+
+    def test_other_params_are_left_alone(self, dataset, api):
+        dataset.fetch({"ts_code": "2026-12-20"})
+        assert api.calls[-1]["ts_code"] == "2026-12-20"
+
+    @pytest.mark.parametrize("given", ["2026/12/20", "tomorrow", ""])
+    def test_a_malformed_date_is_rejected_before_the_call(self, dataset, api, given):
+        with pytest.raises(ValueError, match="start_date"):
+            dataset.fetch({"start_date": given})
+        assert api.calls == []
+
+    def test_delta_default_window_goes_through_the_same_path(self, delta, api):
+        delta.fetch({"end_date": "2026-12-20"})
+        assert api.calls[-1]["end_date"] == "20261220"

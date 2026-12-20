@@ -251,7 +251,7 @@ A `run_id` looks like `20240101T000000Z-0a1b2c3d` (UTC time plus 8 hex chars), s
 | `abs` | `labour_force_month`, `price_index_cpi_quarter`, `population_erp_quarter`, ... |
 | `rba` | `g1_cpi_quarter`, `f6_lending_rates_housing_month`, ... (needs the `s_rba` extra) |
 | `nswvg` | `psi_week`, `psi_year` (reads files put in `local/provision/source/<source>/`) |
-| `tushare` | `tradedates`, `etf_list` (needs the `s_tushare` extra and a key) |
+| `tushare` | `tradedates`, `etf_list`, `etf_index`, `etf_dayline`, `etf_adj_factor` (needs the `s_tushare` extra and a key) |
 
 See `app/resource/source/<provider>/datasets/` for the full list.
 

@@ -162,7 +162,7 @@ class PyEntrypointCompute(BaseCompute):
     Example:
     ----------
         >>> compute = PyEntrypointCompute(name="local_fetch", entrypoint="app.entrypoint:run_dataset")
-        >>> run = compute.submit({"source": "tushare_prod", "dataset": "tradedates"})
+        >>> run = compute.submit({"source": "tushare_prod", "dataset": "full_tradedates"})
         >>> compute.refresh(run).status
 
     """

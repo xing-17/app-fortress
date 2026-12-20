@@ -81,7 +81,7 @@ without recording its end.
 _QUERY_DOC = """\
 Run ONE read-only SQL SELECT (DuckDB dialect) over the datasets of one node and return the rows.
 
-Use dataset names as "<source>.<dataset>", e.g. SELECT count(*) FROM tushare.tradedates.
+Use dataset names as "<source>.<dataset>", e.g. SELECT count(*) FROM tushare.full_tradedates.
 The query runs on a single node and sees only that node's datasets: when several nodes are served
 pass `node` (see `list_datasets`), to combine data of two nodes query each and merge the answers
 yourself. Partition keys are VARCHAR columns, CAST them when needed. Only a single SELECT or WITH
