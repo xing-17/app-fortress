@@ -30,10 +30,10 @@ docs/               Design docs (auth / cluster / deploy / network / node)
 
 ### 1. Environment
 
-Requires Python 3.11 and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-make env       # install uv if missing, create/sync .venv (Python 3.11)
+make env       # install uv if missing, create/sync .venv (Python 3.12)
 source .venv/bin/activate   # or prefix commands with `uv run`
 ```
 

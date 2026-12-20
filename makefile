@@ -107,7 +107,7 @@ build:
 bundle: build
 	@rm -rf build/bundle
 	$(call export_requirements,$(BUNDLE_EXTRAS),build/requirements.bundle.txt)
-	@uv pip install --quiet --target build/bundle --python-version 3.11 --python-platform $(ARCH)-$(MANYLINUX) \
+	@uv pip install --quiet --target build/bundle --python-version 3.12 --python-platform $(ARCH)-$(MANYLINUX) \
 		--no-deps -r build/requirements.bundle.txt dist/*.whl
 	@# sdist-only packages (alibabacloud-tea) are built here, so refuse anything compiled for this machine
 	@if find build/bundle \( -name "*darwin*" -o -name "*.dylib" \) | grep -q .; then \

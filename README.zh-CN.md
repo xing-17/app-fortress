@@ -30,10 +30,10 @@ docs/               设计文档（auth / cluster / deploy / network / node）
 
 ### 1. 环境
 
-需要 Python 3.11与 [uv](https://docs.astral.sh/uv/)。
+需要 Python 3.11 或 3.12 与 [uv](https://docs.astral.sh/uv/)。
 
 ```bash
-make env       # 缺少 uv 时自动安装，创建/同步 .venv（Python 3.11）
+make env       # 缺少 uv 时自动安装，创建/同步 .venv（Python 3.12）
 source .venv/bin/activate   # 或在命令前加 `uv run`
 ```
 

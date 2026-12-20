@@ -32,7 +32,7 @@ flowchart LR
 
 | 项目 | 建议 |
 |---|---|
-| 系统 | Ubuntu 24.04 LTS（用 uv 安装 Python 3.11，系统自带的 3.12 不满足项目约束） |
+| 系统 | Ubuntu 24.04 LTS（用 uv 安装 Python 3.12） |
 | 规格 | `t3.small` 起，查询引擎默认 `memory_limit_mb: 1024`，内存太小会被系统杀掉 |
 | 磁盘 | 按本地数据量定，只读云端数据时 20 GB 够用 |
 | 安全组入站 | 只开 22，来源限定为自己的 IP。不开 80、443、8800、8801 |
@@ -52,8 +52,8 @@ cd /opt/fortress
 # 以 fortress 用户安装 uv（已有 uv 时跳过第一行）
 curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
-uv python install 3.11
-uv sync --frozen --python 3.11 --extra mcphost --extra webhost
+uv python install 3.12
+uv sync --frozen --python 3.12 --extra mcphost --extra webhost
 ```
 
 按实际配置追加 `--extra p_aliyun`、`--extra p_aws`、`--extra s_tushare` 或 `--extra s_rba`（旧名 `aliyun`、`aws`、`tushare`、`rba` 仍可用）。后续升级保持相同的 extras。只跑 MCP Host 时可省略 WebHost 依赖，并在配置中禁用 Node 和 WebHost。
@@ -175,7 +175,7 @@ curl -s "${METADATA_URL:?Set METADATA_URL from the challenge}"
 sudo -iu fortress
 export PATH="$HOME/.local/bin:$PATH"
 # 追加与首次安装相同的平台和数据源 extras
-cd /opt/fortress && git pull --ff-only && uv sync --frozen --python 3.11 --extra mcphost --extra webhost
+cd /opt/fortress && git pull --ff-only && uv sync --frozen --python 3.12 --extra mcphost --extra webhost
 exit
 sudo systemctl restart fortress
 ```

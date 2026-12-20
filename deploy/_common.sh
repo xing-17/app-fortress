@@ -4,7 +4,7 @@
 # The code lives where the repository is, so the scripts work wherever it is put
 HOME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN_AS="${FORTRESS_USER:-fortress}"
-PYTHON=3.11
+PYTHON=3.12
 SERVICE=fortress
 
 die() {
