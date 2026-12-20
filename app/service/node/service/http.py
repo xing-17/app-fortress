@@ -388,6 +388,8 @@ def serve(
             _app,
             host=host or _setting.host,
             port=port or _setting.port,
+            ssl_certfile=_setting.tls_certfile,
+            ssl_keyfile=_setting.tls_keyfile,
             log_level="info",
         )
     finally:

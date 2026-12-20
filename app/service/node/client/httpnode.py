@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ssl
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
@@ -58,6 +59,11 @@ class HttpNodeClient(NodeClient):
             query is answered by the node (408) and not cut off here
         headers (Mapping[str, str | SecretStr] | None):
             Extra headers of every request, for a node behind Cloudflare Access
+        ca_file (str | None):
+            PEM file of the only certificate trusted for an `https` node (self-signed), the system CAs
+            are not used then
+        ca_pem (str | None):
+            Same as `ca_file`, the PEM text itself
         client (httpx.Client | None):
             Ready-made HTTP client, for tests, the caller closes it
 
@@ -74,6 +80,8 @@ class HttpNodeClient(NodeClient):
         token: str | SecretStr,
         timeout_seconds: float = 60.0,
         headers: Mapping[str, str | SecretStr] | None = None,
+        ca_file: str | None = None,
+        ca_pem: str | None = None,
         client: httpx.Client | None = None,
     ) -> None:
         if isinstance(token, SecretStr):
@@ -89,9 +97,13 @@ class HttpNodeClient(NodeClient):
             "Authorization": f"Bearer {_token}",
         }
         self._owns_client: bool = client is None
+        _verify: ssl.SSLContext | bool = True
+        if ca_file or ca_pem:
+            _verify = ssl.create_default_context(cafile=ca_file, cadata=ca_pem)
         self._client: httpx.Client = client or httpx.Client(
             base_url=self._endpoint,
             timeout=timeout_seconds,
+            verify=_verify,
         )
 
     @classmethod
@@ -107,6 +119,8 @@ class HttpNodeClient(NodeClient):
             token=setting.token,
             timeout_seconds=timeout_seconds,
             headers=setting.headers,
+            ca_file=setting.ca_file,
+            ca_pem=setting.ca_pem,
         )
 
     def __repr__(self) -> str:

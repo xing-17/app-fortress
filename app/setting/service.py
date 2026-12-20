@@ -17,6 +17,10 @@ from app.setting._log import LogSetting
 # No wildcard, scheme or path: a Host header is a name with an optional port
 _HOST_PATTERN = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?\Z")
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
 # A bearer token is compared as is, so it has to be too long to guess
 _MIN_TOKEN_LENGTH = 32
 
@@ -306,6 +310,10 @@ class NodeServiceSetting(AbstractServiceSetting):
             Listen host, loopback by default
         port (int):
             Listen port
+        tls_certfile (str | None):
+            PEM certificate (chain) the node serves HTTPS with, set together with `tls_keyfile`
+        tls_keyfile (str | None):
+            PEM private key of the certificate
         max_threads (int):
             Sources that run at the same time
         manifest_interval_seconds (float):
@@ -333,6 +341,16 @@ class NodeServiceSetting(AbstractServiceSetting):
         description="[Optional] Listen port",
         ge=1,
         le=65535,
+    )
+    tls_certfile: str | None = Field(
+        default=None,
+        description="[Optional] PEM certificate the node serves HTTPS with",
+        min_length=1,
+    )
+    tls_keyfile: str | None = Field(
+        default=None,
+        description="[Optional] PEM private key of the certificate",
+        min_length=1,
     )
     max_threads: int = Field(
         default=2,
@@ -364,6 +382,13 @@ class NodeServiceSetting(AbstractServiceSetting):
         value: SecretStr | None,
     ) -> SecretStr | None:
         return _check_secret(value)
+
+    @model_validator(mode="after")
+    def _validate_tls(self):
+        if (self.tls_certfile is None) != (self.tls_keyfile is None):
+            _msg: str = "node: tls_certfile and tls_keyfile go together"
+            raise ValueError(_msg)
+        return self
 
     @model_validator(mode="after")
     def _derive_host_tokens(self):
@@ -405,6 +430,10 @@ class NodeEndpointSetting(IAbstractSetting):
         headers (dict[str, SecretStr]):
             Extra request headers, for a node behind Cloudflare Access
             (`CF-Access-Client-Id`, `CF-Access-Client-Secret`), held as SecretStr like the token
+        ca_file (str | None):
+            PEM file of the only certificate (or CA) trusted for an `https` node, for a self-signed one
+        ca_pem (str | None):
+            Same as `ca_file`, the PEM text itself (a certificate is public, so it may live in the setting)
 
     """
 
@@ -430,6 +459,16 @@ class NodeEndpointSetting(IAbstractSetting):
         default_factory=dict,
         description="[Optional] Extra request headers sent to the node, e.g. Cloudflare Access service token",
     )
+    ca_file: str | None = Field(
+        default=None,
+        description="[Optional] PEM file of the certificate trusted for this node (self-signed)",
+        min_length=1,
+    )
+    ca_pem: str | None = Field(
+        default=None,
+        description="[Optional] PEM text of the certificate trusted for this node (self-signed)",
+        min_length=1,
+    )
 
     @field_validator("secret")
     @classmethod
@@ -438,6 +477,16 @@ class NodeEndpointSetting(IAbstractSetting):
         value: SecretStr | None,
     ) -> SecretStr | None:
         return _check_secret(value)
+
+    @model_validator(mode="after")
+    def _validate_ca(self):
+        if self.ca_file is not None and self.ca_pem is not None:
+            _msg: str = f"node '{self.name}': set either ca_file or ca_pem, not both"
+            raise ValueError(_msg)
+        if (self.ca_file or self.ca_pem) and not self.endpoint.startswith("https://"):
+            _msg = f"node '{self.name}': ca_file/ca_pem need an https endpoint"
+            raise ValueError(_msg)
+        return self
 
 
 def _default_nodes() -> list[NodeEndpointSetting]:
@@ -927,6 +976,9 @@ class ServicesSetting(IAbstractSetting):
         else:
             _host_name = self.node.host
 
+        # A node that serves HTTPS is reached with its own (self-signed) certificate as the only trust;
+        # it has to name this address (SAN 127.0.0.1)
+        _tls: bool = self.node.tls_certfile is not None
         for _host in (self.mcphost, self.webhost):
             if "nodes" in _host.model_fields_set:
                 continue
@@ -936,8 +988,9 @@ class ServicesSetting(IAbstractSetting):
             _host.nodes = [
                 NodeEndpointSetting(
                     name=name,
-                    endpoint=f"http://{_host_name}:{self.node.port}",
+                    endpoint=f"{'https' if _tls else 'http'}://{_host_name}:{self.node.port}",
                     secret=self.node.secret,
                     token=_token,
+                    ca_file=self.node.tls_certfile,
                 )
             ]

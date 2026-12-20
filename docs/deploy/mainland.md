@@ -38,8 +38,8 @@ flowchart LR
 
 ```bash
 # 以服务用户在项目根目录运行，先按 EC2 文档安装 uv
-uv python install 3.11
-uv sync --frozen --python 3.11 --extra node --extra p_aliyun  # 按需追加 --extra s_tushare 或 --extra p_aws
+uv python install 3.12
+uv sync --frozen --python 3.12 --extra node --extra p_aliyun  # 按需追加 --extra s_tushare 或 --extra p_aws
 ```
 
 `settings/system.yaml`：同本机，`node` 名字记下来，EC2 侧要写成一致。数据在阿里云 OSS 时，identity 在这里配置，凭证只留在大陆机器上。
@@ -130,6 +130,46 @@ WantedBy=multi-user.target
 ### 方案 B：WireGuard
 
 两台机器组成私网（如 EC2 `10.8.0.1`，大陆 `10.8.0.2`），大陆机器作为客户端，`PersistentKeepalive = 25`。大陆 node 的 `host` 改为 `10.8.0.2`，EC2 侧 `endpoint` 写 `http://10.8.0.2:8800`。WireGuard 是 UDP，跨境稳定性要自己测过再用。
+
+### 方案 C：HTTPS 直连（自签证书）
+
+不用隧道：node 自己提供 HTTPS，EC2 的 mcphost 主动连大陆机器的公网 IP。没有域名也可以，用自签证书，mcphost 只信任这一张证书。
+
+大陆机器上生成证书（SAN 写公网 IP，再加 `127.0.0.1` 以便本机访问；有效期随意，换 IP 或到期时重做）：
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 36500 \
+  -keyout node.key -out node.crt -subj "/CN=<公网 IP>" \
+  -addext "subjectAltName=IP:<公网 IP>,IP:127.0.0.1"
+chmod 600 node.key
+```
+
+大陆机器 `services.yaml`：
+
+```yaml
+node:
+  host: 0.0.0.0
+  port: 8443               # 避开 80/443/8080
+  tls_certfile: /opt/fortress/settings/node.crt
+  tls_keyfile: /opt/fortress/settings/node.key
+  secret: <密钥>
+```
+
+EC2 侧 `services.yaml`：`node.crt` 是公钥，可以直接写进配置（`ca_pem`），也可以放成文件（`ca_file`），二选一。
+
+```yaml
+mcphost:
+  nodes:
+    - name: ynt
+      endpoint: https://<公网 IP>:8443
+      secret: <密钥>
+      ca_pem: |
+        -----BEGIN CERTIFICATE-----
+        ...
+        -----END CERTIFICATE-----
+```
+
+安全组只对 EC2 的 IP 开放 8443。证书不匹配（被替换、IP 对不上）时连接会直接失败，不会降级。`ca_file` / `ca_pem` 要求 `endpoint` 是 `https://`。
 
 ### 不推荐
 
