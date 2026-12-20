@@ -13,7 +13,7 @@ def handler(
     """
     Rebuild the compact tier of several datasets of a source one after another,
     every dataset of the source when `datasets` is not given.
-    The payload is the one of `run_datasets.handler`.
+    The payload is the one of `run_datasets.handler`; a compaction takes no `params`, so they are ignored.
 
     Example:
     ----------

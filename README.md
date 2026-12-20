@@ -218,7 +218,7 @@ handler(
 # -> {"ok": True, "vault": ..., "source": ..., "dataset": ..., "run_id": ..., "status": "success", "file_count": ..., "row_count": ...}
 ```
 
-`app.entrypoint.compact_dataset` takes the same payload without `params` and merges the small origin files into a few large ones (`compact/`). `app.entrypoint.run_datasets` and `app.entrypoint.compact_datasets` take `vault`, `source` and an optional `datasets` of comma separated patterns (`"psi_*, cpi_*"`, every dataset of the source when omitted), run them one after another, and fail at the end if any dataset failed. A Glue job writes its own script that loads the vault and runs the dataset.
+`app.entrypoint.compact_dataset` takes the same payload without `params` and merges the small origin files into a few large ones (`compact/`). `app.entrypoint.run_datasets` and `app.entrypoint.compact_datasets` take `vault`, `source` and an optional `datasets` of comma separated patterns (`"psi_*, cpi_*"`, every dataset of the source when omitted, a pattern with `!` takes datasets out: `"delta_*, !delta_etf_*"`), run them one after another, and fail at the end if any dataset failed. `run_datasets` gives the optional `params` to every dataset as they are. A Glue job writes its own script that loads the vault and runs the dataset.
 
 ### Vault layout
 
@@ -277,10 +277,10 @@ make clean             # remove build artifacts and caches
 
 ## Packaging and deployment
 
-`make build` builds a wheel, `make bundle` creates a Linux ZIP and `make image` builds a container image. The default target is x86_64. Include AWS explicitly and retain the sources and services you use when overriding the extras.
+`make build` builds a wheel, `make bundle` creates two Linux ZIPs for FC or Lambda and `make image` builds a container image. The default target is x86_64 and Python 3.12. The bundle is the locked dependencies as a layer (`build/app-fortress-deps-<arch>.zip`, under `python/`) and the app alone (`build/app-fortress-code-<version>.zip`), so only the one that changed is uploaded again; `make bundle-deps` and `make bundle-code` make one each. Its default extras are `p_aliyun s_tushare`, include AWS explicitly and retain the sources and services you use when overriding them.
 
 ```bash
-make bundle ARCH=x86_64 BUNDLE_EXTRAS="p_aws s_tushare"
+make bundle ARCH=x86_64 PYTHON_VERSION=3.12 BUNDLE_EXTRAS="p_aws s_tushare"
 make image ARCH=aarch64 IMAGE_EXTRAS="p_aws s_tushare node mcphost webhost"
 ```
 

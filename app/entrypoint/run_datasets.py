@@ -12,7 +12,8 @@ def handler(
 ) -> dict[str, Any]:
     """
     Run several datasets of a source one after another, every dataset of the source when `datasets` is not given.
-    The setting is found like in `run_dataset.handler`, `params` and `run_id` are not supported here.
+    The setting is found like in `run_dataset.handler`, `params` are given to every dataset
+    as they are, `run_id` is not supported here.
 
     Example:
     ----------
@@ -20,7 +21,8 @@ def handler(
             "system": { ... },  # only when the env is not set
             "vault": "<vault_name>",
             "source": "<source_name>",
-            "datasets": "psi_*, cpi_*",  # patterns, optional
+            "datasets": "psi_*, cpi_*",  # patterns, `!` takes out, optional
+            "params": {"start_date": "20240101", "end_date": "20240131"},  # optional
         }
 
     """

@@ -218,7 +218,7 @@ handler(
 # -> {"ok": True, "vault": ..., "source": ..., "dataset": ..., "run_id": ..., "status": "success", "file_count": ..., "row_count": ...}
 ```
 
-`app.entrypoint.compact_dataset` 的 payload 与上面相同（不含 `params`），把 origin 里的小文件合并成少量大文件（写入 `compact/`）。`app.entrypoint.run_datasets` 和 `app.entrypoint.compact_datasets` 接收 `vault`、`source` 和可选的 `datasets`（逗号分隔的 pattern，如 `"psi_*, cpi_*"`，不填则跑 source 的全部 dataset），按顺序依次执行，有 dataset 失败则在最后报错。Glue job 自己写脚本，加载 vault 并运行 dataset。
+`app.entrypoint.compact_dataset` 的 payload 与上面相同（不含 `params`），把 origin 里的小文件合并成少量大文件（写入 `compact/`）。`app.entrypoint.run_datasets` 和 `app.entrypoint.compact_datasets` 接收 `vault`、`source` 和可选的 `datasets`（逗号分隔的 pattern，如 `"psi_*, cpi_*"`，不填则跑 source 的全部 dataset，以 `!` 开头的 pattern 表示排除，如 `"delta_*, !delta_etf_*"`），按顺序依次执行，有 dataset 失败则在最后报错。`run_datasets` 会把可选的 `params` 原样传给每个 dataset。Glue job 自己写脚本，加载 vault 并运行 dataset。
 
 ### Vault 目录
 
@@ -277,10 +277,10 @@ make clean             # 清理构建与缓存
 
 ## 打包与部署
 
-`make build` 生成 wheel，`make bundle` 生成 Linux ZIP，`make image` 构建容器镜像。默认目标是 x86_64。AWS 依赖需要显式加入，覆盖 extras 时保留实际使用的数据源和服务。
+`make build` 生成 wheel，`make bundle` 生成两个供 FC 或 Lambda 用的 Linux ZIP，`make image` 构建容器镜像。默认目标是 x86_64、Python 3.12。bundle 把锁定的依赖打成层（`build/app-fortress-deps-<arch>.zip`，放在 `python/` 下），把应用单独打成代码包（`build/app-fortress-code-<version>.zip`），只重传变了的那个；`make bundle-deps` 和 `make bundle-code` 各生成一个。默认 extras 是 `p_aliyun s_tushare`，AWS 依赖需要显式加入，覆盖 extras 时保留实际使用的数据源和服务。
 
 ```bash
-make bundle ARCH=x86_64 BUNDLE_EXTRAS="p_aws s_tushare"
+make bundle ARCH=x86_64 PYTHON_VERSION=3.12 BUNDLE_EXTRAS="p_aws s_tushare"
 make image ARCH=aarch64 IMAGE_EXTRAS="p_aws s_tushare node mcphost webhost"
 ```
 

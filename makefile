@@ -10,12 +10,15 @@ TAG := [$(APP_NAME)@$(APP_ALIAS)]
 ARCH ?= x86_64
 # glibc floor of the target: numpy/pyarrow wheels need 2_28, older runtimes (AL2, glibc 2.26) can't load them
 MANYLINUX ?= manylinux_2_28
-BUNDLE_EXTRAS ?= p_aliyun p_aws s_tushare s_rba s_abs
+# Python of the target runtime (FC python3.12, Lambda, Glue 5.0 is 3.11)
+PYTHON_VERSION ?= 3.12
+# Compute bundle: the datasets of one source to one cloud, no node or hosts
+BUNDLE_EXTRAS ?= p_aliyun s_tushare
 IMAGE_EXTRAS ?= p_aliyun p_aws s_tushare s_rba s_abs node mcphost webhost
 IMAGE ?= $(APP_NAME)
 DOCKER_PLATFORM := linux/$(if $(filter aarch64,$(ARCH)),arm64,amd64)
 
-.PHONY: build bundle image up setup restart status logs mac-install mac-uninstall mac-status
+.PHONY: build bundle bundle-deps bundle-code image up setup restart status logs mac-install mac-uninstall mac-status
 
 # $(call export_requirements,<extras>,<out>)
 define export_requirements
@@ -103,19 +106,32 @@ build:
 	@uv build --wheel --out-dir dist
 	@echo "$(TAG) wheel built: $$(ls dist/*.whl) ✅ "
 
-# Zip for FC / Lambda / Glue: locked deps resolved for the target platform + the wheel
-bundle: build
-	@rm -rf build/bundle
+# Two zips for FC / Lambda: the locked deps as a layer (big, changes with uv.lock) and the app (small, changes with
+# every commit), so only the part that changed is uploaded again; the code first, `build` wipes build/
+bundle: bundle-code bundle-deps
+
+# Layer of the locked deps resolved for the target platform, under python/ where the layers of FC and Lambda are read
+bundle-deps:
+	@rm -rf build/bundle/deps
 	$(call export_requirements,$(BUNDLE_EXTRAS),build/requirements.bundle.txt)
-	@uv pip install --quiet --target build/bundle --python-version 3.12 --python-platform $(ARCH)-$(MANYLINUX) \
-		--no-deps -r build/requirements.bundle.txt dist/*.whl
+	@uv pip install --quiet --target build/bundle/deps/python --python-version $(PYTHON_VERSION) \
+		--python-platform $(ARCH)-$(MANYLINUX) --no-deps -r build/requirements.bundle.txt
 	@# sdist-only packages (alibabacloud-tea) are built here, so refuse anything compiled for this machine
-	@if find build/bundle \( -name "*darwin*" -o -name "*.dylib" \) | grep -q .; then \
+	@if find build/bundle/deps \( -name "*darwin*" -o -name "*.dylib" \) | grep -q .; then \
 		echo "$(TAG) bundle has native code built for macOS, pin a wheel for it" >&2; exit 1; fi
-	@find build/bundle -type d -name "__pycache__" -exec rm -rf {} +
-	@rm -f build/$(APP_NAME)-$(APP_VERS)-$(ARCH).zip
-	@cd build/bundle && zip -qr ../$(APP_NAME)-$(APP_VERS)-$(ARCH).zip .
-	@echo "$(TAG) bundle: build/$(APP_NAME)-$(APP_VERS)-$(ARCH).zip, $$(du -sh build/bundle | cut -f1) unpacked (extras: $(BUNDLE_EXTRAS)) ✅ "
+	@find build/bundle/deps -type d -name "__pycache__" -exec rm -rf {} +
+	@rm -f build/$(APP_NAME)-deps-$(ARCH).zip
+	@cd build/bundle/deps && zip -qr ../../$(APP_NAME)-deps-$(ARCH).zip python
+	@echo "$(TAG) deps layer: build/$(APP_NAME)-deps-$(ARCH).zip, $$(du -sh build/bundle/deps | cut -f1) unpacked (extras: $(BUNDLE_EXTRAS), python $(PYTHON_VERSION)) ✅ "
+
+# The app alone, at the root of the zip
+bundle-code: build
+	@rm -rf build/bundle/code
+	@mkdir -p build/bundle/code
+	@unzip -q dist/*.whl -x '*.dist-info/*' -d build/bundle/code
+	@rm -f build/$(APP_NAME)-code-$(APP_VERS).zip
+	@cd build/bundle/code && zip -qr ../../$(APP_NAME)-code-$(APP_VERS).zip .
+	@echo "$(TAG) code: build/$(APP_NAME)-code-$(APP_VERS).zip, $$(du -sh build/bundle/code | cut -f1) unpacked ✅ "
 
 image: build
 	$(call export_requirements,$(IMAGE_EXTRAS),build/requirements.image.txt)

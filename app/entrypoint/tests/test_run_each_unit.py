@@ -27,6 +27,20 @@ class TestSelectDatasets:
         with pytest.raises(ValueError, match="no dataset matches `cpi_\\*`"):
             select_datasets(source, "psi_*, cpi_*")
 
+    def test_an_exclusion_takes_datasets_out_of_the_rest(self, source):
+        assert select_datasets(source, "psi_*, !psi_week") == ["psi_year"]
+
+    def test_exclusions_only_start_from_every_dataset(self, source):
+        assert select_datasets(source, ["!psi_year"]) == ["psi_week"]
+
+    def test_an_exclusion_without_a_match_fails(self, source):
+        with pytest.raises(ValueError, match="no dataset matches `cpi_\\*`"):
+            select_datasets(source, "psi_*, !cpi_*")
+
+    def test_an_empty_exclusion_fails(self, source):
+        with pytest.raises(ValueError, match="empty exclusion"):
+            select_datasets(source, "psi_*, !")
+
     @pytest.mark.parametrize("spec", ["", " , ", []])
     def test_no_pattern_fails(self, source, spec):
         with pytest.raises(ValueError, match="has no pattern"):
@@ -62,6 +76,27 @@ class TestRunEach:
         with pytest.raises(RuntimeError, match="1 of 2 datasets failed, psi_week: OSError: boom"):
             run_each(_PAYLOAD, _action)
         assert _calls == ["psi_week", "psi_year"]
+
+    def test_params_go_to_every_dataset_as_they_are(self, system_yaml):
+        _params = {"start_date": "20240101", "end_date": "20240131"}
+        _calls = []
+
+        def _action(payload):
+            _calls.append(payload)
+            return {"ok": True, "dataset": payload["dataset"]}
+
+        run_each({**_PAYLOAD, "params": _params}, _action)
+        assert [_c["params"] for _c in _calls] == [_params, _params]
+
+    def test_no_params_are_not_made_up(self, system_yaml):
+        _calls = []
+        run_each(_PAYLOAD, lambda p: _calls.append(p) or {"ok": True, "dataset": p["dataset"]})
+        assert all("params" not in _c for _c in _calls)
+
+    @pytest.mark.parametrize("params", ["a=1", [1], 3])
+    def test_params_must_be_an_object(self, system_yaml, params):
+        with pytest.raises(ValueError, match="`params` must be an object"):
+            run_each({**_PAYLOAD, "params": params}, lambda p: {"ok": True})
 
     @pytest.mark.parametrize("missing", ["vault", "source"])
     def test_names_are_required(self, system_yaml, missing):
