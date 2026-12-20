@@ -2,12 +2,12 @@ version = 1
 revision = 5
 requires-python = ">=3.11, <3.13"
 resolution-markers = [
-    "python_full_version >= '3.11.5' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.12' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -286,6 +286,7 @@ dev = [
     { name = "rbadata" },
     { name = "ruff" },
     { name = "rumps", marker = "sys_platform == 'darwin'" },
+    { name = "six" },
     { name = "starlette" },
     { name = "tushare" },
     { name = "uvicorn" },
@@ -329,9 +330,11 @@ s-rba = [
     { name = "rbadata" },
 ]
 s-tushare = [
+    { name = "six" },
     { name = "tushare" },
 ]
 tushare = [
+    { name = "six" },
     { name = "tushare" },
 ]
 webhost = [
@@ -386,6 +389,7 @@ requires-dist = [
     { name = "requests" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "rumps", marker = "sys_platform == 'darwin' and extra == 'mac'" },
+    { name = "six", marker = "extra == 's-tushare'" },
     { name = "starlette", marker = "extra == 'node'" },
     { name = "tushare", marker = "extra == 's-tushare'" },
     { name = "uvicorn", marker = "extra == 'node'" },
@@ -2157,8 +2161,8 @@ name = "soupsieve"
 version = "4.1.5"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.12' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]

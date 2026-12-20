@@ -25,7 +25,8 @@ dependencies = [
 # Unprefixed names are legacy aliases kept during migration.
 
 # ---------- Sources (s_) ----------
-s_tushare = ["tushare"]
+# tushare imports `six` without declaring it
+s_tushare = ["tushare", "six"]
 s_rba = ["rbadata"]
 s_abs = []    # no extra dependencies
 
