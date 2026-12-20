@@ -146,6 +146,19 @@ class TestColumnHelpers:
         )
         assert dataset._col_add_snapshotdate(pl.DataFrame({"x": [1]}))["snapshotdate"][0] == "2026-11-11"
 
+    def test_add_date_is_the_trade_date_not_the_run_day(self, dataset, monkeypatch):
+        _now = datetime(2026, 11, 10, 17, 0, tzinfo=ZoneInfo("UTC"))
+        monkeypatch.setattr(
+            IClock, 
+            "current", 
+            staticmethod(lambda timezone=None: _now.astimezone(ITimezone.resolve(timezone))),
+        )
+        _df = dataset._col_format_date_value(pl.DataFrame({"trade_date": ["20260601", "20260602"]}), ["trade_date"])
+        assert dataset._col_add_date(_df)["date"].to_list() == ["2026-06-01", "2026-06-02"]
+
+    def test_add_date_keeps_empty_frame_empty(self, dataset):
+        assert dataset._col_add_date(pl.DataFrame()).is_empty()
+
 
 class TestDeltaFetch:
     @pytest.fixture(autouse=True)

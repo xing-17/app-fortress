@@ -11,14 +11,14 @@ from app.resource.source.tushare.dataset import TushareDeltaDataset
 
 class DeltaETFDayline(TushareDeltaDataset):
     """
-    Tushare ETF dayline dataset, partitioned by trade_date
+    Tushare ETF dayline dataset, partitioned by date
 
     Args:
     ----------
         name (str):
             Dataset name, fixed to "delta_etf_dayline"
         partitions (list[str]):
-            Partition keys of the dataset, fixed to ["trade_date"]
+            Partition keys of the dataset, fixed to ["date"]
         method (str):
             Tushare API method name, fixed to "fund_daily"
         paginate (Paginate):
@@ -27,12 +27,12 @@ class DeltaETFDayline(TushareDeltaDataset):
     Methods:
     ----------
         transform(df: pl.DataFrame) -> pl.DataFrame:
-            Parse `trade_date` into dates and cast prices, volume and amount to float.
+            Parse `trade_date` into dates and cast prices, volume and amount to float, add `date`.
 
     """
 
     name: ClassVar[str] = "delta_etf_dayline"
-    partitions: ClassVar[list[str]] = ["trade_date"]
+    partitions: ClassVar[list[str]] = ["date"]
     description: ClassVar[str] = "Dataset for Tushare ETF dayline bars."
     column_annotations: ClassVar[list[ColumnAnnotation]] = [
         ColumnAnnotation(
@@ -79,6 +79,10 @@ class DeltaETFDayline(TushareDeltaDataset):
             name="amount",
             description="成交额(千元)",
         ),
+        ColumnAnnotation(
+            name="date",
+            description="数据日期，即交易日期(trade_date)",
+        ),
     ]
     origin: ClassVar[list[str]] = [
         "ts_code",  # TS代码
@@ -114,4 +118,5 @@ class DeltaETFDayline(TushareDeltaDataset):
             df,
             cols=["open", "high", "low", "close", "pre_close", "change", "pct_chg", "vol", "amount"],
         )
+        df: pl.DataFrame = self._col_add_date(df)
         return df

@@ -204,6 +204,17 @@ class TushareDataset(BaseDataset):
         _snapshotdate: str = IClock.current_snapshotdate(self.timezone)
         return frame.with_columns(pl.lit(_snapshotdate).alias("snapshotdate"))
 
+    # The fact date (China time), not the run day, so a backfill or a late row lands in its own day
+    def _col_add_date(
+        self,
+        frame: pl.DataFrame,
+        column: str = "trade_date",
+    ) -> pl.DataFrame:
+        if frame.is_empty():
+            return frame
+        return frame.with_columns(pl.col(column).dt.strftime("%Y-%m-%d").alias("date"))
+
+    # An all-empty column arrives as Null, which has no string methods
     def _col_format_date_value(
         self,
         df: pl.DataFrame,
@@ -211,7 +222,7 @@ class TushareDataset(BaseDataset):
     ) -> pl.DataFrame:
         for col in cols:
             if col in df.columns:
-                df = df.with_columns(pl.col(col).str.strptime(pl.Date, format="%Y%m%d"))
+                df = df.with_columns(pl.col(col).cast(pl.String).str.strptime(pl.Date, format="%Y%m%d"))
         return df
 
     def _col_ensure_float_columns(
@@ -249,11 +260,15 @@ class TushareDataset(BaseDataset):
 
 class TushareDeltaDataset(TushareDataset):
     """
-    Base class for Tushare delta-load datasets, partitioned by trade_date
+    Base class for Tushare delta-load datasets, partitioned by date
 
-    A delta dataset is run every natural day and fetches whatever is available, each trade date it
-    fetches is written as one partition and overwritten by the next run. Datasets that reload the
-    whole table every run are the full-load ones, they extend `TushareDataset` directly.
+    A delta dataset is run every natural day, weekends included, and fetches whatever is available.
+    `date` is the `trade_date` (the as-of day in China time), not the run day, so every row sits in the
+    partition of the day it describes however late it is fetched, and a rerun or a backfill of a trade
+    date overwrites that date's partition. A run may therefore write several partitions, or none.
+    A dataset with no `trade_date` takes its own fact date (a Shibor `date`, a dividend `ann_date`).
+    Datasets that reload the whole table every run are the full-load ones, they extend
+    `TushareDataset` directly. `transform` of a delta dataset must parse that date column first.
 
     Args:
     ----------
@@ -274,16 +289,22 @@ class TushareDeltaDataset(TushareDataset):
     origin: ClassVar[list[str]]
     lookback_days: ClassVar[int] = 1
 
-    def fetch(
+    def _default_params(
         self,
         params: dict | None = None,
-    ) -> pl.DataFrame:
+    ) -> dict:
         _params: dict = dict(params or {})
         # An unfiltered call returns the latest rows,
-        # which cut the newest date short and would overwrite its partition
+        # which cut the newest date short
         if not any(_k in _params for _k in ("start_date", "end_date", "trade_date")):
             _today = IClock.current(self.timezone)
             _params["start_date"] = (_today - timedelta(days=self.lookback_days)).strftime("%Y%m%d")
             _params["end_date"] = _today.strftime("%Y%m%d")
         _params.setdefault("fields", ",".join(self.origin))
-        return super().fetch(_params)
+        return _params
+
+    def fetch(
+        self,
+        params: dict | None = None,
+    ) -> pl.DataFrame:
+        return super().fetch(self._default_params(params))

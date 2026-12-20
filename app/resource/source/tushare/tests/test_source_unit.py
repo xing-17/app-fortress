@@ -108,6 +108,112 @@ class TestETFIndexTransform:
         assert _dataset.transform(_dataset.fetch()).is_empty()
 
 
+class TestIndexListTransform:
+    def test_fetch_covers_every_market_and_transform_types_the_columns(self, source, api):
+        api.indexbasic = {
+            "SSE": pd.DataFrame(
+                {
+                    "ts_code": ["000001.SH"],
+                    "name": ["上证指数"],
+                    "market": ["SSE"],
+                    "base_date": ["19901219"],
+                    "base_point": [100],
+                    "list_date": ["19910715"],
+                    "exp_date": [None],
+                }
+            ),
+            "SW": pd.DataFrame(
+                {
+                    "ts_code": ["801010.SI"],
+                    "name": ["农林牧渔"],
+                    "market": ["SW"],
+                    "base_date": ["19991230"],
+                    "base_point": [1000.0],
+                    "list_date": ["20000101"],
+                    "exp_date": [None],
+                }
+            ),
+        }
+        _dataset = source.dataset("full_index_list")
+        _df = _dataset.transform(_dataset.fetch())
+        assert sorted(_df["market"].to_list()) == ["SSE", "SW"]
+        assert [_c["market"] for _c in api.calls] == _dataset.markets
+        assert _df.schema["base_date"] == pl.Date
+        assert _df.schema["list_date"] == pl.Date
+        assert _df.schema["base_point"] == pl.Float64
+        assert "snapshotdate" in _df.columns
+
+    def test_given_market_is_fetched_alone(self, source, api):
+        _dataset = source.dataset("full_index_list")
+        _dataset.fetch({"market": "SW"})
+        assert [_c["market"] for _c in api.calls] == ["SW"]
+        assert api.calls[-1]["fields"] == ",".join(_dataset.origin)
+
+    def test_empty_tushare_result_stays_empty(self, source, api):
+        _dataset = source.dataset("full_index_list")
+        assert _dataset.transform(_dataset.fetch()).is_empty()
+
+
+class TestIndexTechfactorFetch:
+    @staticmethod
+    def _bars(*days: str) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "ts_code": ["000001.SH"] * len(days),
+                "trade_date": list(days),
+                "close": [3300] * len(days),
+                "vol": [1000] * len(days),
+                "macd_bfq": [1] * len(days),
+            }
+        )
+
+    def test_every_date_of_the_window_is_one_call_without_ts_code(self, source, api):
+        api.idxfactorpro = self._bars("20261218", "20261220")
+        _dataset = source.dataset("delta_index_techfactor")
+        _df = _dataset.fetch({"start_date": "2026-12-18", "end_date": "2026-12-20"})
+        assert [_c["trade_date"] for _c in api.calls] == ["20261218", "20261219", "20261220"]
+        assert all("ts_code" not in _c and "start_date" not in _c for _c in api.calls)
+        assert _df["trade_date"].to_list() == ["20261218", "20261220"]
+
+    def test_default_window_ends_today_and_asks_for_all_columns(self, source, api):
+        _dataset = source.dataset("delta_index_techfactor")
+        _dataset.fetch()
+        assert len(api.calls) == _dataset.lookback_days + 1
+        assert api.calls[-1]["fields"] == ",".join(_dataset.origin)
+
+    def test_given_trade_date_is_a_single_call(self, source, api):
+        _dataset = source.dataset("delta_index_techfactor")
+        _dataset.fetch({"trade_date": "2026-12-19"})
+        assert [_c["trade_date"] for _c in api.calls] == ["20261219"]
+
+    def test_given_ts_code_is_passed_through(self, source, api):
+        _dataset = source.dataset("delta_index_techfactor")
+        _dataset.fetch({"ts_code": "000001.SH", "start_date": "20261201", "end_date": "20261219"})
+        assert len(api.calls) == 1
+        assert api.calls[0]["ts_code"] == "000001.SH"
+
+    def test_transform_types_the_columns(self, source, api):
+        api.idxfactorpro = self._bars("20261218")
+        _dataset = source.dataset("delta_index_techfactor")
+        _df = _dataset.transform(_dataset.fetch({"trade_date": "20261218"}))
+        assert _df.schema["trade_date"] == pl.Date
+        assert _df.schema["close"] == pl.Float64
+        assert _df.schema["vol"] == pl.Float64
+        assert _df.schema["macd_bfq"] == pl.Float64
+        assert _dataset.partitions == ["date"]
+
+    def test_origin_matches_the_annotations(self, source):
+        _dataset = source.dataset("delta_index_techfactor")
+        assert [_a.name for _a in _dataset.column_annotations] == [*_dataset.origin, "date"]
+
+    def test_coolant_paces_the_calls(self, source):
+        assert source.dataset("delta_index_techfactor").coolant.interval == 2
+
+    def test_dates_without_rows_leave_an_empty_result(self, source, api):
+        _dataset = source.dataset("delta_index_techfactor")
+        assert _dataset.transform(_dataset.fetch()).is_empty()
+
+
 class TestETFDaylineTransform:
     def test_fetch_and_transform_types_the_columns(self, source, api):
         api.funddaily = pd.DataFrame(
@@ -129,6 +235,8 @@ class TestETFDaylineTransform:
         _df = _dataset.transform(_dataset.fetch({"trade_date": "20250618"}))
         assert _df.schema["trade_date"] == pl.Date
         assert _df.schema["vol"] == pl.Float64
+        assert _dataset.partitions == ["date"]
+        assert _df["date"].n_unique() == 1
         assert api.calls[-1]["trade_date"] == "20250618"
 
     def test_no_params_fetches_today_and_the_day_before(self, source, api):
@@ -217,7 +325,7 @@ class TestETFTechfactorTransform:
 
     def test_origin_matches_the_annotations(self, source):
         _dataset = source.dataset("delta_etf_techfactor")
-        assert [_a.name for _a in _dataset.column_annotations] == _dataset.origin
+        assert [_a.name for _a in _dataset.column_annotations] == [*_dataset.origin, "date"]
 
     def test_coolant_paces_the_pages(self, source):
         assert source.dataset("delta_etf_techfactor").coolant.interval == 2
@@ -311,7 +419,7 @@ class TestETFBasketTransform:
     @pytest.mark.parametrize("name", ["delta_etf_shbasket", "delta_etf_szbasket"])
     def test_origin_matches_the_annotations_and_the_pages_fit_a_window(self, source, name):
         _dataset = source.dataset(name)
-        assert [_a.name for _a in _dataset.column_annotations] == _dataset.origin
+        assert [_a.name for _a in _dataset.column_annotations] == [*_dataset.origin, "date"]
         assert _dataset.paginate.end_page >= 300
 
     @pytest.mark.parametrize("name", ["delta_etf_shbasket", "delta_etf_szbasket"])

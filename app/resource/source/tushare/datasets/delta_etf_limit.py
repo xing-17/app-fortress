@@ -11,7 +11,7 @@ from app.resource.source.tushare.dataset import TushareDeltaDataset
 
 class DeltaETFLimit(TushareDeltaDataset):
     """
-    Tushare ETF daily price limit dataset, partitioned by trade_date
+    Tushare ETF daily price limit dataset, partitioned by date
 
     Tushare publishes the limits of a trade date at about 08:40 (China time) of that day,
     so a run before 08:40 has no data for today yet.
@@ -21,7 +21,7 @@ class DeltaETFLimit(TushareDeltaDataset):
         name (str):
             Dataset name, fixed to "delta_etf_limit"
         partitions (list[str]):
-            Partition keys of the dataset, fixed to ["trade_date"]
+            Partition keys of the dataset, fixed to ["date"]
         method (str):
             Tushare API method name, fixed to "etf_limit"
         paginate (Paginate):
@@ -30,12 +30,12 @@ class DeltaETFLimit(TushareDeltaDataset):
     Methods:
     ----------
         transform(df: pl.DataFrame) -> pl.DataFrame:
-            Parse `trade_date` into dates and cast the prices to float.
+            Parse `trade_date` into dates and cast the prices to float, add `date`.
 
     """
 
     name: ClassVar[str] = "delta_etf_limit"
-    partitions: ClassVar[list[str]] = ["trade_date"]
+    partitions: ClassVar[list[str]] = ["date"]
     description: ClassVar[str] = "Dataset for Tushare ETF daily price limits, updated at 08:40 of the trade date."
     column_annotations: ClassVar[list[ColumnAnnotation]] = [
         ColumnAnnotation(
@@ -65,6 +65,10 @@ class DeltaETFLimit(TushareDeltaDataset):
         ColumnAnnotation(
             name="exchange",
             description="交易所(SSE上交所 SZSE深交所)",
+        ),
+        ColumnAnnotation(
+            name="date",
+            description="数据日期，即交易日期(trade_date)",
         ),
     ]
     origin: ClassVar[list[str]] = [
@@ -97,4 +101,5 @@ class DeltaETFLimit(TushareDeltaDataset):
             df,
             cols=["pre_close", "up_limit", "down_limit"],
         )
+        df: pl.DataFrame = self._col_add_date(df)
         return df

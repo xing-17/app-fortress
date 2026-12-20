@@ -11,7 +11,7 @@ from app.resource.source.tushare.dataset import TushareDeltaDataset
 
 class DeltaETFSzbasket(TushareDeltaDataset):
     """
-    Tushare SZSE ETF basket (PCF) dataset, partitioned by trade_date
+    Tushare SZSE ETF basket (PCF) dataset, partitioned by date
 
     The creation and redemption list of every SZSE ETF, one row per constituent per ETF per trade date.
     It is disclosed before the market opens, Tushare does not document the exact time.
@@ -22,7 +22,7 @@ class DeltaETFSzbasket(TushareDeltaDataset):
         name (str):
             Dataset name, fixed to "delta_etf_szbasket"
         partitions (list[str]):
-            Partition keys of the dataset, fixed to ["trade_date"]
+            Partition keys of the dataset, fixed to ["date"]
         method (str):
             Tushare API method name, fixed to "etf_sz_cons"
         paginate (Paginate):
@@ -32,12 +32,12 @@ class DeltaETFSzbasket(TushareDeltaDataset):
     Methods:
     ----------
         transform(df: pl.DataFrame) -> pl.DataFrame:
-            Parse `trade_date` into dates, turn the "-" of the rate and amount columns into null and cast them to float.
+            Parse `trade_date` into dates, turn the "-" of the rate and amount columns into null, cast them to float and add `date`.
 
     """
 
     name: ClassVar[str] = "delta_etf_szbasket"
-    partitions: ClassVar[list[str]] = ["trade_date"]
+    partitions: ClassVar[list[str]] = ["date"]
     description: ClassVar[str] = "Dataset for Tushare SZSE ETF basket (PCF) constituents, disclosed before the open."
     column_annotations: ClassVar[list[ColumnAnnotation]] = [
         ColumnAnnotation(
@@ -84,6 +84,10 @@ class DeltaETFSzbasket(TushareDeltaDataset):
             name="exchange",
             description="成分所在交易所(HK港交所 SH上交所 SZ深交所 OTH其他 BJ北交所 IB银行间 SGEX上海黄金交易所)",
         ),
+        ColumnAnnotation(
+            name="date",
+            description="数据日期，即交易日期(trade_date)",
+        ),
     ]
     origin: ClassVar[list[str]] = [
         "trade_date",  # 交易日期(格式：YYYYMMDD)
@@ -124,4 +128,5 @@ class DeltaETFSzbasket(TushareDeltaDataset):
             df,
             cols=["cpr", "rdr", "sub_cc", "red_cc"],
         )
+        df: pl.DataFrame = self._col_add_date(df)
         return df

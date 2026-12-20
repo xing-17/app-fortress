@@ -18,6 +18,8 @@ class FakeApi:
         self.fail_times: int = 0
         self.tradecal: pd.DataFrame = pd.DataFrame()
         self.etfindex: pd.DataFrame = pd.DataFrame()
+        self.indexbasic: dict[str, pd.DataFrame] = {}
+        self.idxfactorpro: pd.DataFrame = pd.DataFrame()
         self.funddaily: pd.DataFrame = pd.DataFrame()
         self.fundadj: pd.DataFrame = pd.DataFrame()
         self.etflimit: pd.DataFrame = pd.DataFrame()
@@ -25,6 +27,45 @@ class FakeApi:
         self.etfsharesize: pd.DataFrame = pd.DataFrame()
         self.etfshcons: pd.DataFrame = pd.DataFrame()
         self.etfszcons: pd.DataFrame = pd.DataFrame()
+        self.frames: dict[str, pd.DataFrame] = {}
+
+    # Serves frames[method], cut to the day when the call asks for one `ann_date`
+    def _serve(self, method: str, params: dict) -> pd.DataFrame:
+        self.calls.append(params)
+        _frame: pd.DataFrame = self.frames.get(method, pd.DataFrame())
+        if "ann_date" in params and "ann_date" in _frame.columns:
+            return _frame[_frame["ann_date"] == params["ann_date"]]
+        return _frame
+
+    def shibor(self, **params) -> pd.DataFrame:
+        return self._serve("shibor", params)
+
+    def shibor_lpr(self, **params) -> pd.DataFrame:
+        return self._serve("shibor_lpr", params)
+
+    def yc_cb(self, **params) -> pd.DataFrame:
+        return self._serve("yc_cb", params)
+
+    def fx_daily(self, **params) -> pd.DataFrame:
+        return self._serve("fx_daily", params)
+
+    def fx_midrate(self, **params) -> pd.DataFrame:
+        return self._serve("fx_midrate", params)
+
+    def daily_info(self, **params) -> pd.DataFrame:
+        return self._serve("daily_info", params)
+
+    def fut_daily(self, **params) -> pd.DataFrame:
+        return self._serve("fut_daily", params)
+
+    def opt_daily(self, **params) -> pd.DataFrame:
+        return self._serve("opt_daily", params)
+
+    def opt_factor(self, **params) -> pd.DataFrame:
+        return self._serve("opt_factor", params)
+
+    def fund_div(self, **params) -> pd.DataFrame:
+        return self._serve("fund_div", params)
 
     def demo(self, **params) -> pd.DataFrame:
         self.calls.append(params)
@@ -42,6 +83,16 @@ class FakeApi:
     def etf_index(self, **params) -> pd.DataFrame:
         self.calls.append(params)
         return self.etfindex
+
+    def index_basic(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.indexbasic.get(params.get("market"), pd.DataFrame())
+
+    def idx_factor_pro(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        if self.idxfactorpro.empty:
+            return self.idxfactorpro
+        return self.idxfactorpro[self.idxfactorpro["trade_date"] == params["trade_date"]]
 
     def fund_daily(self, **params) -> pd.DataFrame:
         self.calls.append(params)

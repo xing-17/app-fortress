@@ -11,19 +11,19 @@ from app.resource.source.tushare.dataset import TushareDeltaDataset
 
 class DeltaETFSharesize(TushareDeltaDataset):
     """
-    Tushare ETF share and size dataset, partitioned by trade_date
+    Tushare ETF share and size dataset, partitioned by date
 
     The exchanges publish the previous trade date at about 08:30 (China time) of the next day,
     in batches, and overseas ETFs come later. A run therefore never has data for today, it needs
     `lookback_days >= 1` (the default) to reach yesterday, and the late rows of earlier days are
-    picked up by the runs that follow, which overwrite those partitions with the complete data.
+    picked up by the runs that follow, which rewrite the partition of their `trade_date`.
 
     Args:
     ----------
         name (str):
             Dataset name, fixed to "delta_etf_sharesize"
         partitions (list[str]):
-            Partition keys of the dataset, fixed to ["trade_date"]
+            Partition keys of the dataset, fixed to ["date"]
         method (str):
             Tushare API method name, fixed to "etf_share_size"
         paginate (Paginate):
@@ -32,12 +32,12 @@ class DeltaETFSharesize(TushareDeltaDataset):
     Methods:
     ----------
         transform(df: pl.DataFrame) -> pl.DataFrame:
-            Parse `trade_date` into dates and cast share, size, nav and close to float.
+            Parse `trade_date` into dates and cast share, size, nav and close to float, add `date`.
 
     """
 
     name: ClassVar[str] = "delta_etf_sharesize"
-    partitions: ClassVar[list[str]] = ["trade_date"]
+    partitions: ClassVar[list[str]] = ["date"]
     description: ClassVar[str] = (
         "Dataset for Tushare ETF share and size, the previous trade date is published at 08:30 of the next day."
     )
@@ -74,6 +74,10 @@ class DeltaETFSharesize(TushareDeltaDataset):
             name="exchange",
             description="交易所(SSE上交所 SZSE深交所 BSE北交所)",
         ),
+        ColumnAnnotation(
+            name="date",
+            description="数据日期，即交易日期(trade_date)",
+        ),
     ]
     origin: ClassVar[list[str]] = [
         "trade_date",  # 交易日期(格式：YYYYMMDD)
@@ -107,4 +111,5 @@ class DeltaETFSharesize(TushareDeltaDataset):
             df,
             cols=["total_share", "total_size", "nav", "close"],
         )
+        df: pl.DataFrame = self._col_add_date(df)
         return df

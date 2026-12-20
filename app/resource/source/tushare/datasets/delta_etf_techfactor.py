@@ -12,7 +12,7 @@ from app.resource.source.tushare.dataset import TushareDeltaDataset
 
 class DeltaETFTechfactor(TushareDeltaDataset):
     """
-    Tushare ETF technical factor (pro) dataset, partitioned by trade_date
+    Tushare ETF technical factor (pro) dataset, partitioned by date
 
     The `_bfq` factors are computed on unadjusted prices, the parameters of each factor are in its column annotation.
     Tushare limits this API to 30 calls per minute with 5000 points (500 with 8000 or more),
@@ -24,7 +24,7 @@ class DeltaETFTechfactor(TushareDeltaDataset):
         name (str):
             Dataset name, fixed to "delta_etf_techfactor"
         partitions (list[str]):
-            Partition keys of the dataset, fixed to ["trade_date"]
+            Partition keys of the dataset, fixed to ["date"]
         method (str):
             Tushare API method name, fixed to "fund_factor_pro"
         paginate (Paginate):
@@ -35,12 +35,12 @@ class DeltaETFTechfactor(TushareDeltaDataset):
     Methods:
     ----------
         transform(df: pl.DataFrame) -> pl.DataFrame:
-            Parse `trade_date` into dates, keep `trade_date_doris` as string and cast every other factor to float.
+            Parse `trade_date` into dates, keep `trade_date_doris` as string cast every other factor to float and add `date`.
 
     """
 
     name: ClassVar[str] = "delta_etf_techfactor"
-    partitions: ClassVar[list[str]] = ["trade_date"]
+    partitions: ClassVar[list[str]] = ["date"]
     description: ClassVar[str] = "Dataset for Tushare ETF technical factors (pro), unadjusted."
     column_annotations: ClassVar[list[ColumnAnnotation]] = [
         ColumnAnnotation(name="ts_code", description="基金代码"),
@@ -139,6 +139,7 @@ class DeltaETFTechfactor(TushareDeltaDataset):
         ColumnAnnotation(name="xsii_td2_bfq", description="薛斯通道II-CLOSE, HIGH, LOW, N=102, M=7"),
         ColumnAnnotation(name="xsii_td3_bfq", description="薛斯通道II-CLOSE, HIGH, LOW, N=102, M=7"),
         ColumnAnnotation(name="xsii_td4_bfq", description="薛斯通道II-CLOSE, HIGH, LOW, N=102, M=7"),
+        ColumnAnnotation(name="date", description="数据日期，即交易日期(trade_date)"),
     ]
     origin: ClassVar[list[str]] = [
         "ts_code",
@@ -261,4 +262,5 @@ class DeltaETFTechfactor(TushareDeltaDataset):
             df,
             cols=[_c for _c in self.origin if _c not in self._NON_FLOAT],
         )
+        df: pl.DataFrame = self._col_add_date(df)
         return df
