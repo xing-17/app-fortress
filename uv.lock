@@ -330,10 +330,12 @@ s-rba = [
     { name = "rbadata" },
 ]
 s-tushare = [
+    { name = "pyarrow" },
     { name = "six" },
     { name = "tushare" },
 ]
 tushare = [
+    { name = "pyarrow" },
     { name = "six" },
     { name = "tushare" },
 ]
@@ -378,6 +380,7 @@ requires-dist = [
     { name = "polars" },
     { name = "psutil", marker = "extra == 'machine'" },
     { name = "pyarrow", marker = "extra == 'node'" },
+    { name = "pyarrow", marker = "extra == 's-tushare'" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'mcphost'" },

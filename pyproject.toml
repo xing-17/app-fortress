@@ -25,8 +25,8 @@ dependencies = [
 # Unprefixed names are legacy aliases kept during migration.
 
 # ---------- Sources (s_) ----------
-# tushare imports `six` without declaring it
-s_tushare = ["tushare", "six"]
+# tushare imports `six` without declaring it; polars needs pyarrow to read the nullable dtypes (Int64) of its pandas frames
+s_tushare = ["tushare", "six", "pyarrow"]
 s_rba = ["rbadata"]
 s_abs = []    # no extra dependencies
 
