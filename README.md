@@ -195,6 +195,7 @@ Main routes:
 | GET | `/internal/datasets[?source=]` | List datasets |
 | GET | `/internal/datasets/{source}/{dataset}` | Dataset detail |
 | GET | `.../{dataset}/assetfiles｜qualities` | Data files, quality reports (`since`/`until` supported) |
+| GET | `.../{dataset}/assetfiles/page｜qualities/page?limit=[&offset=]` | One page, newest first, `{items, total}` |
 | GET | `.../{dataset}/definitions` | Definition versions |
 | GET/POST | `.../{dataset}/runs`, `.../runs/{id}` | List / submit runs (status `running`, `success`, `failed`) |
 | GET | `/internal/machine/snapshots[?hours=]` | Machine snapshots |

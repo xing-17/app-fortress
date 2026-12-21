@@ -195,6 +195,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | GET | `/internal/datasets[?source=]` | 数据集列表 |
 | GET | `/internal/datasets/{source}/{dataset}` | 数据集详情 |
 | GET | `.../{dataset}/assetfiles｜qualities` | 数据文件、质量报告（支持 `since`/`until`） |
+| GET | `.../{dataset}/assetfiles/page｜qualities/page?limit=[&offset=]` | 分页，最新在前，返回 `{items, total}` |
 | GET | `.../{dataset}/definitions` | 定义的各个版本 |
 | GET/POST | `.../{dataset}/runs`、`.../runs/{id}` | 查询 / 提交运行（状态 `running`、`success`、`failed`） |
 | GET | `/internal/machine/snapshots[?hours=]` | 机器快照 |
