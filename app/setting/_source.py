@@ -109,6 +109,10 @@ class NSWVGSourceSetting(AbstractSourceSetting):
     provider: Literal[SourceProvider.NSWVG] = SourceProvider.NSWVG
 
 
+class AkshareSourceSetting(AbstractSourceSetting):
+    provider: Literal[SourceProvider.AKSHARE] = SourceProvider.AKSHARE
+
+
 class TushareSourceSetting(AbstractSourceSetting):
     """
     Tushare (China 3rd-party organization) data source setting.
@@ -142,6 +146,7 @@ UnionSourceSetting = Annotated[
         ABSSourceSetting,
         NSWVGSourceSetting,
         RBASourceSetting,
+        AkshareSourceSetting,
         TushareSourceSetting,
     ],
     Field(discriminator="provider"),

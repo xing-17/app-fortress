@@ -16,6 +16,7 @@ class SourceProvider(StrEnum):
 
     """
 
+    AKSHARE = "akshare"
     TUSHARE = "tushare"
     NSWVG = "nswvg"
     ABS = "abs"

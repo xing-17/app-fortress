@@ -16,6 +16,7 @@ from ._identity import (
 from ._log import LogSetting
 from ._source import (
     ABSSourceSetting,
+    AkshareSourceSetting,
     NSWVGSourceSetting,
     RBASourceSetting,
     TushareSourceSetting,
@@ -46,6 +47,7 @@ __all__ = [
     "ABSSourceSetting",
     "NSWVGSourceSetting",
     "RBASourceSetting",
+    "AkshareSourceSetting",
     "TushareSourceSetting",
     "UnionSourceSetting",
     "LocalVaultSetting",

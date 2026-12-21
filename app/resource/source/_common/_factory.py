@@ -38,6 +38,7 @@ class SourceFactory:
 
     # Registry mapping provider to corresponding source class paths.
     _registry: dict[SourceProvider, str] = {
+        SourceProvider.AKSHARE: "app.resource.source.akshare.source:AkshareSource",
         SourceProvider.TUSHARE: "app.resource.source.tushare.source:TushareSource",
         SourceProvider.NSWVG: "app.resource.source.nswvg.source:NSWVGSource",
         SourceProvider.ABS: "app.resource.source.abs.source:ABSSource",

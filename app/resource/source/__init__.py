@@ -6,10 +6,13 @@ from typing import TYPE_CHECKING, Any
 from ._common import BaseDataset, BaseSource, SourceFactory
 
 if TYPE_CHECKING:
+    from .akshare import AkshareDataset, AkshareSource
     from .tushare import TushareDataset, TushareSource
 
 # Provider classes are resolved on first access so each provider loads independently.
 _LAZY: dict[str, str] = {
+    "AkshareDataset": ".akshare",
+    "AkshareSource": ".akshare",
     "TushareSource": ".tushare",
     "TushareDataset": ".tushare",
 }
@@ -22,6 +25,8 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "AkshareDataset",
+    "AkshareSource",
     "BaseSource",
     "BaseDataset",
     "SourceFactory",

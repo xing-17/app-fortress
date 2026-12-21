@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+from typing import ClassVar
+
+from app.protocol.metadata.column_annotation import ColumnAnnotation
+from app.resource.source.akshare.dataset import AkshareDataset
+
+
+class MacroCnAwprCx(AkshareDataset):
+    """新经济入职工资溢价水平，按采集日保存上游返回的完整历史快照。"""
+
+    name: ClassVar[str] = "macro_cn_awpr_cx"
+    partitions: ClassVar[list[str]] = ["snapshotdate"]
+    description: ClassVar[str] = "新经济入职工资溢价水平（AKShare 每日全量快照）"
+    column_annotations: ClassVar[list[ColumnAnnotation]] = [
+        ColumnAnnotation(
+            name="日期",
+            description="指标对应的观测日期",
+        ),
+        ColumnAnnotation(
+            name="新经济入职工资溢价水平",
+            description="新经济入职工资溢价水平本期观测值",
+        ),
+        ColumnAnnotation(
+            name="变化值",
+            description="新经济入职工资溢价水平与上期的差值，首期为空",
+        ),
+        ColumnAnnotation(
+            name="snapshotdate",
+            description="数据快照日期，按上海时区记录本次全量采集当天（YYYY-MM-DD）",
+        ),
+    ]
+    origin: ClassVar[list[str]] = ["日期", "新经济入职工资溢价水平", "变化值"]
+    method: ClassVar[str] = "macro_china_awpr_cx"
