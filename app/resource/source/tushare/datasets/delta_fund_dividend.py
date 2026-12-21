@@ -17,6 +17,8 @@ class DeltaFundDividend(TushareDeltaDataset):
     `date` is the announcement date `ann_date`, the day the dividend became known, not the ex-dividend date.
     The API takes one of `ann_date`, `ex_date`, `pay_date` and `ts_code` and has no window, so `date_param`
     is `ann_date`. A day with no announcement returns nothing.
+    Announcements come until late in the evening, so the run of the next morning sets `lookback_days = 1`
+    to rewrite the partition of yesterday with the late ones.
     The price adjustment of an ex-dividend date is already in `delta_etf_adjfactor`, this is the cash.
 
     Args:
@@ -139,6 +141,7 @@ class DeltaFundDividend(TushareDeltaDataset):
     coolant: ClassVar[Coolant] = Coolant(
         interval=0.3,
     )
+    lookback_days: ClassVar[int] = 1
     # [Inherited] jitter: ClassVar[Jitter]
     # [Inherited] retry: ClassVar[Retry]
 

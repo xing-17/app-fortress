@@ -16,6 +16,8 @@ class DeltaFxDayline(TushareDeltaDataset):
     `ts_code` is optional for the API, so one call returns every symbol of the window. Besides currency pairs
     (e.g. USDCNH.FXCM) FXCM lists indexes, bonds and rates (e.g. VOLX, SONIA3M), all of them are kept.
     `trade_date` is the GMT date of the bar, it is what the partition takes.
+    A GMT day ends at 08:00 (China time) of the next day, so the bar of a run in the evening is not complete.
+    The run of the next morning sets `lookback_days = 1` to reach yesterday and rewrite that partition.
 
     Args:
     ----------
@@ -106,6 +108,7 @@ class DeltaFxDayline(TushareDeltaDataset):
         page_size=1000,
         end_page=100,
     )
+    lookback_days: ClassVar[int] = 1
     # [Inherited] jitter: ClassVar[Jitter]
     # [Inherited] coolant: ClassVar[Coolant]
     # [Inherited] retry: ClassVar[Retry]

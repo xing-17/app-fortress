@@ -30,7 +30,7 @@
 ## 3. delta 的取数规则（基类 `TushareDeltaDataset`）
 
 1. **一次调用只取一天**。Tushare 对单次查询的 `offset` 上限是 100000，窗口越长越容易超过，所以窗口 `start_date` .. `end_date` 在基类里被拆成逐日调用后合并。给定单日参数（见 `date_param`）则只调用一次。
-2. **默认只取今天**（中国时间）。没有给 `start_date`、`end_date` 和日期参数时，窗口是 `today - lookback_days` .. `today`，`lookback_days` 默认 0。例外见第 4 节。
+2. **默认只取今天**（中国时间）。没有给 `start_date`、`end_date` 和日期参数时，窗口是 `today - lookback_days` .. `today`，`lookback_days` 默认 0。例外见第 4 节：`delta_etf_sharesize`、`delta_index_global_main_dayline`、`delta_fx_dayline`、`delta_fund_dividend` 默认取昨天和今天。
 3. **日期参数名**由 `date_param` 声明，默认 `trade_date`；`fund_div` 用 `ann_date`，`shibor` 和 `shibor_lpr` 用 `date`。这些参数名已用真实 token 逐个验证。
 4. **`fields` 默认是 `origin` 的全部列**，否则 Tushare 会漏掉部分列。
 5. **按代码取数**（`code_list`）：沪市和深市申赎清单单日数据量接近或超过 10 万行，所以先用 `etf_basic` 列出该交易所的全部 ETF（含已退市），每个代码调用一次，窗口原样传给接口。这时窗口要保持很短，回补脚本是一天一个 run。
@@ -39,9 +39,26 @@
 
 ## 4. 例外记录
 
-### 4.1 `delta_etf_sharesize` 保留 `lookback_days = 1`（2026-12-21 确认）
+### 4.0 `lookback_days = 1` 的四个数据集（2026-12-21 确认）
 
-- **规则**：其余所有 `delta_*` 默认只取今天，唯独这个数据集默认取昨天和今天两天。
+其余 `delta_*` 默认只取今天，下面四个默认取昨天和今天，由次日 08:45（北京时间）的盘前任务补齐前一天的数据。原因是它们在当天晚上 20:30 取不到完整数据：
+
+| 数据集 | 当天晚上 20:30 的情况 | 次日盘前能否补齐 |
+|---|---|---|
+| `delta_etf_sharesize` | 交易所次日 08:30 左右才发布上一交易日的数据，海外 ETF 更晚，当天取到的是空 | 能（海外 ETF 可能仍有晚到的行，见 4.1） |
+| `delta_index_global_main_dayline` | 美股指数收盘在北京时间次日 05:00 左右，当天没有美股数据；恒生、日经当天就有 | 能 |
+| `delta_fx_dayline` | `trade_date` 是 GMT 日期，GMT 当天到北京时间次日 08:00 才结束，晚上取到的是不完整的日线 | 能（08:45 时昨天的 GMT 日已结束） |
+| `delta_fund_dividend` | 按公告日分区，20:30 之后发布的公告会漏掉 | 能（次日重写昨天的分区） |
+
+- **调度**：这四个数据集在 `ynt-cloud` 的 `fortress/module.yml` 里放进了盘前任务 `fortress-run-tushare-premarket-datasets`（08:45 北京时间，UTC 00:45）。盘后任务 `fortress-run-tushare-postmarket-datasets`（20:30 北京时间，UTC 12:30）对后三个仍然会跑，当天已有的数据（如恒生、日经、当天上午的公告）先落地，次日盘前再整体重写；`delta_etf_sharesize` 不在盘后任务里。
+- **是否产生重复**：不会，写入是 `overwrite`，两天的窗口只是多重写昨天的分区。
+- **对回补的影响**：回补脚本显式传了 `start_date` 和 `end_date`，不使用 `lookback_days`，所以回补某一天只请求那一天。
+- **漏跑的风险**：如果盘前任务某天没跑，当天晚上取到的不完整数据（FX 日线、美股指数、晚到的分红公告）会一直留着，需要手动回补那一天。
+- **给 `delta_fund_dividend` 传 `ts_code`、`ex_date` 等过滤参数而不传 `ann_date` 时**，会按默认窗口（昨天和今天）各调用一次。
+
+### 4.1 `delta_etf_sharesize` 保留 `lookback_days = 1`
+
+- **规则**：默认取昨天和今天两天（`lookback_days = 1`），这一类数据集的完整列表见 4.0。
 - **原因**：交易所在次日早上约 08:30 才分批发布前一交易日的份额和规模，海外 ETF 更晚。如果只取今天，运行当天永远是空的；取昨天才能拿到完整数据，之前几天晚到的行也会被后续运行重写所在日期的分区补上。
 - **是否产生重复**：不会。写入是 `overwrite`，每个日期分区被后续运行整体替换，两天的窗口只是多重写昨天的分区。
 - **对回补的影响**：回补脚本显式传了 `start_date` 和 `end_date`，不使用 `lookback_days`，所以回补某一天就只请求那一天。
@@ -58,15 +75,15 @@
 | `delta_etf_adjfactor` | `fund_adj` | `trade_date` | 按天 | 2000 × 100 | 0 | 3 | 2,252 | ETF 复权因子 |
 | `delta_etf_dayline` | `fund_daily` | `trade_date` | 按天 | 5000 × 100 | 0 | 11 | 2,191 | ETF 日线行情（开高低收、成交量、成交额）。接口要求 `ts_code` 或 `trade_date` 至少一个，窗口单独不行 |
 | `delta_etf_limit` | `etf_limit` | `trade_date` | 按天 | 3000 × 100 | 0 | 7 | 2,256 | ETF 每日涨跌停价。当天 08:40 左右发布，之前运行取不到今天 |
-| `delta_etf_sharesize` | `etf_share_size` | `trade_date` | 按天，**默认昨天加今天** | 5000 × 100 | 0 | 8 | 1,754 | ETF 份额和规模，次日 08:30 左右发布，见 4.1 |
+| `delta_etf_sharesize` | `etf_share_size` | `trade_date` | 按天，**默认昨天加今天** | 5000 × 100 | 0 | 8 | 1,754 | ETF 份额和规模，次日 08:30 左右发布，见 4.0 和 4.1 |
 | `delta_etf_shbasket` | `etf_sh_cons` | `trade_date` | **按 ETF 代码**（沪市，`etf_basic`） | 3000 × 300 | 0.3 | 10 | 121,246 | 沪市 ETF 申赎清单（PCF）成分明细，盘前披露。单日超过 10 万行，必须按代码取，需要 8000 积分 |
 | `delta_etf_szbasket` | `etf_sz_cons` | `trade_date` | **按 ETF 代码**（深市，`etf_basic`） | 3000 × 300 | 0.3 | 11 | 84,242 | 深市 ETF 申赎清单（PCF）成分明细，现金替代列与沪市不同。单日已接近上限 |
 | `delta_etf_techfactor` | `fund_factor_pro` | `trade_date` | 按天 | 8000 × 100 | 2 | 90 | 2,191 | ETF 技术因子（专业版，未复权 `_bfq`），每分钟 30 次 |
-| `delta_fund_dividend` | `fund_div` | `ann_date` | 按天（按公告日） | 2000 × 100 | 0.3 | 16 | 54 | 公募基金（含 ETF）分红，`date` 是公告日，不是除息日 |
+| `delta_fund_dividend` | `fund_div` | `ann_date` | 按天（按公告日），**默认昨天加今天** | 2000 × 100 | 0.3 | 16 | 54 | 公募基金（含 ETF）分红，`date` 是公告日，不是除息日，见 4.0 |
 | `delta_future_dayline` | `fut_daily` | `trade_date` | 按天 | 2000 × 100 | 0 | 16 | 1,099 | 期货日线，一次返回全部交易所全部合约 |
-| `delta_fx_dayline` | `fx_daily` | `trade_date` | 按天 | 1000 × 100 | 0 | 11 | 101 | 外汇日线（FXCM），含买价和卖价，另有指数、债券、利率类代码，`trade_date` 是 GMT 日期 |
+| `delta_fx_dayline` | `fx_daily` | `trade_date` | 按天，**默认昨天加今天** | 1000 × 100 | 0 | 11 | 101 | 外汇日线（FXCM），含买价和卖价，另有指数、债券、利率类代码，`trade_date` 是 GMT 日期，见 4.0 |
 | `delta_fx_midrate` | `fx_midrate` | `trade_date` | 按天 | 3000 × 100 | 0 | 3 | 25 | 人民币汇率中间价（CFETS），对 25 种货币 |
-| `delta_index_global_main_dayline` | `index_global` | `trade_date` | 按天 | 4000 × 100 | 0 | 12 | 21 | 全球主要指数日线（恒生、道琼斯、标普、纳斯达克、日经等） |
+| `delta_index_global_main_dayline` | `index_global` | `trade_date` | 按天，**默认昨天加今天** | 4000 × 100 | 0 | 12 | 21 | 全球主要指数日线（恒生、道琼斯、标普、纳斯达克、日经等），美股次日凌晨才收盘，见 4.0 |
 | `delta_index_main_dayline` | `index_dailybasic` | `trade_date` | 按天 | 3000 × 10 | 0.3 | 12 | 38 | 主要指数每日指标（市值、换手、市盈率、市净率），文档列 9 个指数，实际返回约 38 个 |
 | `delta_index_sw_dayline` | `sw_daily` | `trade_date` | 按天 | 4000 × 100 | 0 | 15 | 439 | 申万行业指数日线（2021 版） |
 | `delta_index_techfactor` | `idx_factor_pro` | `trade_date` | 按天 | 8000 × 100 | 2 | 89 | 3,157 | 指数技术因子（专业版，未复权），覆盖市场、申万、中信指数 |
@@ -89,14 +106,42 @@
 | `full_index_sw_2021_l3_list` | `index_classify` | 2000 × 10 | 7 | 申万 2021 三级行业列表，同一级，固定 `level=L3` |
 | `full_index_sw_member` | `index_member_all` | 2000 × 100 | 11 | 申万行业成分。接口默认只返回当前成分，剔除的成分要用 `is_new=N`，所以调用两次并合并，得到带纳入、剔除日期的完整成分 |
 
-## 7. 已知限制
+## 7. 数据可得时间与调度（2026-12-21 核实）
+
+以下时间是北京时间。"文档"是 Tushare 接口文档，"代码"是本目录数据集的说明，"未验证"是文档没写时间、按常识的判断，还没有实测。
+
+| 数据集 | 数据可得时间 | 依据 | 在哪个任务里取 |
+|---|---|---|---|
+| `delta_etf_limit` | 当天 08:40 | 代码 | 盘前 |
+| `delta_etf_shbasket`、`delta_etf_szbasket` | 当天盘前披露 | 代码 | 盘前 |
+| `delta_etf_adjfactor` | 文档没写，08:45 能不能取到当天要实测 | 未验证 | 盘前和盘后各取一次，默认只取当天，见下 |
+| `delta_etf_sharesize` | 次日 08:30 左右 | 文档 | 盘前，默认昨天加今天 |
+| `delta_index_global_main_dayline` | 恒生、日经当天；美股次日 05:00 左右 | 常识 | 盘前（昨天加今天），盘后也跑 |
+| `delta_fx_dayline` | GMT 日结束后，即次日 08:00 | 代码 | 盘前（昨天加今天），盘后也跑 |
+| `delta_fund_dividend` | 公告日当天陆续发布，晚间也有 | 常识 | 盘前（昨天加今天），盘后也跑 |
+| `delta_index_sw_dayline` | 当天 18:30 | 文档 | 盘后 |
+| `delta_rate_shibor` | 当天 11:00 左右 | 代码 | 盘后 |
+| `delta_rate_lpr` | 每月 20 日 09:00，遇节假日顺延 | 代码 | 盘后 |
+| `delta_etf_dayline`、`delta_etf_techfactor`、`delta_index_techfactor`、`delta_future_dayline`、`delta_option_dayline`、`delta_option_factor`、`delta_index_main_dayline`、`delta_market_dailyinfo`、`delta_fx_midrate` | 当天收盘后，具体时间文档没写 | 未验证 | 盘后 |
+
+- `delta_etf_adjfactor` 盘前和盘后各取一次，默认只取当天（`lookback_days = 0`）。文档没写它几点发布，所以两次都跑：08:45 取到就先落地，取不到是空表，写入层跳过，不报错；20:30 再取一次，同一天的分区被整体覆盖，不会重复。实测出它的发布时间后，可以只保留其中一个。
+- 两个 FC 任务在 `app-ynt-cloud` 的 `platforms/ynt-cloud/modules/fortress/module.yml`：盘前 08:45（UTC 00:45）和盘后 20:30（UTC 12:30），cron 按 UTC 写。
+- 盘后任务 20:30 能取到的当天数据，以收盘后行情为主；上表"未验证"的时间要等一个交易日实测，记下每个数据集第一次能取到当天数据的时间。
+
+### 7.1 本地回补一天的耗时（2026-12-21 实测和推算）
+
+- 一天全量（20 个 `delta_*`）约 45 分钟，大头是沪市和深市申赎清单：沪市 1236 个代码、每个约 1.16 秒，约 24 分钟；深市按同样速度约 15 到 20 分钟（代码数没查到，是估计）；其余数据集合计不到 2 分钟。
+- 回补多天时每多一天约 45 分钟，补 5 天以上就要考虑分段跑。
+- 回补进程没有断点续跑，中断后只能从头跑，运行记录里会留下状态是 `running` 的记录。2026-12-21 14:15 一次本地回补停在 `delta_etf_shbasket` 的 800/1236 个代码，进程已不存在。
+
+## 8. 已知限制
 
 - **`delta_etf_shbasket` 和 `delta_etf_szbasket` 单日调用次数多**：一天约 1200 次以上调用（每只 ETF 一次），悉尼网络下沪市一天约 23 分钟，大陆服务器会快很多。一年回补约几十万次调用，要注意 Tushare 的分钟限流。
 - **深市申赎清单单日 84,242 行**，离 offset 上限 100000 还剩约 16%，所以按代码取数；沪市单日 121,246 行已经超限。
 - **没有收录的接口**：`yc_cb`（中债国债收益率曲线，`delta_rate_cbyield`）账号没有权限，数据集已于 2026-12-21 移除。
 - **样本说明**：单日行数只有 2026-12-18 一天，ETF 和期权的数量逐年增长，历史每天的行数比现在少，未来会更多。
 
-## 8. 回补
+## 9. 回补
 
 [test.py](../../../../test.py) 是本地回补脚本：
 
@@ -105,7 +150,7 @@
 - 某个数据集失败时记录下来继续跑，最后汇总失败项，有失败时退出码为 1。
 - 回补跑完之后，建议对小文件做一次 compact。
 
-## 9. 变更记录
+## 10. 变更记录
 
 | 日期 | 变更 |
 |---|---|
@@ -115,3 +160,6 @@
 | 2026-12-21 | `delta_etf_dayline`、`delta_etf_techfactor` 修复只给窗口时接口报错的问题 |
 | 2026-12-21 | 写入层对空表（无列）直接跳过，修复无数据日 `delta_rate_lpr` 等写入失败 |
 | 2026-12-21 | 移除 `delta_rate_cbyield`（无接口权限） |
+| 2026-12-21 | `delta_index_global_main_dayline`、`delta_fx_dayline`、`delta_fund_dividend` 改为默认取昨天和今天，并加入盘前任务，见 4.0 |
+| 2026-12-21 | 新增第 7 节，记录各数据集的可得时间和调度 |
+| 2026-12-21 | `delta_etf_adjfactor` 盘前盘后各取一次（发布时间未验证） |

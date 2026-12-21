@@ -15,6 +15,8 @@ class DeltaIndexGlobalMainDayline(TushareDeltaDataset):
 
     `ts_code` is optional for the API, so one call returns every global index of the window.
     `vol` and `amount` are empty for most indexes.
+    The US indexes close at about 05:00 (China time) of the next day, so the evening run has no data of them
+    for today. The run of the next morning sets `lookback_days = 1` to reach yesterday and rewrite that partition.
 
     Args:
     ----------
@@ -110,6 +112,7 @@ class DeltaIndexGlobalMainDayline(TushareDeltaDataset):
         page_size=4000,
         end_page=100,
     )
+    lookback_days: ClassVar[int] = 1
     # [Inherited] jitter: ClassVar[Jitter]
     # [Inherited] coolant: ClassVar[Coolant]
     # [Inherited] retry: ClassVar[Retry]

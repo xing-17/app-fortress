@@ -225,7 +225,8 @@ class TestFundDividend:
     def test_a_given_filter_is_a_single_call_without_a_window(self, source, api, given):
         _dataset = source.dataset("delta_fund_dividend")
         _dataset.fetch(given)
-        assert len(api.calls) == 1
+        # Without the day param the default window of the lookback applies, one call per day
+        assert len(api.calls) == (1 if "ann_date" in given else _dataset.lookback_days + 1)
         assert not {"start_date", "end_date"} & set(api.calls[0])
 
     def test_date_is_the_announcement_date_and_empty_dates_parse(self, source, api):
