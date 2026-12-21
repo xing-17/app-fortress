@@ -29,6 +29,7 @@ class FakeNodeClient(NodeClient):
         ]
         self.definitions: list[dict[str, Any]] = []
         self.qualities: list[dict[str, Any]] = []
+        self.assetfiles: list[dict[str, Any]] = []
         self.runs: list[dict[str, Any]] = []
         self.run: dict[str, Any] = {"id": "run_1", "status": "running"}
         self.result = DRADataResult(columns=["a"], types=["BIGINT"], rows=[[1]])
@@ -36,6 +37,7 @@ class FakeNodeClient(NodeClient):
         self.snapshots: list[dict[str, Any]] = []
         self.logs: list[dict[str, Any]] = []
         self.node_logs: list[dict[str, Any]] = []
+        self.system_logs: list[dict[str, Any]] = []
 
     def _call(self, name: str, *args: Any) -> None:
         self.calls.append((name, args))
@@ -63,6 +65,10 @@ class FakeNodeClient(NodeClient):
         self._call("list_node_logs", limit)
         return list(self.node_logs)
 
+    def list_system_logs(self, limit=None):
+        self._call("list_system_logs", limit)
+        return list(self.system_logs)
+
     def list_datasets(self, source=None):
         self._call("list_datasets", source)
         if source is None:
@@ -81,11 +87,21 @@ class FakeNodeClient(NodeClient):
 
     def list_assetfiles(self, source, dataset, since=None, until=None):
         self._call("list_assetfiles", source, dataset)
-        return []
+        return list(self.assetfiles)
 
     def list_qualities(self, source, dataset, since=None, until=None):
         self._call("list_qualities", source, dataset)
         return list(self.qualities)
+
+    def page_assetfiles(self, source, dataset, limit, offset=0):
+        self._call("page_assetfiles", source, dataset, limit, offset)
+        _newest = sorted(self.assetfiles, key=lambda f: f.get("modified_at") or 0, reverse=True)
+        return {"items": _newest[offset : offset + limit], "total": len(_newest)}
+
+    def page_qualities(self, source, dataset, limit, offset=0):
+        self._call("page_qualities", source, dataset, limit, offset)
+        _newest = sorted(self.qualities, key=lambda r: r["assetfile"].get("modified_at") or 0, reverse=True)
+        return {"items": _newest[offset : offset + limit], "total": len(_newest)}
 
     def list_definitions(self, source, dataset):
         self._call("list_definitions", source, dataset)

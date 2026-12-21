@@ -31,6 +31,8 @@ class NodeClient(ABC):
             Log events of a source, newest first, capped at `limit` when given
         list_node_logs(limit=None) -> list[dict]:
             Log events of the node itself, newest first, capped at `limit` when given
+        list_system_logs(limit=None) -> list[dict]:
+            Log events of the system log, newest first, capped at `limit` when given
         list_datasets(source=None) -> list[dict]:
             Datasets of one source or all
         get_dataset(source, dataset) -> dict:
@@ -39,6 +41,10 @@ class NodeClient(ABC):
             Data files of a dataset
         list_qualities(source, dataset, since=None, until=None) -> list[dict]:
             Each data file with its health shaped as a quality report, None when it has no health
+        page_assetfiles(source, dataset, limit, offset=0) -> dict:
+            One page of the data files, newest first, as `{"items": [...], "total": n}`
+        page_qualities(source, dataset, limit, offset=0) -> dict:
+            One page of the quality reports, newest first, the node reads the health of the page only
         list_definitions(source, dataset) -> list[dict]:
             The versions of the definition, oldest first, each with the partitions written under it,
             columns carry `description` and `unit`, empty when the dataset declares none
@@ -87,6 +93,13 @@ class NodeClient(ABC):
         """Log events of the node itself, newest first."""
 
     @abstractmethod
+    def list_system_logs(
+        self,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Log events of the system log, newest first."""
+
+    @abstractmethod
     def list_datasets(
         self,
         source: str | None = None,
@@ -120,6 +133,26 @@ class NodeClient(ABC):
         until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
         """Each data file with its health shaped as a quality report, None when it has no health."""
+
+    @abstractmethod
+    def page_assetfiles(
+        self,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """One page of the assetfiles, newest first, with the total count."""
+
+    @abstractmethod
+    def page_qualities(
+        self,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """One page of the quality reports, newest first, with the total count."""
 
     @abstractmethod
     def list_definitions(

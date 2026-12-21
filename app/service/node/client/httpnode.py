@@ -303,6 +303,19 @@ class HttpNodeClient(NodeClient):
             params=_params,
         )
 
+    def list_system_logs(
+        self,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        _params: dict[str, str] | None = None
+        if limit is not None:
+            _params = {"limit": str(limit)}
+        return self._call(
+            method="GET",
+            path="/internal/system/logs",
+            params=_params,
+        )
+
     def list_datasets(
         self,
         source: str | None = None,
@@ -348,6 +361,38 @@ class HttpNodeClient(NodeClient):
         until: datetime | float | None = None,
     ) -> list[dict[str, Any]]:
         return self._windowed("qualities", source, dataset, since, until)
+
+    def _paged(
+        self,
+        kind: str,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
+        return self._call(
+            method="GET",
+            path=f"{self._dataset_path(source, dataset)}/{kind}/page",
+            params={"limit": str(limit), "offset": str(offset)},
+        )
+
+    def page_assetfiles(
+        self,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        return self._paged("assetfiles", source, dataset, limit, offset)
+
+    def page_qualities(
+        self,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        return self._paged("qualities", source, dataset, limit, offset)
 
     def list_definitions(
         self,

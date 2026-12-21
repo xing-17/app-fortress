@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
@@ -76,6 +77,20 @@ class TestContract:
         with pytest.raises(NodeBadRequestError):
             client.list_node_logs(limit=0)
 
+    def test_list_system_logs(self, client, service):
+        service._system_log = MagicMock(spec=LogStream)
+        service._system_log.read.return_value = [{"msg": "second"}, {"msg": "first"}]
+        assert [e["msg"] for e in client.list_system_logs()] == ["second", "first"]
+        client.list_system_logs(limit=1)
+        service._system_log.read.assert_called_with(limit=1)
+
+    def test_list_system_logs_without_a_system_log_is_empty(self, client):
+        assert client.list_system_logs() == []
+
+    def test_list_system_logs_rejects_non_positive_limit(self, client):
+        with pytest.raises(NodeBadRequestError):
+            client.list_system_logs(limit=0)
+
     def test_list_datasets_of_all_and_one_source(self, client):
         assert sorted(d["dataset"] for d in client.list_datasets()) == ["src.alpha", "src.beta"]
         assert sorted(d["name"] for d in client.list_datasets("src")) == ["alpha", "beta"]
@@ -119,6 +134,12 @@ class TestContract:
         write_dataset_run(vault, "alpha", pl.DataFrame({"a": [1, 2, 3]}))
         _res = client.list_qualities("src", "alpha")
         assert _res[0]["quality"]["height"] == 3
+
+    def test_page_methods(self, client, vault):
+        write_dataset_run(vault, "alpha", pl.DataFrame({"a": [1, 2, 3]}))
+        assert client.page_assetfiles("src", "alpha", limit=10)["total"] == 1
+        _res = client.page_qualities("src", "alpha", limit=10)
+        assert _res["items"][0]["quality"]["height"] == 3
 
     def test_list_definitions(self, client, vault):
         write_dataset_run(

@@ -49,6 +49,7 @@ def _serve(name: str, setting_path: str | None) -> int:
                     vaults=_vaults,
                     machine=MachineService(_services.machine),
                     node=_system.node,
+                    system_log=_root_log,
                 ),
                 auth=TokenAuth(_services.node.auth),
                 host=None,

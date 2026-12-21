@@ -175,6 +175,22 @@ class TestAssetfiles:
 
 
 class TestQualityAndDefinitions:
+    def test_pages(self, client, headers, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1, 2, 3]}))
+        for _kind in ("assetfiles", "qualities"):
+            _res = client.get(f"/internal/datasets/src/alpha/{_kind}/page", params={"limit": 5}, headers=headers)
+            assert _res.status_code == 200
+            assert _res.json()["total"] == 1 and len(_res.json()["items"]) == 1
+
+    def test_a_page_needs_a_limit(self, client, headers):
+        _res = client.get("/internal/datasets/src/alpha/assetfiles/page", headers=headers)
+        assert _res.status_code == 400
+
+    @pytest.mark.parametrize("params", [{"limit": "x"}, {"limit": 1, "offset": "x"}, {"limit": 0}])
+    def test_a_bad_page_is_400(self, client, headers, params):
+        _res = client.get("/internal/datasets/src/alpha/qualities/page", params=params, headers=headers)
+        assert _res.status_code == 400
+
     def test_qualities(self, client, headers, vault):
         _write(vault, "alpha", pl.DataFrame({"a": [1, 2, 3]}))
         _res = client.get("/internal/datasets/src/alpha/qualities", headers=headers).json()
@@ -305,6 +321,26 @@ class TestNodeLogs:
         _res = client.get(self._URL, params={"limit": limit}, headers=headers)
         assert _res.status_code == 400
         assert _res.json()["error"] == "NodeBadRequestError"
+
+
+class TestSystemLogs:
+    _URL = "/internal/system/logs"
+
+    def test_needs_a_token(self, client):
+        assert client.get(self._URL).status_code == 401
+
+    def test_lists_the_events_of_the_system_log(self, client, headers, service):
+        service._system_log = MagicMock()
+        service._system_log.read.return_value = [{"msg": "booted"}]
+        _res = client.get(self._URL, params={"limit": "5"}, headers=headers)
+        assert _res.json() == [{"msg": "booted"}]
+        service._system_log.read.assert_called_with(limit=5)
+
+    def test_without_a_system_log_is_empty(self, client, headers):
+        assert client.get(self._URL, headers=headers).json() == []
+
+    def test_bad_limit_is_a_400(self, client, headers):
+        assert client.get(self._URL, params={"limit": "0"}, headers=headers).status_code == 400
 
 
 class TestMachine:

@@ -159,6 +159,20 @@ class TestRequest:
         _client(_handler).list_assetfiles("s", "d")
         assert _seen == [{}]
 
+    def test_page_goes_as_query_params(self):
+        _seen = []
+
+        def _handler(request):
+            _seen.append((request.url.path, dict(request.url.params)))
+            return httpx.Response(200, json={"items": [], "total": 0})
+
+        _client(_handler).page_assetfiles("s", "d", limit=50, offset=100)
+        _client(_handler).page_qualities("s", "d", limit=50)
+        assert _seen == [
+            ("/internal/datasets/s/d/assetfiles/page", {"limit": "50", "offset": "100"}),
+            ("/internal/datasets/s/d/qualities/page", {"limit": "50", "offset": "0"}),
+        ]
+
     def test_list_datasets_sends_the_source(self):
         _seen = []
 

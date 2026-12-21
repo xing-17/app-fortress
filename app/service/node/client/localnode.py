@@ -71,6 +71,12 @@ class LocalNodeClient(NodeClient):
     ) -> list[dict[str, Any]]:
         return self._service.list_node_logs(limit=limit)
 
+    def list_system_logs(
+        self,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        return self._service.list_system_logs(limit=limit)
+
     def list_datasets(
         self,
         source: str | None = None,
@@ -113,6 +119,34 @@ class LocalNodeClient(NodeClient):
             dataset=dataset,
             since=since,
             until=until,
+        )
+
+    def page_assetfiles(
+        self,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        return self._service.page_assetfiles(
+            source=source,
+            dataset=dataset,
+            limit=limit,
+            offset=offset,
+        )
+
+    def page_qualities(
+        self,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        return self._service.page_qualities(
+            source=source,
+            dataset=dataset,
+            limit=limit,
+            offset=offset,
         )
 
     def list_definitions(

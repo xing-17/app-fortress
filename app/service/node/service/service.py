@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.internal.constant.servicekind import ServiceKind
+from app.internal.logstream import LogStream
 from app.protocol._common.protocol_json import load_rows, to_iso
 from app.protocol.asset.asset_definition_history import AssetDefinitionHistory
 from app.protocol.asset.asset_layout import AssetLayout
@@ -86,6 +87,8 @@ class NodeService(BaseService[NodeServiceSetting]):
         node (str):
             Node name, the owner of the runs it starts. Keep it stable across restarts,
             it is how the node finds its own interrupted runs, default is "centre"
+        system_log (LogStream | None):
+            The system log (the root of every other log), read by `list_system_logs`, none when absent
 
     Methods:
     ----------
@@ -97,6 +100,8 @@ class NodeService(BaseService[NodeServiceSetting]):
             Log events of a source, newest first, capped at `limit` when given
         list_node_logs(limit=None) -> list[dict]:
             Log events of the node itself (start, stop, recovered runs, failures), newest first, capped at `limit` when given
+        list_system_logs(limit=None) -> list[dict]:
+            Log events of the system log, newest first, capped at `limit` when given, empty without a system log
         list_datasets(source=None) -> list[dict]:
             Datasets of one source or all
         get_dataset(source, dataset) -> dict:
@@ -105,6 +110,10 @@ class NodeService(BaseService[NodeServiceSetting]):
             Data files of a dataset, `modified_at` is the epoch seconds of the run that wrote the file
         list_qualities(source, dataset, since=None, until=None) -> list[dict]:
             Each data file with its health shaped as a quality report, None when it has no health
+        page_assetfiles(source, dataset, limit, offset=0) -> dict:
+            One page of the data files, newest first, as `{"items": [...], "total": n}`
+        page_qualities(source, dataset, limit, offset=0) -> dict:
+            One page of `list_qualities`, newest first, only the files of the page have their health read
         list_definitions(source, dataset) -> list[dict]:
             The versions of the definition, oldest first, each with the partitions written under it
         list_runs(source, dataset, status=None, limit=None) -> list[dict]:
@@ -132,8 +141,10 @@ class NodeService(BaseService[NodeServiceSetting]):
         vaults: Mapping[str, Vault],
         machine: MachineService | None = None,
         node: str = "centre",
+        system_log: LogStream | None = None,
     ) -> None:
         super().__init__(setting)
+        self._system_log: LogStream | None = system_log
         if machine is None:
             machine = MachineService(MachineServiceSetting())
         self._machine: MachineService = machine
@@ -297,6 +308,17 @@ class NodeService(BaseService[NodeServiceSetting]):
             raise NodeBadRequestError("'limit' must be greater than 0")
         return list(self.log.read(limit=limit))
 
+    def list_system_logs(
+        self,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        # `not > 0` also rejects NaN
+        if limit is not None and not limit > 0:
+            raise NodeBadRequestError("'limit' must be greater than 0")
+        if self._system_log is None:
+            return []
+        return list(self._system_log.read(limit=limit))
+
     # Dataset Info
     def _retrieve_dataset_info(
         self,
@@ -398,6 +420,29 @@ class NodeService(BaseService[NodeServiceSetting]):
         return self._list_files(_dataset, since, until)
 
     @staticmethod
+    def _page_of(
+        files: list[dict[str, Any]],
+        limit: int,
+        offset: int,
+    ) -> tuple[list[dict[str, Any]], int]:
+        if limit < 1 or offset < 0:
+            raise NodeBadRequestError("'limit' must be at least 1 and 'offset' at least 0")
+        _newest: list[dict[str, Any]] = sorted(files, key=lambda f: (f["modified_at"], f["name"]), reverse=True)
+        return _newest[offset : offset + limit], len(_newest)
+
+    def page_assetfiles(
+        self,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        self._require_running()
+        _, _dataset = self._resolve(source, dataset)
+        _items, _total = self._page_of(self._list_files(_dataset, None, None), limit, offset)
+        return {"items": _items, "total": _total}
+
+    @staticmethod
     def _retrieve_quality(
         health: PartitionHealth,
         stamp: float,
@@ -448,6 +493,26 @@ class NodeService(BaseService[NodeServiceSetting]):
             # Each item protocol follows fixed structure
             _res.append({"assetfile": _file, "quality": _quality})
         return _res
+
+    def page_qualities(
+        self,
+        source: str,
+        dataset: str,
+        limit: int,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        self._require_running()
+        _, _dataset = self._resolve(source, dataset)
+        _read: AssetRead = _dataset.asset_read()
+        _files, _total = self._page_of(self._list_files(_dataset, None, None), limit, offset)
+        _items: list[dict[str, Any]] = []
+        for _file in _files:
+            _health: PartitionHealth | None = _read.read_health(_file["location"])
+            _quality: dict[str, Any] | None = None
+            if _health is not None:
+                _quality = self._retrieve_quality(_health, _file["modified_at"])
+            _items.append({"assetfile": _file, "quality": _quality})
+        return {"items": _items, "total": _total}
 
     def list_definitions(
         self,

@@ -209,6 +209,52 @@ class TestQualities:
         assert _record.run_id == service.list_qualities("src", "alpha")[0]["assetfile"]["run_id"]
 
 
+class TestPages:
+    @staticmethod
+    def _three_years(vault):
+        for _year in ("2022", "2023", "2024"):
+            _run = Run(run_id=f"{_year}0101T000000Z-00000000")
+            _write(vault, "beta", pl.DataFrame({"a": [1], "year": [_year]}), _run)
+
+    def test_a_page_is_newest_first_with_the_total(self, service, vault):
+        self._three_years(vault)
+        _res = service.page_assetfiles("src", "beta", limit=2)
+        assert _res["total"] == 3
+        assert [f["partitions"]["year"] for f in _res["items"]] == ["2024", "2023"]
+
+    def test_offset_moves_the_page(self, service, vault):
+        self._three_years(vault)
+        _res = service.page_assetfiles("src", "beta", limit=2, offset=2)
+        assert [f["partitions"]["year"] for f in _res["items"]] == ["2022"]
+        assert service.page_assetfiles("src", "beta", limit=2, offset=9)["items"] == []
+
+    @pytest.mark.parametrize("limit, offset", [(0, 0), (-1, 0), (1, -1)])
+    def test_bad_bounds_are_refused(self, service, limit, offset):
+        with pytest.raises(NodeBadRequestError):
+            service.page_assetfiles("src", "alpha", limit=limit, offset=offset)
+
+    def test_unknown_dataset_raises(self, service):
+        with pytest.raises(NodeDatasetNotFoundError):
+            service.page_qualities("src", "nope", limit=1)
+
+    def test_quality_page_matches_the_list(self, service, vault):
+        self._three_years(vault)
+        _res = service.page_qualities("src", "beta", limit=2, offset=1)
+        assert _res["total"] == 3
+        assert [r["assetfile"]["partitions"]["year"] for r in _res["items"]] == ["2023", "2022"]
+        assert all(r["quality"]["height"] == 1 for r in _res["items"])
+
+    def test_quality_page_reads_the_health_of_the_page_only(self, service, vault, monkeypatch):
+        from app.protocol.asset.asset_read import AssetRead
+
+        self._three_years(vault)
+        _seen = []
+        _read = AssetRead.read_health
+        monkeypatch.setattr(AssetRead, "read_health", lambda self, loc: _seen.append(loc) or _read(self, loc))
+        service.page_qualities("src", "beta", limit=1)
+        assert len(_seen) == 1
+
+
 class TestDefinitions:
     def test_a_version_lists_the_partitions_written_under_it(self, service, vault):
         _run = lambda day: Run(run_id=f"2024010{day}T000000Z-0000000{day}")  # noqa: E731

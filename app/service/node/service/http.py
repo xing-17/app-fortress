@@ -45,10 +45,13 @@ class NodeHttp:
         GET  /internal/sources/{source}
         GET  /internal/sources/{source}/logs[?limit=]
         GET  /internal/logs[?limit=]
+        GET  /internal/system/logs[?limit=]
         GET  /internal/datasets[?source=]
         GET  /internal/datasets/{source}/{dataset}
         GET  /internal/datasets/{source}/{dataset}/assetfiles[?since=&until=]
         GET  /internal/datasets/{source}/{dataset}/qualities[?since=&until=]
+        GET  /internal/datasets/{source}/{dataset}/assetfiles/page?limit=[&offset=]
+        GET  /internal/datasets/{source}/{dataset}/qualities/page?limit=[&offset=]
         GET  /internal/datasets/{source}/{dataset}/definitions
         GET  /internal/datasets/{source}/{dataset}/runs[?status=&limit=]
         POST /internal/datasets/{source}/{dataset}/runs  body {"params": {...}} or empty
@@ -104,10 +107,13 @@ class NodeHttp:
             Route(f"{_prefix}/sources/{{source}}", self._get_source, methods=["GET"]),
             Route(f"{_prefix}/sources/{{source}}/logs", self._list_logs, methods=["GET"]),
             Route(f"{_prefix}/logs", self._list_node_logs, methods=["GET"]),
+            Route(f"{_prefix}/system/logs", self._list_system_logs, methods=["GET"]),
             Route(f"{_prefix}/datasets", self._list_datasets, methods=["GET"]),
             Route(_dataset, self._get_dataset, methods=["GET"]),
             Route(f"{_dataset}/assetfiles", self._windowed("list_assetfiles"), methods=["GET"]),
             Route(f"{_dataset}/qualities", self._windowed("list_qualities"), methods=["GET"]),
+            Route(f"{_dataset}/assetfiles/page", self._paged("page_assetfiles"), methods=["GET"]),
+            Route(f"{_dataset}/qualities/page", self._paged("page_qualities"), methods=["GET"]),
             Route(f"{_dataset}/definitions", self._list_definitions, methods=["GET"]),
             Route(f"{_dataset}/runs", self._list_runs, methods=["GET"]),
             Route(f"{_dataset}/runs", self._submit_dataset_run, methods=["POST"]),
@@ -245,6 +251,10 @@ class NodeHttp:
         _res: list[dict[str, Any]] = self._service.list_node_logs(self._limit(request))
         return JsonResponse(_res)
 
+    def _list_system_logs(self, request: Request) -> Response:
+        _res: list[dict[str, Any]] = self._service.list_system_logs(self._limit(request))
+        return JsonResponse(_res)
+
     def _list_datasets(self, request: Request) -> Response:
         _source: str | None = request.query_params.get("source")
         _res: list[dict[str, Any]] = self._service.list_datasets(_source)
@@ -263,6 +273,28 @@ class NodeHttp:
                 source=request.path_params["source"],
                 dataset=request.path_params["dataset"],
                 **self._window(request),
+            )
+            return JsonResponse(_res)
+
+        return _handler
+
+    def _paged(self, method: str) -> Callable[[Request], Response]:
+        def _handler(request: Request) -> Response:
+            _limit: int | None = self._limit(request)
+            if _limit is None:
+                raise NodeBadRequestError("'limit' is required")
+            _offset: int = 0
+            _raw: str | None = request.query_params.get("offset")
+            if _raw:
+                try:
+                    _offset = int(_raw)
+                except ValueError:
+                    raise NodeBadRequestError("'offset' must be an integer") from None
+            _res = getattr(self._service, method)(
+                source=request.path_params["source"],
+                dataset=request.path_params["dataset"],
+                limit=_limit,
+                offset=_offset,
             )
             return JsonResponse(_res)
 
