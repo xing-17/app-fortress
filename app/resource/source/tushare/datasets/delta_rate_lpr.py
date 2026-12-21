@@ -57,6 +57,7 @@ class DeltaRateLpr(TushareDeltaDataset):
         "5y",  # 5年贷款利率
     ]
     method: ClassVar[str] = "shibor_lpr"
+    date_param: ClassVar[str] = "date"
     paginate: ClassVar[Paginate] = Paginate(
         page_size=4000,
         end_page=100,

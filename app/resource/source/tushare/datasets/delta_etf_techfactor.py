@@ -16,7 +16,7 @@ class DeltaETFTechfactor(TushareDeltaDataset):
 
     The `_bfq` factors are computed on unadjusted prices, the parameters of each factor are in its column annotation.
     Tushare limits this API to 30 calls per minute with 5000 points (500 with 8000 or more),
-    so the coolant sleeps 2 seconds between pages. It does not pause between two `run` calls,
+    so the coolant sleeps 2 seconds between pages and between days. It does not pause between two `run` calls,
     a backfill that runs day by day has to pace itself.
 
     Args:
@@ -30,7 +30,7 @@ class DeltaETFTechfactor(TushareDeltaDataset):
         paginate (Paginate):
             Pagination configuration, 8000 rows per page (the API maximum) and at most 100 pages
         coolant (Coolant):
-            Fixed sleep between pages, overridden to 2 seconds
+            Fixed sleep between pages and between days, overridden to 2 seconds
 
     Methods:
     ----------

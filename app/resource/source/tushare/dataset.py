@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Callable, ClassVar
 
 import polars as pl
@@ -270,24 +270,46 @@ class TushareDeltaDataset(TushareDataset):
     Datasets that reload the whole table every run are the full-load ones, they extend
     `TushareDataset` directly. `transform` of a delta dataset must parse that date column first.
 
+    Tushare refuses an offset above 100000 and a window of many days easily passes it, so the dataset is
+    fetched one day per call, a window is a loop over its days. A day that is not a trade date returns nothing.
+    A dataset whose single day is still too big lists its codes with `code_list` and fetches one code per call.
+
     Args:
     ----------
         origin (list[str]):
             Columns of the Tushare API response, declared by the subclass
+        date_param (str):
+            Name of the API param that takes one day, default is "trade_date"
         lookback_days (int):
-            Days before today a default run starts from, default is 1
+            Days before today a default run starts from, default is 0, today only
+        code_list (tuple[str, dict] | None):
+            API method and params that list the codes, default is None. When set, `fetch` calls the
+            dataset method once per code with the whole window, so keep the window short
 
     Methods:
     ----------
         fetch(params: dict | None = None) -> pl.DataFrame:
-            `params` go to Tushare as given. Without `start_date`, `end_date` and `trade_date` the window
-            is `today - lookback_days` .. `today` (both ends included), and `fields` defaults
-            to every column of `origin`, Tushare leaves some columns out otherwise.
+            Without `start_date`, `end_date` and the day param the window is `today - lookback_days` .. `today`
+            (China time, both ends included), `fields` defaults to every column of `origin`, Tushare leaves some
+            columns out otherwise. Other params go to every call as given. A given day param is one call.
 
     """
 
     origin: ClassVar[list[str]]
-    lookback_days: ClassVar[int] = 1
+    date_param: ClassVar[str] = "trade_date"
+    lookback_days: ClassVar[int] = 0
+    code_list: ClassVar[tuple[str, dict[str, str]] | None] = None
+
+    def _to_day(
+        self,
+        key: str,
+        value: object,
+    ) -> str:
+        try:
+            return IClock.from_iso(str(value), self.timezone).strftime("%Y%m%d")
+        except ValueError as e:
+            _msg: str = f"Param '{key}' must be YYYY-MM-DD or YYYYMMDD, got {value!r}"
+            raise ValueError(_msg) from e
 
     def _default_params(
         self,
@@ -296,15 +318,82 @@ class TushareDeltaDataset(TushareDataset):
         _params: dict = dict(params or {})
         # An unfiltered call returns the latest rows,
         # which cut the newest date short
-        if not any(_k in _params for _k in ("start_date", "end_date", "trade_date")):
+        if not any(_k in _params for _k in ("start_date", "end_date", self.date_param)):
             _today = IClock.current(self.timezone)
             _params["start_date"] = (_today - timedelta(days=self.lookback_days)).strftime("%Y%m%d")
             _params["end_date"] = _today.strftime("%Y%m%d")
+        if _params.get(self.date_param):
+            _params[self.date_param] = self._to_day(self.date_param, _params[self.date_param])
         _params.setdefault("fields", ",".join(self.origin))
         return _params
+
+    def _window_dates(
+        self,
+        params: dict,
+    ) -> list[str]:
+        _end: str = (
+            self._to_day("end_date", params["end_date"])
+            if params.get("end_date")
+            else IClock.current(self.timezone).strftime("%Y%m%d")
+        )
+        _start: str = self._to_day("start_date", params["start_date"]) if params.get("start_date") else _end
+        _first: datetime = datetime.strptime(_start, "%Y%m%d")
+        _last: datetime = datetime.strptime(_end, "%Y%m%d")
+        if _first > _last:
+            _msg: str = f"Param 'start_date' {_start} is after 'end_date' {_end}"
+            raise ValueError(_msg)
+        return [(_first + timedelta(days=_i)).strftime("%Y%m%d") for _i in range((_last - _first).days + 1)]
+
+    # One API call with its pages, none of the delta windowing
+    def _fetch_once(
+        self,
+        params: dict,
+    ) -> pl.DataFrame:
+        return TushareDataset.fetch(self, params)
+
+    def _fetch_each(
+        self,
+        calls: list[dict],
+        label: str,
+    ) -> pl.DataFrame:
+        if len(calls) > 1:
+            self.log_stream.info(f"Fetch {len(calls)} {label}")
+
+        _frames: list[pl.DataFrame] = []
+        for _i, _params in enumerate(calls, start=1):
+            _frame: pl.DataFrame = self._fetch_once(_params)
+            if not _frame.is_empty():
+                _frames.append(_frame)
+            if _i % 100 == 0:
+                self.log_stream.info(f"Fetched {_i}/{len(calls)} {label}")
+            if _i < len(calls):
+                if self.coolant:
+                    self.coolant.run()
+                if self.jitter:
+                    self.jitter.run()
+
+        if not _frames:
+            return pl.DataFrame()
+        return pl.concat(
+            _frames,
+            how="vertical_relaxed",
+        )
 
     def fetch(
         self,
         params: dict | None = None,
     ) -> pl.DataFrame:
-        return super().fetch(self._default_params(params))
+        _params: dict = self._default_params(params)
+
+        if self.code_list is not None and not _params.get("ts_code"):
+            _method, _listing_params = self.code_list
+            _listing: pl.DataFrame = self.call(_method, {**_listing_params, "fields": "ts_code"})
+            _codes: list[str] = [] if _listing.is_empty() else _listing["ts_code"].to_list()
+            return self._fetch_each([{**_params, "ts_code": _c} for _c in _codes], "codes")
+
+        if _params.get(self.date_param):
+            return self._fetch_once(_params)
+
+        _base: dict = {_k: _v for _k, _v in _params.items() if _k not in ("start_date", "end_date")}
+        _days: list[str] = self._window_dates(_params)
+        return self._fetch_each([{**_base, self.date_param: _d} for _d in _days], "dates")

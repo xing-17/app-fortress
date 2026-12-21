@@ -155,9 +155,10 @@ class AssetWrite:
         mode: WriteMode = WriteMode.APPEND,
     ) -> list[PartitionHealth]:
         _mode: WriteMode = WriteMode(mode)
-        self._check_df(df)
+        # An empty fetch has no columns at all, so it must not be held to the partition columns
         if df.height == 0:
             return []
+        self._check_df(df)
 
         # Resolve every location first so a bad partition value fails
         # before any file is written

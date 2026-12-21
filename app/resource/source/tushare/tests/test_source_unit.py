@@ -188,7 +188,7 @@ class TestIndexTechfactorFetch:
 
     def test_given_ts_code_is_passed_through(self, source, api):
         _dataset = source.dataset("delta_index_techfactor")
-        _dataset.fetch({"ts_code": "000001.SH", "start_date": "20261201", "end_date": "20261219"})
+        _dataset.fetch({"ts_code": "000001.SH", "trade_date": "20261219"})
         assert len(api.calls) == 1
         assert api.calls[0]["ts_code"] == "000001.SH"
 
@@ -239,12 +239,12 @@ class TestETFDaylineTransform:
         assert _df["date"].n_unique() == 1
         assert api.calls[-1]["trade_date"] == "20250618"
 
-    def test_no_params_fetches_today_and_the_day_before(self, source, api):
+    def test_no_params_fetches_today_only(self, source, api):
         _dataset = source.dataset("delta_etf_dayline")
         _dataset.fetch()
         _today = IClock.current("Asia/Shanghai")
-        assert api.calls[-1]["end_date"] == _today.strftime("%Y%m%d")
-        assert api.calls[-1]["start_date"] == (_today - timedelta(days=1)).strftime("%Y%m%d")
+        assert [_c["trade_date"] for _c in api.calls] == [_today.strftime("%Y%m%d")]
+        assert all("start_date" not in _c and "end_date" not in _c for _c in api.calls)
 
     def test_empty_tushare_result_stays_empty(self, source, api):
         _dataset = source.dataset("delta_etf_dayline")
@@ -265,7 +265,7 @@ class TestETFAdjfactorTransform:
         assert _df.schema["trade_date"] == pl.Date
         assert _df.schema["adj_factor"] == pl.Float64
         assert api.calls[-1]["ts_code"] == "513100.SH"
-        assert "start_date" in api.calls[-1]
+        assert "trade_date" in api.calls[-1]
 
     def test_empty_tushare_result_stays_empty(self, source, api):
         _dataset = source.dataset("delta_etf_adjfactor")
@@ -330,6 +330,12 @@ class TestETFTechfactorTransform:
     def test_coolant_paces_the_pages(self, source):
         assert source.dataset("delta_etf_techfactor").coolant.interval == 2
 
+    def test_window_is_fetched_date_by_date(self, source, api):
+        _dataset = source.dataset("delta_etf_techfactor")
+        _dataset.fetch({"start_date": "20250617", "end_date": "20250618"})
+        assert [_c["trade_date"] for _c in api.calls] == ["20250617", "20250618"]
+        assert all("start_date" not in _c and "end_date" not in _c for _c in api.calls)
+
     def test_empty_tushare_result_stays_empty(self, source, api):
         _dataset = source.dataset("delta_etf_techfactor")
         assert _dataset.transform(_dataset.fetch()).is_empty()
@@ -360,9 +366,11 @@ class TestETFSharesizeTransform:
     def test_default_window_reaches_yesterday(self, source, api):
         _dataset = source.dataset("delta_etf_sharesize")
         _dataset.fetch()
-        _call = api.calls[-1]
-        assert _call["start_date"] == (IClock.current("Asia/Shanghai") - timedelta(days=1)).strftime("%Y%m%d")
-        assert "trade_date" not in _call
+        _today = IClock.current("Asia/Shanghai")
+        assert [_c["trade_date"] for _c in api.calls] == [
+            (_today - timedelta(days=1)).strftime("%Y%m%d"),
+            _today.strftime("%Y%m%d"),
+        ]
 
     def test_empty_tushare_result_stays_empty(self, source, api):
         _dataset = source.dataset("delta_etf_sharesize")
@@ -385,6 +393,7 @@ class TestETFBasketTransform:
                 "exchange": ["SZ", "HK"],
             }
         )
+        api.etfbasic = pd.DataFrame({"ts_code": ["517030.SH"]})
         _dataset = source.dataset("delta_etf_shbasket")
         _df = _dataset.transform(_dataset.fetch({"trade_date": "20260615"}))
         assert _df.schema["trade_date"] == pl.Date
@@ -393,6 +402,18 @@ class TestETFBasketTransform:
         assert _df["rdr"].to_list() == [60.0, None]
         assert _df["sca"].to_list() == [12364.0, 0.0]
         assert api.calls[-1]["fields"] == ",".join(_dataset.origin)
+
+    def test_shbasket_loops_over_the_sse_etf_codes(self, source, api):
+        api.etfbasic = pd.DataFrame({"ts_code": ["510050.SH", "517030.SH"]})
+        _dataset = source.dataset("delta_etf_shbasket")
+        _dataset.fetch({"trade_date": "20260615"})
+        assert api.calls[0]["exchange"] == "SH"
+        assert [_c["ts_code"] for _c in api.calls[1:]] == ["510050.SH", "517030.SH"]
+
+    def test_shbasket_with_a_code_is_a_single_call(self, source, api):
+        _dataset = source.dataset("delta_etf_shbasket")
+        _dataset.fetch({"ts_code": "517030.SH", "trade_date": "20260615"})
+        assert len(api.calls) == 1
 
     def test_szbasket_types_the_columns(self, source, api):
         api.etfszcons = pd.DataFrame(
@@ -411,6 +432,7 @@ class TestETFBasketTransform:
             }
         )
         _dataset = source.dataset("delta_etf_szbasket")
+        api.etfbasic = pd.DataFrame({"ts_code": ["159051.SZ"]})
         _df = _dataset.transform(_dataset.fetch({"trade_date": "20260625"}))
         assert _df.schema["trade_date"] == pl.Date
         assert _df.schema["sub_cc"] == pl.Float64

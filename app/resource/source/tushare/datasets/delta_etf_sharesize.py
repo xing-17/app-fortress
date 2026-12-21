@@ -14,8 +14,8 @@ class DeltaETFSharesize(TushareDeltaDataset):
     Tushare ETF share and size dataset, partitioned by date
 
     The exchanges publish the previous trade date at about 08:30 (China time) of the next day,
-    in batches, and overseas ETFs come later. A run therefore never has data for today, it needs
-    `lookback_days >= 1` (the default) to reach yesterday, and the late rows of earlier days are
+    in batches, and overseas ETFs come later. A run therefore never has data for today, it sets
+    `lookback_days = 1` to reach yesterday, and the late rows of earlier days are
     picked up by the runs that follow, which rewrite the partition of their `trade_date`.
 
     Args:
@@ -94,7 +94,7 @@ class DeltaETFSharesize(TushareDeltaDataset):
         page_size=5000,
         end_page=100,
     )
-    # [Inherited] lookback_days: ClassVar[int] = 1
+    lookback_days: ClassVar[int] = 1
     # [Inherited] jitter: ClassVar[Jitter]
     # [Inherited] coolant: ClassVar[Coolant]
     # [Inherited] retry: ClassVar[Retry]

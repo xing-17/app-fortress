@@ -96,6 +96,10 @@ class TestAppend:
         assert writer.write(_frame("2023"), R1) == []
         assert storage.list_objects("") == []
 
+    def test_df_without_columns_writes_nothing(self, writer, storage):
+        assert writer.write(pl.DataFrame(), R1) == []
+        assert storage.list_objects("") == []
+
     def test_unpartitioned_dataset(self, storage, layout):
         writer = AssetWrite(storage, layout)
         health = writer.write(pl.DataFrame({"value": [1, 2]}), R1)[0]

@@ -5,6 +5,7 @@ from typing import ClassVar
 import polars as pl
 
 from app.protocol.metadata.column_annotation import ColumnAnnotation
+from app.resource.accessory.coolant.coolant import Coolant
 from app.resource.accessory.paginate.paginate import Paginate
 from app.resource.source.tushare.dataset import TushareDeltaDataset
 
@@ -26,8 +27,12 @@ class DeltaETFSzbasket(TushareDeltaDataset):
         method (str):
             Tushare API method name, fixed to "etf_sz_cons"
         paginate (Paginate):
-            Pagination configuration, 3000 rows per page (the API maximum) and at most 300 pages,
-            a trade date carries the constituents of every ETF so it takes far more pages than the other datasets
+            Pagination configuration, 3000 rows per page (the API maximum) and at most 300 pages
+        coolant (Coolant):
+            Sleep between two ETFs, 0.3 seconds keeps within 200 calls a minute
+
+    A trade date is about 84000 rows, close to the offset limit of 100000 of Tushare,
+    so `code_list` is the SZSE ETFs of `etf_basic`, delisted ones included, one call per ETF.
 
     Methods:
     ----------
@@ -107,9 +112,12 @@ class DeltaETFSzbasket(TushareDeltaDataset):
         page_size=3000,
         end_page=300,
     )
-    # [Inherited] lookback_days: ClassVar[int] = 1
+    coolant: ClassVar[Coolant] = Coolant(
+        interval=0.3,
+    )
+    code_list: ClassVar[tuple[str, dict[str, str]] | None] = ("etf_basic", {"exchange": "SZ"})
+    # [Inherited] lookback_days: ClassVar[int] = 0
     # [Inherited] jitter: ClassVar[Jitter]
-    # [Inherited] coolant: ClassVar[Coolant]
     # [Inherited] retry: ClassVar[Retry]
 
     def transform(

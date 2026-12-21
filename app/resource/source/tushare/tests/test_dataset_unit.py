@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import ClassVar
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import polars as pl
 import pytest
 
@@ -169,36 +170,94 @@ class TestDeltaFetch:
             IClock, "current", staticmethod(lambda timezone=None: _now.astimezone(ITimezone.resolve(timezone)))
         )
 
-    def test_default_window_is_yesterday_to_today_in_china_time(self, delta, api):
+    def test_default_window_is_today_in_china_time(self, delta, api):
         delta.fetch()
-        assert (api.calls[-1]["start_date"], api.calls[-1]["end_date"]) == ("20261110", "20261111")
+        assert [_c["trade_date"] for _c in api.calls] == ["20261111"]
+        assert all("start_date" not in _c and "end_date" not in _c for _c in api.calls)
 
     def test_lookback_days_sets_the_window(self, delta, api, monkeypatch):
-        monkeypatch.setattr(DemoDeltaDataset, "lookback_days", 0)
+        monkeypatch.setattr(DemoDeltaDataset, "lookback_days", 1)
         delta.fetch()
-        assert (api.calls[-1]["start_date"], api.calls[-1]["end_date"]) == ("20261111", "20261111")
+        assert [_c["trade_date"] for _c in api.calls] == ["20261110", "20261111"]
 
-    def test_given_dates_are_passed_as_they_are(self, delta, api):
-        delta.fetch({"start_date": "20200101", "end_date": "20200101"})
-        assert (api.calls[-1]["start_date"], api.calls[-1]["end_date"]) == ("20200101", "20200101")
+    def test_a_window_is_one_call_per_day_both_ends_included(self, delta, api):
+        delta.fetch({"start_date": "2026-12-30", "end_date": "20270101"})
+        assert [_c["trade_date"] for _c in api.calls] == ["20261230", "20261231", "20270101"]
+        assert all("start_date" not in _c and "end_date" not in _c for _c in api.calls)
 
-    @pytest.mark.parametrize(
-        "given", [{"start_date": "20200101"}, {"end_date": "20200101"}, {"trade_date": "20200101"}]
-    )
-    def test_a_given_date_key_switches_the_default_window_off(self, delta, api, given):
-        delta.fetch(given)
-        assert {"start_date", "end_date", "trade_date"} & set(api.calls[-1]) == set(given)
+    def test_only_an_end_date_is_that_one_day(self, delta, api):
+        delta.fetch({"end_date": "20200101"})
+        assert [_c["trade_date"] for _c in api.calls] == ["20200101"]
 
-    def test_other_params_are_kept(self, delta, api):
-        delta.fetch({"ts_code": "510330.SH"})
-        assert api.calls[-1]["ts_code"] == "510330.SH"
-        assert "start_date" in api.calls[-1]
+    def test_only_a_start_date_runs_to_today(self, delta, api):
+        delta.fetch({"start_date": "20261109"})
+        assert [_c["trade_date"] for _c in api.calls] == ["20261109", "20261110", "20261111"]
+
+    def test_a_start_after_the_end_is_rejected_before_any_call(self, delta, api):
+        with pytest.raises(ValueError, match="start_date"):
+            delta.fetch({"start_date": "20200102", "end_date": "20200101"})
+        assert api.calls == []
+
+    @pytest.mark.parametrize("given", ["2020-01-01", "20200101", 20200101])
+    def test_a_given_day_is_one_call_as_yyyymmdd(self, delta, api, given):
+        delta.fetch({"trade_date": given})
+        assert [_c["trade_date"] for _c in api.calls] == ["20200101"]
+        assert all("start_date" not in _c and "end_date" not in _c for _c in api.calls)
+
+    def test_other_params_go_to_every_call(self, delta, api):
+        delta.fetch({"ts_code": "510330.SH", "start_date": "20200101", "end_date": "20200102"})
+        assert [_c["ts_code"] for _c in api.calls] == ["510330.SH"] * 2
 
     def test_fields_default_to_origin_and_can_be_given(self, delta, api):
         delta.fetch()
         assert api.calls[-1]["fields"] == "id,part"
         delta.fetch({"fields": "id"})
         assert api.calls[-1]["fields"] == "id"
+
+    def test_the_days_are_concatenated(self, delta, api):
+        api.rows = [(1, "a")]
+        _df = delta.fetch({"start_date": "20200101", "end_date": "20200103"})
+        assert _df.height == 3
+
+    def test_no_data_on_any_day_is_an_empty_frame(self, delta, api):
+        assert delta.fetch({"start_date": "20200101", "end_date": "20200103"}).is_empty()
+
+    def test_the_day_param_can_be_renamed(self, session, log_stream, api):
+        class _ByDate(DemoDeltaDataset):
+            date_param: ClassVar[str] = "date"
+
+        _dataset = _ByDate(session=session, log_stream=log_stream)
+        _dataset.fetch({"start_date": "20200101", "end_date": "20200102"})
+        assert [_c["date"] for _c in api.calls] == ["20200101", "20200102"]
+        assert all("trade_date" not in _c for _c in api.calls)
+
+    def test_a_dataset_with_a_code_list_is_one_call_per_code_with_the_window(self, session, log_stream, api):
+        class _ByCode(DemoDeltaDataset):
+            code_list: ClassVar[tuple[str, dict[str, str]] | None] = ("etf_basic", {"exchange": "SH"})
+            paginate: ClassVar[Paginate] = Paginate(page_size=10, end_page=5)
+
+        api.etfbasic = pd.DataFrame({"ts_code": ["510050.SH", "517030.SH"]})
+        _dataset = _ByCode(session=session, log_stream=log_stream)
+        _dataset.fetch({"start_date": "20200101", "end_date": "20200102"})
+        assert api.calls[0] == {"exchange": "SH", "fields": "ts_code", "limit": 10, "offset": 0}
+        assert [(_c["ts_code"], _c["start_date"], _c["end_date"]) for _c in api.calls[1:]] == [
+            ("510050.SH", "20200101", "20200102"),
+            ("517030.SH", "20200101", "20200102"),
+        ]
+
+    def test_a_given_code_skips_the_code_list(self, session, log_stream, api):
+        class _ByCode(DemoDeltaDataset):
+            code_list: ClassVar[tuple[str, dict[str, str]] | None] = ("etf_basic", {"exchange": "SH"})
+
+        _dataset = _ByCode(session=session, log_stream=log_stream)
+        _dataset.fetch({"ts_code": "510050.SH"})
+        assert [_c["ts_code"] for _c in api.calls] == ["510050.SH"]
+
+    def test_no_codes_is_an_empty_frame(self, session, log_stream, api):
+        class _ByCode(DemoDeltaDataset):
+            code_list: ClassVar[tuple[str, dict[str, str]] | None] = ("etf_basic", {"exchange": "SH"})
+
+        assert _ByCode(session=session, log_stream=log_stream).fetch().is_empty()
 
 
 class TestDateParams:
@@ -225,4 +284,4 @@ class TestDateParams:
 
     def test_delta_default_window_goes_through_the_same_path(self, delta, api):
         delta.fetch({"end_date": "2026-12-20"})
-        assert api.calls[-1]["end_date"] == "20261220"
+        assert api.calls[-1]["trade_date"] == "20261220"

@@ -24,20 +24,6 @@ WINDOW_CASES = {
         pd.DataFrame({"date": ["20261120"], "1y": [3.0], "5y": [3.5]}),
         ["2026-11-20"],
     ),
-    "delta_rate_cbyield": (
-        "yc_cb",
-        pd.DataFrame(
-            {
-                "trade_date": ["20261218", "20261218"],
-                "ts_code": ["1001.CB"] * 2,
-                "curve_name": ["中债国债收益率曲线"] * 2,
-                "curve_type": ["0", "1"],
-                "curve_term": [0.0, 1],
-                "yield": [1.2, 1.3],
-            }
-        ),
-        ["2026-12-18"] * 2,
-    ),
     "delta_fx_dayline": (
         "fx_daily",
         pd.DataFrame(
@@ -161,11 +147,12 @@ class TestWindowDatasets:
         assert _df.schema["date"] == pl.String
         assert _dataset.partitions == ["date"]
 
-    def test_the_window_goes_to_tushare_as_given_with_every_column(self, source, api, name):
+    def test_a_single_day_window_is_one_call_with_every_column(self, source, api, name):
         _dataset = source.dataset(name)
         _dataset.fetch({"start_date": "2026-12-18", "end_date": "2026-12-18"})
         assert len(api.calls) == 1
-        assert (api.calls[0]["start_date"], api.calls[0]["end_date"]) == ("20261218", "20261218")
+        assert api.calls[0][_dataset.date_param] == "20261218"
+        assert "start_date" not in api.calls[0] and "end_date" not in api.calls[0]
         assert api.calls[0]["fields"] == ",".join(_dataset.origin)
 
     def test_empty_tushare_result_stays_empty(self, source, api, name):

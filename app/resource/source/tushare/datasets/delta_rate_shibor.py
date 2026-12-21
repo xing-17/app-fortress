@@ -88,6 +88,7 @@ class DeltaRateShibor(TushareDeltaDataset):
         "1y",  # 1年
     ]
     method: ClassVar[str] = "shibor"
+    date_param: ClassVar[str] = "date"
     paginate: ClassVar[Paginate] = Paginate(
         page_size=2000,
         end_page=100,

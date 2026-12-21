@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 from typing import ClassVar
 
 import polars as pl
 
-from app.internal.util.clock import IClock
 from app.protocol.metadata.column_annotation import ColumnAnnotation
 from app.resource.accessory.coolant.coolant import Coolant
 from app.resource.accessory.paginate.paginate import Paginate
@@ -18,8 +16,7 @@ class DeltaIndexMainDayline(TushareDeltaDataset):
 
     Tushare rejects a call with neither `trade_date` nor `ts_code`, and a window alone is not enough.
     The documentation lists 9 indexes, but a trade date returns about 38 (also CSI style and strategy indexes),
-    so `fetch` loops over the dates of the window and keeps whatever Tushare returns, instead of looping over codes.
-    A non-trade date returns nothing.
+    so it keeps whatever Tushare returns for the date, instead of looping over codes.
 
     Args:
     ----------
@@ -36,8 +33,6 @@ class DeltaIndexMainDayline(TushareDeltaDataset):
 
     Methods:
     ----------
-        fetch(params: dict | None = None) -> pl.DataFrame:
-            Fetch every date of the window and concatenate them. A given `trade_date` or `ts_code` is a single call.
         transform(df: pl.DataFrame) -> pl.DataFrame:
             Parse `trade_date` into dates and cast the indicators to float, add `date`.
 
@@ -125,49 +120,6 @@ class DeltaIndexMainDayline(TushareDeltaDataset):
     # [Inherited] jitter: ClassVar[Jitter]
     # [Inherited] retry: ClassVar[Retry]
     # [Inherited] lookback_days: ClassVar[int]
-
-    def _window_dates(
-        self,
-        params: dict,
-    ) -> list[str]:
-        _start = self._param_value("start_date", params.get("start_date"))
-        _end = self._param_value("end_date", params.get("end_date"))
-        _start = _start or _end
-        _end = _end or IClock.current(self.timezone).strftime("%Y%m%d")
-        _first: datetime = datetime.strptime(str(_start), "%Y%m%d")
-        _last: datetime = datetime.strptime(str(_end), "%Y%m%d")
-        return [(_first + timedelta(days=_i)).strftime("%Y%m%d") for _i in range((_last - _first).days + 1)]
-
-    def fetch(
-        self,
-        params: dict | None = None,
-    ) -> pl.DataFrame:
-        _params: dict = self._default_params(params)
-        if _params.get("trade_date") or _params.get("ts_code"):
-            return super().fetch(_params)
-
-        _dates: list[str] = self._window_dates(_params)
-        _base: dict = {_k: _v for _k, _v in _params.items() if _k not in ("start_date", "end_date")}
-        self.log_stream.info(f"Fetch {len(_dates)} dates of {_dates[0]} .. {_dates[-1]}")
-
-        _frames: list[pl.DataFrame] = []
-        for _i, _date in enumerate(_dates, start=1):
-            _frame: pl.DataFrame = super().fetch({**_base, "trade_date": _date})
-            if not _frame.is_empty():
-                _frames.append(_frame)
-            if _i % 500 == 0:
-                self.log_stream.info(f"Fetched {_i}/{len(_dates)} dates")
-            if self.coolant:
-                self.coolant.run()
-            if self.jitter:
-                self.jitter.run()
-
-        if not _frames:
-            return pl.DataFrame()
-        return pl.concat(
-            _frames,
-            how="vertical_relaxed",
-        )
 
     def transform(
         self,

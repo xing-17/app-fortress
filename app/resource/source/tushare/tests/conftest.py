@@ -27,6 +27,7 @@ class FakeApi:
         self.etfsharesize: pd.DataFrame = pd.DataFrame()
         self.etfshcons: pd.DataFrame = pd.DataFrame()
         self.etfszcons: pd.DataFrame = pd.DataFrame()
+        self.etfbasic: pd.DataFrame = pd.DataFrame()
         self.frames: dict[str, pd.DataFrame] = {}
 
     # Serves frames[method], cut to the day when the call asks for one `ann_date`
@@ -42,9 +43,6 @@ class FakeApi:
 
     def shibor_lpr(self, **params) -> pd.DataFrame:
         return self._serve("shibor_lpr", params)
-
-    def yc_cb(self, **params) -> pd.DataFrame:
-        return self._serve("yc_cb", params)
 
     def fx_daily(self, **params) -> pd.DataFrame:
         return self._serve("fx_daily", params)
@@ -121,6 +119,10 @@ class FakeApi:
     def etf_sz_cons(self, **params) -> pd.DataFrame:
         self.calls.append(params)
         return self.etfszcons
+
+    def etf_basic(self, **params) -> pd.DataFrame:
+        self.calls.append(params)
+        return self.etfbasic
 
 
 @pytest.fixture(autouse=True)
