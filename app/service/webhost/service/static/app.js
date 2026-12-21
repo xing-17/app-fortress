@@ -97,6 +97,39 @@
       .catch(() => {});
   });
 
+  // ---- Dataset stats, worked out by the node when asked for ----
+  const statToggle = $(".stats-toggle");
+  const statPanel = $("#stat-panel");
+  if (statToggle && statPanel) {
+    const body = $("#stat-body");
+    const reload = $("#stat-reload");
+    const load = async () => {
+      reload.disabled = true;
+      body.className = "small muted";
+      body.textContent = "working it out…";
+      try {
+        const result = await call(statToggle.dataset.url);
+        body.className = "";
+        // The html is rendered and escaped by the host
+        body.innerHTML = result.html;
+        statPanel.dataset.loaded = "1";
+      } catch (error) {
+        body.className = "small err";
+        body.textContent = error.message;
+      } finally {
+        reload.disabled = false;
+      }
+    };
+    statToggle.addEventListener("click", () => {
+      statPanel.hidden = !statPanel.hidden;
+      if (!statPanel.hidden && !statPanel.dataset.loaded) load();
+    });
+    reload.addEventListener("click", load);
+    $("#stat-close").addEventListener("click", () => {
+      statPanel.hidden = true;
+    });
+  }
+
   // ---- Logs of a source, read when opened ----
   document.querySelectorAll("details.logs").forEach((details) => {
     details.addEventListener("toggle", async () => {

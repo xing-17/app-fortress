@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import chips, partition_chips, stamp, rate %}
+{% from "_macros.html" import chips, partition_chips, stamp, rate, pager %}
 {% set base = "/n/" ~ (node|urlencode) ~ "/d/" ~ (source|urlencode) ~ "/" ~ (dataset|urlencode) %}
 {% block title %}Fortress · {{ source }}.{{ dataset }}{% endblock %}
 {% block body %}
@@ -20,23 +20,10 @@
   </nav>
 
   {% if tab == "partitions" %}
-    <section class="panel">
-      <dl class="stats">
-        <div><dt>assetfiles</dt><dd>{{ total }}</dd></div>
-        <div><dt>size</dt><dd>{{ size|size }}</dd></div>
-        <div><dt>latest write</dt><dd>{{ stamp(latest) }}</dd></div>
-      </dl>
-      {% if spans %}
-        <table class="list">
-          <thead><tr><th>key</th><th>distinct</th><th>first</th><th>last</th></tr></thead>
-          <tbody>
-            {% for s in spans %}
-              <tr><td>{{ s.key }}</td><td>{{ s.count }}</td><td class="mono">{{ s.first }}</td><td class="mono">{{ s.last }}</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      {% endif %}
-    </section>
+    <div class="toolbar">
+      <span class="muted small">{{ total }} assetfile(s)</span>
+      <button type="button" class="stats-toggle" data-url="{{ base }}/stats?tab=partitions">stats</button>
+    </div>
     {% if files %}
       <table class="list">
         <thead><tr><th>partition</th><th>file</th><th>size</th><th>modified</th></tr></thead>
@@ -51,28 +38,16 @@
           {% endfor %}
         </tbody>
       </table>
-      {% if total > files|length %}<p class="muted small">newest {{ files|length }} of {{ total }}</p>{% endif %}
+      {{ pager(base, tab, page, pages, total, page_size) }}
     {% else %}
       <p class="muted">no assetfiles yet</p>
     {% endif %}
 
   {% elif tab == "quality" %}
-    <dl class="stats quality-stats">
-      <div><dt>records</dt><dd>{{ total }}</dd></div>
-      <div><dt>healthy</dt><dd>{{ counts.ok }}</dd></div>
-      <div><dt>warnings</dt><dd class="{{ 'warn' if counts.warn else '' }}">{{ counts.warn }}</dd></div>
-      <div><dt>problems</dt><dd class="{{ 'err' if counts.bad else '' }}">{{ counts.bad }}</dd></div>
-      <div><dt>no metadata</dt><dd>{{ counts.missing }}</dd></div>
-      <div><dt>rows covered</dt><dd>{{ rows_total|num }}</dd></div>
-      <div class="push">
-        {% if only_issues %}
-          <a href="{{ base }}?tab=quality">show all</a>
-        {% else %}
-          <a href="{{ base }}?tab=quality&only=issues">only issues</a>
-        {% endif %}
-      </div>
-    </dl>
-
+    <div class="toolbar">
+      <span class="muted small">{{ total }} record(s)</span>
+      <button type="button" class="stats-toggle" data-url="{{ base }}/stats?tab=quality">stats</button>
+    </div>
     {% if items %}
       <div class="qlist">
         <div class="qrow qhead">
@@ -128,9 +103,9 @@
           {% endif %}
         {% endfor %}
       </div>
-      {% if total > items|length and not only_issues %}<p class="muted small">newest {{ items|length }} of {{ total }}</p>{% endif %}
+      {{ pager(base, tab, page, pages, total, page_size) }}
     {% else %}
-      <p class="muted">{{ "nothing needs attention" if only_issues else "no quality records" }}</p>
+      <p class="muted">no quality records</p>
     {% endif %}
 
   {% elif tab == "definitions" %}
@@ -197,5 +172,16 @@
     {% else %}
       <p class="muted">no runs yet</p>
     {% endif %}
+  {% endif %}
+
+  {% if tab in ("partitions", "quality") %}
+    <aside class="statpanel" id="stat-panel" hidden>
+      <header class="row">
+        <h3>Stats</h3>
+        <button type="button" class="link" id="stat-reload">recompute</button>
+        <button type="button" class="link push" id="stat-close">close</button>
+      </header>
+      <div id="stat-body" class="small muted"></div>
+    </aside>
   {% endif %}
 {% endblock %}

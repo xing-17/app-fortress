@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from functools import partial
 from pathlib import Path
@@ -38,7 +38,8 @@ _MACHINE_HOURS = 1.0
 _RUN_LIMIT = 30
 _LOG_LIMIT = 200
 _NODE_LOG_LIMIT = 500
-_MAX_LISTED = 300
+_LOG_KINDS = ("node", "system")
+_PAGE_SIZE = 50
 _MAX_SQL_CHARS = 100_000
 _MAX_QUERY_BODY_BYTES = 65_536
 _TABS = ("partitions", "quality", "definitions", "runs")
@@ -134,6 +135,7 @@ class WebPages:
             Route("/n/{node}/logs", self.logs_page, methods=["GET"]),
             Route("/n/{node}/s/{source}/logs", self.source_logs, methods=["GET"]),
             Route(_dataset, self.dataset_page, methods=["GET"]),
+            Route(f"{_dataset}/stats", self.dataset_stats, methods=["GET"]),
             Route(f"{_dataset}/runs", self.submit_run, methods=["POST"]),
             Route(f"{_dataset}/runs/{{id}}", self.get_run, methods=["GET"]),
             Route("/n/{node}/query", self.query_page, methods=["GET"]),
@@ -398,12 +400,16 @@ class WebPages:
         _client: NodeClient = self._client(_node)
         _health: dict[str, Any] = _client.health()
         _running: bool = bool(_health.get("is_running"))
+        _kind: str = request.query_params.get("log", _LOG_KINDS[0])
+        if _kind not in _LOG_KINDS:
+            _kind = _LOG_KINDS[0]
 
         _notes: list[str] = []
         _events: list[dict[str, Any]] = []
         if _running:
             try:
-                _newest_first: list[dict[str, Any]] = _client.list_node_logs(limit=_NODE_LOG_LIMIT)
+                _read = _client.list_system_logs if _kind == "system" else _client.list_node_logs
+                _newest_first: list[dict[str, Any]] = _read(limit=_NODE_LOG_LIMIT)
             except Exception as e:
                 _notes.append(_describe(e))
             else:
@@ -421,6 +427,8 @@ class WebPages:
             health=_health,
             running=_running,
             events=_events,
+            kind=_kind,
+            kinds=_LOG_KINDS,
             limit=_NODE_LOG_LIMIT,
             notes=_notes,
             refresh=30,
@@ -470,12 +478,15 @@ class WebPages:
             "facts": shape.facts(_info),
             "tab": _tab,
             "tabs": _TABS,
+            "page_size": _PAGE_SIZE,
         }
+        _page: int = self._page_number(request)
         if _tab == "partitions":
             _update = self._partitions(
                 _client,
                 _source,
                 _dataset,
+                _page,
             )
             _context.update(_update)
         elif _tab == "quality":
@@ -483,7 +494,7 @@ class WebPages:
                 _client,
                 _source,
                 _dataset,
-                request.query_params.get("only") == "issues",
+                _page,
             )
             _context.update(_update)
         elif _tab == "definitions":
@@ -504,18 +515,86 @@ class WebPages:
         )
 
     @staticmethod
+    def _page_number(request: Request) -> int:
+        try:
+            return max(1, int(request.query_params.get("page", "1")))
+        except ValueError:
+            return 1
+
+    @staticmethod
+    def _fetch_page(
+        fetch: Callable[[int, int], dict[str, Any]],
+        page: int,
+    ) -> dict[str, Any]:
+        _res: dict[str, Any] = fetch(_PAGE_SIZE, (page - 1) * _PAGE_SIZE)
+        _pages: int = max(1, -(-_res["total"] // _PAGE_SIZE))
+        if page > _pages:
+            # A stale link past the last page shows the last page
+            page = _pages
+            _res = fetch(_PAGE_SIZE, (page - 1) * _PAGE_SIZE)
+        return {"items": _res["items"], "total": _res["total"], "page": page, "pages": _pages}
+
     def _qualities(
+        self,
         client: NodeClient,
         source: str,
         dataset: str,
-        only_issues: bool,
+        page: int,
+    ) -> dict[str, Any]:
+        _res: dict[str, Any] = self._fetch_page(
+            lambda limit, offset: client.page_qualities(source, dataset, limit, offset),
+            page,
+        )
+        _items: list[dict[str, Any]] = []
+        for _record in _res["items"]:
+            _file: dict[str, Any] = _record["assetfile"]
+            _apd: dict[str, Any] = {
+                "partitions": _file.get("partitions"),
+                "file": _file.get("name"),
+                "view": shape.quality_view(_record.get("quality")),
+            }
+            _items.append(_apd)
+        return {**_res, "items": _items}
+
+    def _partitions(
+        self,
+        client: NodeClient,
+        source: str,
+        dataset: str,
+        page: int,
+    ) -> dict[str, Any]:
+        _res: dict[str, Any] = self._fetch_page(
+            lambda limit, offset: client.page_assetfiles(source, dataset, limit, offset),
+            page,
+        )
+        return {**_res, "files": _res["items"]}
+
+    # --------------------------------------------------
+    # Stats, worked out when asked for
+    # --------------------------------------------------
+
+    def dataset_stats(self, request: Request) -> Response:
+        _client: NodeClient = self._client(request.path_params["node"])
+        _source: str = request.path_params["source"]
+        _dataset: str = request.path_params["dataset"]
+        _tab: str = request.query_params.get("tab", "")
+        _stats: dict[str, Any]
+        if _tab == "partitions":
+            _stats = self._partition_stats(_client, _source, _dataset)
+        elif _tab == "quality":
+            _stats = self._quality_stats(_client, _source, _dataset)
+        else:
+            raise NodeBadRequestError("'tab' must be partitions or quality")
+        _html: str = self._templates.get_template("_stats.html").render(tab=_tab, **_stats)
+        return JsonResponse({"html": _html})
+
+    @staticmethod
+    def _quality_stats(
+        client: NodeClient,
+        source: str,
+        dataset: str,
     ) -> dict[str, Any]:
         _records: list[dict[str, Any]] = client.list_qualities(source, dataset)
-        _newest = shape.newest(
-            _records,
-            _MAX_LISTED,
-            key=lambda r: r["assetfile"].get("modified_at") or 0,
-        )
         _counts: dict[str, int] = {
             "ok": 0,
             "warn": 0,
@@ -523,33 +602,17 @@ class WebPages:
             "missing": 0,
         }
         _rows: int = 0
-        _items: list[dict[str, Any]] = []
-        for _record in _newest:
-            _file: dict[str, Any] = _record["assetfile"]
+        for _record in _records:
             _view = shape.quality_view(_record.get("quality"))
             if _view is None:
                 _counts["missing"] += 1
             else:
                 _counts[_view["status"]] += 1
                 _rows += _view["height"]
-            if only_issues and _view is not None and _view["status"] == "ok":
-                continue
-            _apd: dict[str, Any] = {
-                "partitions": _file.get("partitions"),
-                "file": _file.get("name"),
-                "view": _view,
-            }
-            _items.append(_apd)
-        return {
-            "items": _items,
-            "total": len(_records),
-            "counts": _counts,
-            "rows_total": _rows,
-            "only_issues": only_issues,
-        }
+        return {"total": len(_records), "counts": _counts, "rows_total": _rows}
 
     @staticmethod
-    def _partitions(
+    def _partition_stats(
         client: NodeClient,
         source: str,
         dataset: str,
@@ -576,11 +639,6 @@ class WebPages:
             }
             _spans.append(_apd)
         return {
-            "files": shape.newest(
-                _files,
-                _MAX_LISTED,
-                key=lambda f: f.get("modified_at") or 0,
-            ),
             "total": len(_files),
             "size": _size,
             "latest": _latest,

@@ -143,6 +143,18 @@ class TestLogsPage:
     def test_no_events_is_said(self, web):
         assert "no log events" in web.get("/n/centre/logs", headers=HTML).text
 
+    def test_system_log_is_a_switch_on_the_page(self, web, fake):
+        fake.node_logs = [{**self._EVENT, "msg": "from node"}]
+        fake.system_logs = [{**self._EVENT, "msg": "from system"}]
+        _text = web.get("/n/centre/logs?log=system", headers=HTML).text
+        assert "from system" in _text and "from node" not in _text
+        assert ("list_system_logs", (500,)) in fake.calls
+        assert "from node" in web.get("/n/centre/logs", headers=HTML).text
+
+    def test_unknown_log_falls_back_to_the_node_log(self, web, fake):
+        fake.node_logs = [{**self._EVENT, "msg": "from node"}]
+        assert "from node" in web.get("/n/centre/logs?log=zzz", headers=HTML).text
+
     def test_a_node_that_cannot_list_logs_shows_why(self, web, fake):
         fake.list_node_logs = lambda limit=None: (_ for _ in ()).throw(NodeUnavailableError("lost"))
         _res = web.get("/n/centre/logs", headers=HTML)
@@ -173,7 +185,7 @@ class TestDisplayTimezone:
         _service.stop()
 
     def test_page_times_use_the_setting(self, sydney, fake):
-        fake.list_assetfiles = lambda s, d, since=None, until=None: [
+        fake.assetfiles = [
             {"name": "a.parquet", "partitions": {"date": "2024-01-01"}, "size": 1, "modified_at": 1_700_000_000.0},
         ]
         assert "2023-11-15 09:13:20 AEDT" in sydney.get("/n/centre/d/src/alpha", headers=HTML).text
@@ -206,15 +218,61 @@ class TestDataset:
         assert "partitioned by" in _res.text
         assert "no assetfiles yet" in _res.text
 
-    def test_partition_summary_from_assetfiles(self, web, fake):
-        fake.list_assetfiles = lambda s, d, since=None, until=None: [
+    def test_partitions_are_listed_newest_first(self, web, fake):
+        fake.assetfiles = [
             {"name": "a.parquet", "partitions": {"date": "2024-01-01"}, "size": 2048, "modified_at": 10.0},
             {"name": "b.parquet", "partitions": {"date": "2024-01-02"}, "size": 1024, "modified_at": 20.0},
         ]
         _text = web.get("/n/centre/d/src/alpha", headers=HTML).text
-        assert "3.0 KB" in _text
         assert "2024-01-01" in _text and "2024-01-02" in _text
         assert _text.index("b.parquet") < _text.index("a.parquet")
+        assert "page 1 of" not in _text
+
+    def test_partitions_do_not_read_the_whole_list(self, web, fake):
+        web.get("/n/centre/d/src/alpha", headers=HTML)
+        _names = [c[0] for c in fake.calls]
+        assert "page_assetfiles" in _names
+        assert "list_assetfiles" not in _names
+
+    def test_partitions_are_paged_by_fifty(self, web, fake):
+        fake.assetfiles = [
+            {"name": f"f{i:03d}.parquet", "partitions": {"date": f"d{i:03d}"}, "size": 1, "modified_at": float(i)}
+            for i in range(120)
+        ]
+        _first = web.get("/n/centre/d/src/alpha", headers=HTML).text
+        assert "page 1 of 3" in _first
+        assert "f119.parquet" in _first and "f070.parquet" in _first
+        assert "f069.parquet" not in _first
+        _last = web.get("/n/centre/d/src/alpha?tab=partitions&page=3", headers=HTML).text
+        assert "page 3 of 3" in _last
+        assert "f019.parquet" in _last and "f000.parquet" in _last
+        assert "f020.parquet" not in _last
+
+    def test_page_past_the_end_shows_the_last_page(self, web, fake):
+        fake.assetfiles = [
+            {"name": f"f{i:03d}.parquet", "partitions": {"date": f"d{i}"}, "size": 1, "modified_at": float(i)}
+            for i in range(60)
+        ]
+        assert "page 2 of 2" in web.get("/n/centre/d/src/alpha?page=99", headers=HTML).text
+
+    def test_bad_page_falls_back_to_the_first(self, web, fake):
+        fake.assetfiles = [
+            {"name": f"f{i:03d}.parquet", "partitions": {"date": f"d{i}"}, "size": 1, "modified_at": float(i)}
+            for i in range(60)
+        ]
+        assert "page 1 of 2" in web.get("/n/centre/d/src/alpha?page=x", headers=HTML).text
+        assert "page 1 of 2" in web.get("/n/centre/d/src/alpha?page=-4", headers=HTML).text
+
+    def test_partition_stats_on_demand(self, web, fake):
+        fake.assetfiles = [
+            {"name": "a.parquet", "partitions": {"date": "2024-01-01"}, "size": 2048, "modified_at": 10.0},
+            {"name": "b.parquet", "partitions": {"date": "2024-01-02"}, "size": 1024, "modified_at": 20.0},
+        ]
+        _res = web.get("/n/centre/d/src/alpha/stats?tab=partitions", headers=JSON)
+        assert _res.status_code == 200
+        _html = _res.json()["html"]
+        assert "3.0 KB" in _html
+        assert "2024-01-01" in _html and "2024-01-02" in _html
 
     def test_quality_tab(self, web, fake):
         fake.qualities = _qualities()
@@ -224,14 +282,29 @@ class TestDataset:
         assert "90.0%" in _text
         assert "no metadata" in _text
         assert "clean" in _text
-        assert "<dt>records</dt><dd>3</dd>" in _text
+        assert "list_qualities" not in [c[0] for c in fake.calls]
 
-    def test_quality_only_issues(self, web, fake):
+    def test_quality_is_paged(self, web, fake):
+        _one = _qualities()[0]
+        fake.qualities = [
+            {**_one, "assetfile": {"name": f"f{i:03d}", "partitions": {"date": f"d{i:03d}"}, "modified_at": float(i)}}
+            for i in range(75)
+        ]
+        _text = web.get("/n/centre/d/src/alpha?tab=quality", headers=HTML).text
+        assert "page 1 of 2" in _text
+        assert "d074" in _text and "d025" in _text
+        assert "d024" not in _text
+
+    def test_quality_stats_on_demand(self, web, fake):
         fake.qualities = _qualities()
-        _text = web.get("/n/centre/d/src/alpha?tab=quality&only=issues", headers=HTML).text
-        assert "d1" in _text
-        assert "no metadata" in _text
-        assert "d3" not in _text
+        _res = web.get("/n/centre/d/src/alpha/stats?tab=quality", headers=JSON)
+        assert _res.status_code == 200
+        _html = _res.json()["html"]
+        assert "<dt>records</dt><dd>3</dd>" in _html
+        assert "<dt>no metadata</dt><dd>1</dd>" in _html
+
+    def test_stats_of_another_tab_is_400(self, web):
+        assert web.get("/n/centre/d/src/alpha/stats?tab=runs", headers=JSON).status_code == 400
 
     def test_quality_all_null_column_is_a_problem(self, web, fake):
         _bad = _qualities()[0]

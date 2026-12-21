@@ -243,12 +243,3 @@ def facts(info: dict[str, Any]) -> list[tuple[str, str]]:
             continue
         _res.append((_key, str(_value)))
     return _res
-
-
-def newest(
-    items: list[dict[str, Any]],
-    limit: int,
-    key: Any,
-) -> list[dict[str, Any]]:
-    _sorted: list[dict[str, Any]] = sorted(items, key=key, reverse=True)
-    return _sorted[:limit]

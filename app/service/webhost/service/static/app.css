@@ -193,9 +193,21 @@ button.primary:hover { filter: brightness(1.08); }
 button.primary:disabled { opacity: 0.5; cursor: progress; }
 .run-panel .row, #query-form .row { margin-top: 14px; }
 
+/* Pages and stats drawer */
+.toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.toolbar button, button.link { background: var(--raise); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 14px; font-size: 13px; }
+.toolbar button:hover, button.link:hover { border-color: var(--orange); color: var(--orange); }
+button:disabled { opacity: 0.5; cursor: progress; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 22px; margin-top: 20px; }
+.statpanel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 400px; max-width: 92vw; z-index: 10; overflow-y: auto;
+  padding: 24px 26px; background: #151515; border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+}
+.statpanel header { margin-bottom: 18px; }
+.statpanel .push { margin-left: auto; }
+.stats.stacked { flex-direction: column; gap: 14px; margin: 0 0 18px; }
+
 /* Quality */
-.quality-stats { align-items: flex-end; }
-.quality-stats .push { margin-left: auto; font-size: 13px; }
 .qlist { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
 .qrow {
   display: grid; align-items: center; gap: 18px; padding: 16px 22px;

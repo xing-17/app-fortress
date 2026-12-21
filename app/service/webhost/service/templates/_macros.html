@@ -105,3 +105,13 @@
 {% macro stamp(value) %}
   {% if value is number %}<time>{{ value|local }}</time>{% else %}-{% endif %}
 {% endmacro %}
+
+{% macro pager(base, tab, page, pages, total, size) %}
+  {% if pages > 1 %}
+    <nav class="pager small">
+      {% if page > 1 %}<a href="{{ base }}?tab={{ tab }}&page={{ page - 1 }}">&larr; newer</a>{% else %}<span class="muted">&larr; newer</span>{% endif %}
+      <span class="muted">page {{ page }} of {{ pages }} · {{ (page - 1) * size + 1 }}-{{ [page * size, total]|min }} of {{ total }}</span>
+      {% if page < pages %}<a href="{{ base }}?tab={{ tab }}&page={{ page + 1 }}">older &rarr;</a>{% else %}<span class="muted">older &rarr;</span>{% endif %}
+    </nav>
+  {% endif %}
+{% endmacro %}

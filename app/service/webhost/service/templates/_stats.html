@@ -1,0 +1,27 @@
+{% from "_macros.html" import stamp %}
+{% if tab == "partitions" %}
+  <dl class="stats stacked">
+    <div><dt>assetfiles</dt><dd>{{ total }}</dd></div>
+    <div><dt>size</dt><dd>{{ size|size }}</dd></div>
+    <div><dt>latest write</dt><dd>{{ stamp(latest) }}</dd></div>
+  </dl>
+  {% if spans %}
+    <table class="list">
+      <thead><tr><th>key</th><th>distinct</th><th>first</th><th>last</th></tr></thead>
+      <tbody>
+        {% for s in spans %}
+          <tr><td>{{ s.key }}</td><td>{{ s.count }}</td><td class="mono">{{ s.first }}</td><td class="mono">{{ s.last }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+{% else %}
+  <dl class="stats stacked">
+    <div><dt>records</dt><dd>{{ total }}</dd></div>
+    <div><dt>healthy</dt><dd>{{ counts.ok }}</dd></div>
+    <div><dt>warnings</dt><dd class="{{ 'warn' if counts.warn else '' }}">{{ counts.warn }}</dd></div>
+    <div><dt>problems</dt><dd class="{{ 'err' if counts.bad else '' }}">{{ counts.bad }}</dd></div>
+    <div><dt>no metadata</dt><dd>{{ counts.missing }}</dd></div>
+    <div><dt>rows covered</dt><dd>{{ rows_total|num }}</dd></div>
+  </dl>
+{% endif %}

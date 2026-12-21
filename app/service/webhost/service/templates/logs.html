@@ -18,7 +18,12 @@
     <p class="warn">The node is not running.</p>
   {% else %}
     {% for n in notes %}<p class="warn small">{{ n }}</p>{% endfor %}
-    <p class="muted small">The last {{ limit }} events of the node, newest at the bottom.</p>
+    <nav class="tabs">
+      {% for k in kinds %}
+        <a href="/n/{{ node|urlencode }}/logs?log={{ k }}" class="{{ 'on' if k == kind else '' }}">{{ k }}</a>
+      {% endfor %}
+    </nav>
+    <p class="muted small">The last {{ limit }} events of the {{ kind }} log, newest at the bottom.</p>
     <pre class="term tall">{% for e in events %}<span class="lv-{{ e.level }}"><span class="ts">{{ e.created_at }}</span> {{ "%-7s"|format(e.level) }} {{ e.msg }}{% if e.metadata %} {{ e.metadata|tojson }}{% endif %}
 </span>{% else %}no log events
 {% endfor %}</pre>
