@@ -16,6 +16,7 @@ class DeltaOptionFactor(TushareDeltaDataset):
     The Greeks the exchanges publish per contract and trade date, about 1400 rows a trade date.
     There is no implied volatility among them, it has to be solved from `delta_option_dayline`.
     The API needs 6000 points and has data since 2025-02.
+    Its `trade_date` param does not filter, so each day is fetched with `start_date` = `end_date` = that day.
 
     Args:
     ----------
@@ -111,6 +112,23 @@ class DeltaOptionFactor(TushareDeltaDataset):
     # [Inherited] jitter: ClassVar[Jitter]
     # [Inherited] coolant: ClassVar[Coolant]
     # [Inherited] retry: ClassVar[Retry]
+
+    # The API ignores `trade_date`, so a single day is asked as a one-day `start_date` .. `end_date` window
+    def _fetch_once(
+        self,
+        params: dict,
+    ) -> pl.DataFrame:
+        params = params.copy()
+        day = params.pop("trade_date", None)
+
+        # tushare backend has bug where `trade_date` is ignored,
+        # so we set `start_date` and `end_date` explicitly
+
+        if day:
+            params["start_date"] = day
+            params["end_date"] = day
+
+        return super()._fetch_once(params)
 
     def transform(
         self,

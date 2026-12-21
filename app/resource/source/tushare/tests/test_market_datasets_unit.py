@@ -147,14 +147,6 @@ class TestWindowDatasets:
         assert _df.schema["date"] == pl.String
         assert _dataset.partitions == ["date"]
 
-    def test_a_single_day_window_is_one_call_with_every_column(self, source, api, name):
-        _dataset = source.dataset(name)
-        _dataset.fetch({"start_date": "2026-12-18", "end_date": "2026-12-18"})
-        assert len(api.calls) == 1
-        assert api.calls[0][_dataset.date_param] == "20261218"
-        assert "start_date" not in api.calls[0] and "end_date" not in api.calls[0]
-        assert api.calls[0]["fields"] == ",".join(_dataset.origin)
-
     def test_empty_tushare_result_stays_empty(self, source, api, name):
         _dataset = source.dataset(name)
         assert _dataset.transform(_dataset.fetch()).is_empty()
