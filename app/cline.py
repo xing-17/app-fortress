@@ -113,7 +113,8 @@ def _start(args: argparse.Namespace) -> int:
             if _p.is_alive():
                 _p.terminate()
 
-    def _wait_port(host: str, port: int, timeout: float = 30.0) -> bool:
+    # The node recovers runs and writes the manifests before it listens, which grows with the data
+    def _wait_port(host: str, port: int, timeout: float = 300.0) -> bool:
         _end = time.monotonic() + timeout
         while time.monotonic() < _end:
             try:
