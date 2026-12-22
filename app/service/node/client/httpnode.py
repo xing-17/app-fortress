@@ -69,7 +69,7 @@ class HttpNodeClient(NodeClient):
 
     Methods:
     ----------
-        from_setting(setting, timeout_seconds=60.0) -> HttpNodeClient:
+        from_setting(setting, timeout_seconds=90.0) -> HttpNodeClient:
             Build from a `NodeEndpointSetting`, raises ValueError when it has no token
 
     """
@@ -78,7 +78,7 @@ class HttpNodeClient(NodeClient):
         self,
         endpoint: str,
         token: str | SecretStr,
-        timeout_seconds: float = 60.0,
+        timeout_seconds: float = 90.0,
         headers: Mapping[str, str | SecretStr] | None = None,
         ca_file: str | None = None,
         ca_pem: str | None = None,
@@ -110,7 +110,7 @@ class HttpNodeClient(NodeClient):
     def from_setting(
         cls,
         setting: NodeEndpointSetting,
-        timeout_seconds: float = 60.0,
+        timeout_seconds: float = 90.0,
     ) -> HttpNodeClient:
         if setting.token is None:
             raise ValueError(f"node '{setting.name}' has no token, set `token` in endpoint setting")

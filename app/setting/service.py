@@ -134,7 +134,7 @@ class DRASetting(IAbstractSetting):
 
     # Single query settings
     timeout_seconds: float = Field(
-        default=30.0,
+        default=60.0,
         description="[Optional] Wall-clock limit of one query in seconds",
         gt=0,
     )

@@ -50,6 +50,7 @@ class TestConstruction:
     def test_from_setting(self):
         _setting = NodeEndpointSetting(name="snt", endpoint="http://node:8800/", token=_TOKEN)
         _client_ = HttpNodeClient.from_setting(_setting)
+        assert _client_._client.timeout.read == 90.0
         assert repr(_client_) == "HttpNodeClient(endpoint='http://node:8800')"
         _client_.close()
 
