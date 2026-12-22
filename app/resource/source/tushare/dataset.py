@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import threading
+import time
 from abc import abstractmethod
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Callable, ClassVar
+from typing import Any, Callable, ClassVar
 
 import polars as pl
 
@@ -11,11 +14,14 @@ from app.internal.constant.frequencyoption import FrequencyOption
 from app.internal.constant.sourceprovider import SourceProvider
 from app.internal.util.clock import IClock
 from app.protocol.constant.constant import WriteMode
+from app.protocol.run.run import Run
+from app.protocol.run.run_record import RunRecord
 from app.resource.accessory.coolant.coolant import Coolant
 from app.resource.accessory.jitter.jitter import Jitter
 from app.resource.accessory.paginate.paginate import Paginate
 from app.resource.accessory.retry.retry import Retry
 from app.resource.source._common._dataset import BaseDataset
+from app.resource.source.tushare.ratelimiter import RateLimiter
 from app.resource.source.tushare.session import TushareSession
 
 
@@ -51,6 +57,11 @@ class TushareDataset(BaseDataset):
             Fixed sleep between pages, default is 0 seconds
         retry (Retry):
             Retry policy of a single page request, default is 3 retries
+        rate_per_minute (int | None):
+            Calls a minute of the whole dataset, default is None, no limit. When set, every API call of a run
+            (every page, every thread) waits for its slot, and `coolant` and `jitter` are not used
+        max_workers (int):
+            Threads of `TushareDeltaDataset._fetch_each`, default is 1, serial
         session (TushareSession):
             Tushare session for API calls
         log_stream (LogStream):
@@ -58,6 +69,8 @@ class TushareDataset(BaseDataset):
 
     Methods:
     ----------
+        run(params: dict | None = None, run: Run | None = None) -> RunRecord:
+            Run the dataset, and log the params, the start and end time, the seconds and the outcome of it.
         call(method: str, params: dict) -> pl.DataFrame:
             Call a Tushare API method page by page with retry, and concatenate the pages.
         fetch(params: dict | None = None) -> pl.DataFrame:
@@ -90,10 +103,50 @@ class TushareDataset(BaseDataset):
         interval=30,
         backoff_rate=1.0,
     )
+    rate_per_minute: ClassVar[int | None] = None
+    max_workers: ClassVar[int] = 1
 
     # Enforced instance variables
     # [Inherited] log_stream: LogStream
     session: TushareSession
+    _limiter: RateLimiter | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _limiter_lock: threading.Lock = field(
+        default_factory=threading.Lock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+
+    def run(
+        self,
+        params: dict[str, Any] | None = None,
+        run: Run | None = None,
+    ) -> RunRecord:
+        _began: datetime = IClock.current(self.timezone)
+        _started: float = time.perf_counter()
+        self.log_stream.info(f"Tushare {self.name} run start at {_began.isoformat()} params={params}")
+        self.log_stream.info(f"Tushare {self.name} run params={params}")
+        try:
+            _record: RunRecord = super().run(params, run)
+        except Exception as e:
+            _seconds: float = time.perf_counter() - _started
+            self.log_stream.error(
+                f"Tushare {self.name} run FAILED params={params} start={_began.isoformat()} "
+                f"end={IClock.current(self.timezone).isoformat()} seconds={_seconds:.2f} {type(e).__name__}: {e}"
+            )
+            raise
+
+        _seconds = time.perf_counter() - _started
+        _end: datetime = IClock.current(self.timezone)
+        self.log_stream.info(f"Tushare {self.name} run OK")
+        self.log_stream.info(f"Tushare {self.name} start={_began.isoformat()} end={_end.isoformat()}")
+        self.log_stream.info(f"Tushare {self.name} files={_record.file_count} rows={_record.row_count}")
+        return _record
 
     def _check_session(self) -> bool:
         if not self.session:
@@ -110,9 +163,30 @@ class TushareDataset(BaseDataset):
     ) -> pl.DataFrame:
         for _attempt in retry.attempts():
             with _attempt:
+                _limiter: RateLimiter | None = self._get_limiter()
+                if _limiter:
+                    _limiter.acquire()
                 return pl.from_pandas(callable(**params))
         _msg: str = f"Tushare page fetch failed, params={params}"
         raise RuntimeError(_msg)
+
+    # One limiter per dataset instance, shared by every thread of its run
+    def _get_limiter(self) -> RateLimiter | None:
+        if not self.rate_per_minute:
+            return None
+        with self._limiter_lock:
+            if self._limiter is None:
+                self._limiter = RateLimiter(self.rate_per_minute)
+            return self._limiter
+
+    # The limiter replaces the fixed and random sleeps
+    def _pause(self) -> None:
+        if self.rate_per_minute:
+            return
+        if self.coolant:
+            self.coolant.run()
+        if self.jitter:
+            self.jitter.run()
 
     def call(
         self,
@@ -149,10 +223,7 @@ class TushareDataset(BaseDataset):
             # Last page must < size
             if _frame.height < _page.size:
                 break
-            if self.coolant:
-                self.coolant.run()
-            if self.jitter:
-                self.jitter.run()
+            self._pause()
 
         if _frames:
             return pl.concat(
@@ -359,6 +430,23 @@ class TushareDeltaDataset(TushareDataset):
         if len(calls) > 1:
             self.log_stream.info(f"Fetch {len(calls)} {label}")
 
+        if self.max_workers > 1 and len(calls) > 1:
+            _frames: list[pl.DataFrame] = self._fetch_parallel(calls, label)
+        else:
+            _frames = self._fetch_serial(calls, label)
+
+        if not _frames:
+            return pl.DataFrame()
+        return pl.concat(
+            _frames,
+            how="vertical_relaxed",
+        )
+
+    def _fetch_serial(
+        self,
+        calls: list[dict],
+        label: str,
+    ) -> list[pl.DataFrame]:
         _frames: list[pl.DataFrame] = []
         for _i, _params in enumerate(calls, start=1):
             _frame: pl.DataFrame = self._fetch_once(_params)
@@ -367,17 +455,31 @@ class TushareDeltaDataset(TushareDataset):
             if _i % 100 == 0:
                 self.log_stream.info(f"Fetched {_i}/{len(calls)} {label}")
             if _i < len(calls):
-                if self.coolant:
-                    self.coolant.run()
-                if self.jitter:
-                    self.jitter.run()
+                self._pause()
+        return _frames
 
-        if not _frames:
-            return pl.DataFrame()
-        return pl.concat(
-            _frames,
-            how="vertical_relaxed",
-        )
+    # The first failure cancels the calls not yet started and is raised once the running ones end
+    def _fetch_parallel(
+        self,
+        calls: list[dict],
+        label: str,
+    ) -> list[pl.DataFrame]:
+        # Connect once here, so the threads do not race to renew the session
+        self._check_session()
+
+        _results: list[pl.DataFrame | None] = [None] * len(calls)
+        with ThreadPoolExecutor(max_workers=min(self.max_workers, len(calls))) as _pool:
+            _futures = {_pool.submit(self._fetch_once, _params): _i for _i, _params in enumerate(calls)}
+            try:
+                for _n, _future in enumerate(as_completed(_futures), start=1):
+                    _results[_futures[_future]] = _future.result()
+                    if _n % 100 == 0:
+                        self.log_stream.info(f"Fetched {_n}/{len(calls)} {label}")
+            except BaseException:
+                for _future in _futures:
+                    _future.cancel()
+                raise
+        return [_f for _f in _results if _f is not None and not _f.is_empty()]
 
     def fetch(
         self,

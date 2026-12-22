@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import threading
+import time
 from datetime import datetime
 from typing import ClassVar
 from zoneinfo import ZoneInfo
@@ -12,6 +15,7 @@ from app.internal.util.clock import IClock
 from app.internal.util.timezone import ITimezone
 from app.resource.accessory.paginate.paginate import Paginate
 from app.resource.source.tushare.dataset import TushareDataset, TushareDeltaDataset
+from app.resource.source.tushare.ratelimiter import RateLimiter
 
 
 class DemoDataset(TushareDataset):
@@ -285,3 +289,111 @@ class TestDateParams:
     def test_delta_default_window_goes_through_the_same_path(self, delta, api):
         delta.fetch({"end_date": "2026-12-20"})
         assert api.calls[-1]["trade_date"] == "20261220"
+
+
+class _ParallelByCode(DemoDeltaDataset):
+    code_list: ClassVar[tuple[str, dict[str, str]] | None] = ("etf_basic", {"exchange": "SH"})
+    max_workers: ClassVar[int] = 3
+    paginate: ClassVar[Paginate] = Paginate(page_size=100, end_page=5)
+
+
+class TestParallelFetch:
+    def test_results_keep_the_order_of_the_codes_however_the_threads_end(self, session, log_stream, api, monkeypatch):
+        api.etfbasic = pd.DataFrame({"ts_code": ["A", "B", "C"]})
+        _gate = threading.Event()
+
+        def _once(self, params):
+            if params["ts_code"] == "A":
+                assert _gate.wait(5)
+            else:
+                _gate.set()
+            return pl.DataFrame({"code": [params["ts_code"]]})
+
+        monkeypatch.setattr(_ParallelByCode, "_fetch_once", _once)
+        _df = _ParallelByCode(session=session, log_stream=log_stream).fetch()
+        assert _df["code"].to_list() == ["A", "B", "C"]
+
+    def test_every_code_is_called_once(self, session, log_stream, api):
+        api.etfbasic = pd.DataFrame({"ts_code": [f"{_i}.SH" for _i in range(7)]})
+        api.rows = [(1, "a")]
+        _df = _ParallelByCode(session=session, log_stream=log_stream).fetch()
+        assert _df.height == 7
+        assert sorted(_c["ts_code"] for _c in api.calls[1:]) == sorted(f"{_i}.SH" for _i in range(7))
+
+    def test_a_failed_code_fails_the_fetch(self, session, log_stream, api):
+        api.etfbasic = pd.DataFrame({"ts_code": ["A", "B", "C", "D"]})
+        _dataset = _ParallelByCode(session=session, log_stream=log_stream)
+        api.fail_times = 0
+
+        def _boom(**params):
+            if params.get("ts_code") == "B":
+                raise ValueError("boom B")
+            return pd.DataFrame({"id": [1], "part": ["a"]})
+
+        api.demo = _boom
+        with pytest.raises(ValueError, match="boom B"):
+            _dataset.fetch()
+
+    def test_one_worker_stays_serial_in_order(self, session, log_stream, api):
+        api.etfbasic = pd.DataFrame({"ts_code": ["A", "B", "C"]})
+
+        class _Serial(_ParallelByCode):
+            max_workers: ClassVar[int] = 1
+
+        _Serial(session=session, log_stream=log_stream).fetch()
+        assert [_c["ts_code"] for _c in api.calls[1:]] == ["A", "B", "C"]
+
+
+class TestRateLimit:
+    def test_the_slots_are_spaced_by_the_rate(self, monkeypatch):
+        _slept: list[float] = []
+        monkeypatch.setattr(time, "monotonic", lambda: 100.0)
+        monkeypatch.setattr(time, "sleep", _slept.append)
+        _limiter = RateLimiter(per_minute=60)
+        for _ in range(3):
+            _limiter.acquire()
+        assert _slept == [1.0, 2.0]
+
+    def test_a_rate_below_one_is_rejected(self):
+        with pytest.raises(ValueError, match="per_minute"):
+            RateLimiter(per_minute=0)
+
+    def test_every_api_call_takes_a_slot_and_the_sleeps_are_off(self, session, log_stream, api, monkeypatch):
+        _slots: list[int] = []
+        monkeypatch.setattr(RateLimiter, "acquire", lambda self: _slots.append(1))
+
+        class _Limited(DemoDataset):
+            rate_per_minute: ClassVar[int | None] = 600
+
+        _slept: list[float] = []
+        monkeypatch.setattr(time, "sleep", _slept.append)
+        api.rows = [(i, "a") for i in range(5)]
+        _Limited(session=session, log_stream=log_stream).fetch()
+        assert len(_slots) == len(api.calls) == 3
+        assert _slept == []
+
+    def test_no_rate_no_limiter(self, dataset):
+        assert dataset._get_limiter() is None
+
+    def test_one_limiter_per_dataset_instance(self, session, log_stream):
+        class _Limited(DemoDataset):
+            rate_per_minute: ClassVar[int | None] = 600
+
+        _dataset = _Limited(session=session, log_stream=log_stream)
+        assert _dataset._get_limiter() is _dataset._get_limiter()
+
+    def test_the_basket_datasets_run_four_threads_at_400_a_minute(self):
+        from app.resource.source.tushare.datasets.delta_etf_shbasket import DeltaETFShbasket
+        from app.resource.source.tushare.datasets.delta_etf_szbasket import DeltaETFSzbasket
+
+        for _cls in (DeltaETFShbasket, DeltaETFSzbasket):
+            assert (_cls.max_workers, _cls.rate_per_minute) == (4, 400)
+
+
+class _Collect(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(level=logging.DEBUG)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(f"{record.levelname} {record.getMessage()}")

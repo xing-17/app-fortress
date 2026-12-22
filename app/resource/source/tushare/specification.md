@@ -34,7 +34,9 @@
 3. **日期参数名**由 `date_param` 声明，默认 `trade_date`；`fund_div` 用 `ann_date`，`shibor` 和 `shibor_lpr` 用 `date`。这些参数名已用真实 token 逐个验证。
 4. **`fields` 默认是 `origin` 的全部列**，否则 Tushare 会漏掉部分列。
 5. **按代码取数**（`code_list`）：沪市和深市申赎清单单日数据量接近或超过 10 万行，所以先用 `etf_basic` 列出该交易所的全部 ETF（含已退市），每个代码调用一次，窗口原样传给接口。这时窗口要保持很短，回补脚本是一天一个 run。
-6. **限流**：每个数据集有 `coolant`（两次调用之间固定休眠）和默认 `jitter`（0 到 0.2 秒随机），调用失败按 `retry` 重试 3 次，间隔 30 秒。技术因子接口每分钟只有 30 次，所以休眠 2 秒。一次 run 内按天循环才会休眠，两个 run 之间不休眠，回补要自己控制节奏。
+6. **限流**：每个数据集有 `coolant`（两次调用之间固定休眠）和默认 `jitter`（0 到 0.2 秒随机），调用失败按 `retry` 重试 3 次，间隔 30 秒。技术因子接口每分钟只有 30 次，所以休眠 2 秒。一次 run 内按天循环才会休眠，两个 run 之间不休眠，回补要自己控制节奏。声明了 `rate_per_minute` 的数据集（两个申赎清单）改用限速器：一次 run 内所有线程的每一次 API 调用（含分页和 `etf_basic`）共用一个限速器，不再用 `coolant` 和 `jitter`。
+7. **并发**：`max_workers` 默认 1（串行）。两个申赎清单设为 4 个线程，按 ETF 代码并发取数，限速 400 次/分钟（10000 积分以上是 500 次/分钟）。线程只在 `fetch` 内部，结果按代码顺序合并，`transform` 和写入仍是一次；任何一个代码最终失败，整个 run 失败，不写入。
+8. **运行日志**：基类 `run` 会记录调用参数、开始和结束时间（中国时间）、耗时、成功或失败（失败带异常）。
 7. **空结果**：`fetch` 没有任何数据时返回无列的空表，写入层对空表直接跳过，不报错。
 
 ## 4. 例外记录
@@ -76,8 +78,8 @@
 | `delta_etf_dayline` | `fund_daily` | `trade_date` | 按天 | 5000 × 100 | 0 | 11 | 2,191 | ETF 日线行情（开高低收、成交量、成交额）。接口要求 `ts_code` 或 `trade_date` 至少一个，窗口单独不行 |
 | `delta_etf_limit` | `etf_limit` | `trade_date` | 按天 | 3000 × 100 | 0 | 7 | 2,256 | ETF 每日涨跌停价。当天 08:40 左右发布，之前运行取不到今天 |
 | `delta_etf_sharesize` | `etf_share_size` | `trade_date` | 按天，**默认昨天加今天** | 5000 × 100 | 0 | 8 | 1,754 | ETF 份额和规模，次日 08:30 左右发布，见 4.0 和 4.1 |
-| `delta_etf_shbasket` | `etf_sh_cons` | `trade_date` | **按 ETF 代码**（沪市，`etf_basic`） | 3000 × 300 | 0.3 | 10 | 121,246 | 沪市 ETF 申赎清单（PCF）成分明细，盘前披露。单日超过 10 万行，必须按代码取，需要 8000 积分 |
-| `delta_etf_szbasket` | `etf_sz_cons` | `trade_date` | **按 ETF 代码**（深市，`etf_basic`） | 3000 × 300 | 0.3 | 11 | 84,242 | 深市 ETF 申赎清单（PCF）成分明细，现金替代列与沪市不同。单日已接近上限 |
+| `delta_etf_shbasket` | `etf_sh_cons` | `trade_date` | **按 ETF 代码**（沪市，`etf_basic`） | 3000 × 300 | 限速 400/分钟，4 线程 | 10 | 121,246 | 沪市 ETF 申赎清单（PCF）成分明细，盘前披露。单日超过 10 万行，必须按代码取，需要 8000 积分 |
+| `delta_etf_szbasket` | `etf_sz_cons` | `trade_date` | **按 ETF 代码**（深市，`etf_basic`） | 3000 × 300 | 限速 400/分钟，4 线程 | 11 | 84,242 | 深市 ETF 申赎清单（PCF）成分明细，现金替代列与沪市不同。单日已接近上限 |
 | `delta_etf_techfactor` | `fund_factor_pro` | `trade_date` | 按天 | 8000 × 100 | 2 | 90 | 2,191 | ETF 技术因子（专业版，未复权 `_bfq`），每分钟 30 次 |
 | `delta_fund_dividend` | `fund_div` | `ann_date` | 按天（按公告日），**默认昨天加今天** | 2000 × 100 | 0.3 | 16 | 54 | 公募基金（含 ETF）分红，`date` 是公告日，不是除息日，见 4.0 |
 | `delta_future_dayline` | `fut_daily` | `trade_date` | 按天 | 2000 × 100 | 0 | 16 | 1,099 | 期货日线，一次返回全部交易所全部合约 |
@@ -163,3 +165,4 @@
 | 2026-12-21 | `delta_index_global_main_dayline`、`delta_fx_dayline`、`delta_fund_dividend` 改为默认取昨天和今天，并加入盘前任务，见 4.0 |
 | 2026-12-21 | 新增第 7 节，记录各数据集的可得时间和调度 |
 | 2026-12-21 | `delta_etf_adjfactor` 盘前盘后各取一次（发布时间未验证） |
+| 2026-12-23 | 两个申赎清单改为 4 线程并发、限速 400 次/分钟；基类 `run` 记录参数、起止时间、耗时和结果 |

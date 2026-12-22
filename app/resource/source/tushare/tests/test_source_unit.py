@@ -408,7 +408,7 @@ class TestETFBasketTransform:
         _dataset = source.dataset("delta_etf_shbasket")
         _dataset.fetch({"trade_date": "20260615"})
         assert api.calls[0]["exchange"] == "SH"
-        assert [_c["ts_code"] for _c in api.calls[1:]] == ["510050.SH", "517030.SH"]
+        assert sorted(_c["ts_code"] for _c in api.calls[1:]) == ["510050.SH", "517030.SH"]
 
     def test_shbasket_with_a_code_is_a_single_call(self, source, api):
         _dataset = source.dataset("delta_etf_shbasket")
