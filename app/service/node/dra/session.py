@@ -5,6 +5,7 @@ import os
 import threading
 import time
 from collections.abc import Mapping
+from uuid import uuid4
 
 import duckdb
 
@@ -78,6 +79,8 @@ class DRASession:
         if not mounts:
             raise DRARejectedError("at least one mount is required")
 
+        self.session_id = uuid4().hex
+        self.created_at_monotonic = time.monotonic()
         self._limits = limits or DRALimits()
         self._lock = threading.RLock()
         self._closed = False

@@ -881,13 +881,26 @@ class NodeService(BaseService[NodeServiceSetting]):
             "caller": caller.name,
             "sql": sql[:500],  # Log only the first 500 characters of the SQL query
         }
+        _started = time.monotonic()
+        _stage = "acquire"
         try:
             with self._pool.lease(caller.name) as _session:
+                _meta["session_id"] = _session.session_id
+                _meta["session_age_s"] = round(time.monotonic() - _session.created_at_monotonic, 2)
+                _stage = "refresh"
                 self._refresh_session(_session)
+                _stage = "query"
                 _res: DRADataResult = _session.query(sql)
         except DRAError as e:
             _meta["error"] = type(e).__name__
-            self.log.warning(
+            _meta["stage"] = _stage
+            _meta["duration_ms"] = round((time.monotonic() - _started) * 1000, 2)
+            # Engine messages may contain URLs, credentials or data values.
+            if e.__cause__ is not None:
+                _meta["cause"] = type(e.__cause__).__name__
+            if _stage == "query":
+                _meta["mounts"] = len(_session.names)
+            self.log.info(
                 f"query failed: {caller.name}",
                 metadata=_meta,
             )
@@ -934,6 +947,7 @@ class NodeService(BaseService[NodeServiceSetting]):
             raise DRARefreshError(_msg) from None
 
     def _build_session(self) -> DRASession:
+        _started = time.monotonic()
         _limits: DRALimits = DRALimits.from_dict(self.setting.dra.export())
         _mounts: dict[str, DRAMount] = self._mounts()
         _session = DRASession(
@@ -945,6 +959,9 @@ class NodeService(BaseService[NodeServiceSetting]):
             metadata={
                 "limits": _limits.export(),
                 "mounts": len(_mounts),
+                "session_id": _session.session_id,
+                "build_ms": round((time.monotonic() - _started) * 1000, 2),
+                "datasets": sorted(_mounts),
             },
         )
         return _session

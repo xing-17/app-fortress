@@ -693,6 +693,22 @@ class TestQuery:
         with pytest.raises(Exception, match="beta"):
             service.query(_ALICE, "SELECT * FROM src.beta")
 
+    def test_catalog_failure_identifies_the_session_and_mounts(self, service, vault, log):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
+        service.query(_ALICE, _SQL)
+        _built = next(c.kwargs["metadata"] for c in log.info.call_args_list if c.args[0] == "DRA session built")
+        _ok = log.info.call_args.kwargs["metadata"]
+        assert _built["datasets"] == ["src.alpha"]
+        with pytest.raises(Exception, match="beta"):
+            service.query(_ALICE, "SELECT * FROM src.beta")
+        _failed = log.info.call_args.kwargs["metadata"]
+        assert _built["session_id"] == _ok["session_id"] == _failed["session_id"]
+        assert _failed["stage"] == "query"
+        assert _failed["cause"] == "CatalogException"
+        assert _failed["mounts"] == 1
+        assert _failed["duration_ms"] >= 0
+        assert _failed["session_age_s"] >= _ok["session_age_s"]
+
     def test_no_mountable_dataset_is_rejected(self, service):
         with pytest.raises(DRARejectedError, match="at least one mount"):
             service.query(_ALICE, "SELECT 1")
@@ -701,7 +717,7 @@ class TestQuery:
         _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         with pytest.raises(DRARejectedError):
             service.query(_ALICE, "DROP TABLE x")
-        assert log.warning.call_args.kwargs["metadata"]["caller"] == "alice"
+        assert log.info.call_args.kwargs["metadata"]["caller"] == "alice"
 
     def test_success_is_logged_with_the_caller(self, service, vault, log):
         _write(vault, "alpha", pl.DataFrame({"a": [1]}))
@@ -734,6 +750,8 @@ class TestQueryRefresh:
     @staticmethod
     def _fake_session(refreshed_at: float = 0.0) -> MagicMock:
         _session = MagicMock(
+            session_id="test",
+            created_at_monotonic=time.monotonic(),
             names=["src.alpha"],
             has_secrets=True,
             refreshed_at=refreshed_at,
@@ -821,7 +839,8 @@ class TestQueryRefresh:
         finally:
             _service.stop()
         _session.query.assert_not_called()
-        assert log.warning.call_args.kwargs["metadata"]["error"] == "DRARefreshError"
+        _failed = next(c for c in log.info.call_args_list if c.args[0] == "query failed: alice")
+        assert _failed.kwargs["metadata"]["error"] == "DRARefreshError"
 
     def test_provider_failure_becomes_a_refresh_error_without_its_message(self, log, vault, monkeypatch):
         _session = self._fake_session(refreshed_at=0.0)
@@ -876,7 +895,7 @@ class TestSessionPool:
         with _service._pool.lease("alice"):
             with pytest.raises(DRABusyError):
                 _service.query(_BOB, _SQL)
-        assert log.warning.call_args.kwargs["metadata"]["error"] == "DRABusyError"
+        assert log.info.call_args.kwargs["metadata"]["error"] == "DRABusyError"
 
     def test_health_counts_busy_sessions(self, pooled):
         _service = pooled()
