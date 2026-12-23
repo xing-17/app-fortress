@@ -4,30 +4,59 @@ _INSTRUCTIONS = """\
 Read-only access to the data assets of one or more Fortress nodes.
 
 Datasets are named "<source>.<dataset>" and are tables in SQL under that exact name.
-Typical flow: list_datasets -> get_schema -> query. Use get_quality to check completeness before
-trusting a dataset. Use list_runs to see whether the last runs of a dataset succeeded or failed,
-and get_dataset_run to read one of them by id, with the events it recorded.
-Use list_nodes to see which nodes exist and which of them are reachable.
+Typical flow: list_sources -> list_datasets (or search_datasets) -> get_schema -> query. Use get_quality to
+check completeness before trusting a dataset. Use list_runs to see whether the last runs of a dataset
+succeeded or failed, and get_dataset_run to read one of them by id, with the events it recorded.
+Use list_nodes to see which nodes exist, where they run and which of them are reachable.
 Use list_logs to read the latest log events of a source when a dataset misbehaves.
 Use list_machine_snapshots to see how loaded the machine of a node was (cpu, memory, disk, network).
 A query runs on ONE node and can not join datasets of different nodes: pass `node` to `query`
 when several nodes are served.
+
+There are many datasets: never try to read them all. Browse by source (list_sources, then list_datasets of
+one source) or find them by keyword or wildcard (search_datasets).
+`query` is only a peek at what the data looks like (a few rows, a small aggregate). It is NOT a tool
+for bulk extraction or large scans: always filter and LIMIT, never SELECT a whole dataset.
 """
 
 _LIST_NODES_DOC = """\
-List every node this host serves, with whether it is reachable and the sources it holds.
+List every node this host serves, with its description, whether it is reachable and the sources it holds.
 
+The `description` tells where the node runs, which storage it reads and how reliable its connection
+is: a node on an unstable link may answer slowly or drop out, retry later before concluding data is missing.
 A node with `"reachable": false` is down or too slow and carries an `error`; its data is
 missing from the other tools until it is back.
 """
 
-_LIST_DATASETS_DOC = """\
-List the datasets of all nodes, with description, update frequency and partition keys.
+_LIST_SOURCES_DOC = """\
+List the data sources of all nodes, with description, provider, country and number of datasets.
 
-Every dataset carries the `node` that holds it. Dataset names look like "<source>.<dataset>" and
-can be used as is in `query` and `get_schema`. `nodes` tells, for each node, whether it answered:
-the datasets of a node with `"reachable": false` are missing from the list.
-Pass `source` to list only one source, `node` to ask only one node.
+This is the first step of browsing and stays short even when there are many datasets. Pick a source and
+pass it to `list_datasets`. Every source carries the `node` that holds it. `nodes` tells, for each
+node, whether it answered: the sources of a node with `"reachable": false` are missing from the list.
+Pass `node` to ask only one node.
+"""
+
+_LIST_DATASETS_DOC = """\
+List the datasets of ONE source, with description, update frequency and partition keys.
+
+`source` is required, get it from `list_sources`. Every dataset carries the `node` that holds it.
+Dataset names look like "<source>.<dataset>" and can be used as is in `query` and `get_schema`.
+`nodes` tells, for each node, whether it answered: the datasets of a node with `"reachable": false`
+are missing from the list. Pass `node` to ask only one node. To look for a dataset without knowing its
+source, use `search_datasets`.
+"""
+
+_SEARCH_DATASETS_DOC = """\
+Search the datasets of all nodes by keyword or wildcard.
+
+`pattern` is either plain keywords or a wildcard. Keywords (separated by spaces, case-insensitive) must
+ALL appear in the dataset name or description, e.g. "trade calendar". A pattern with `*`, `?` or `[...]`
+is a wildcard on the dataset name, matched against "<source>.<dataset>" or the bare dataset name,
+e.g. "tushare.daily*" or "*_basic". Pass `source` to search only one source, `node` to ask only one node.
+At most `limit` datasets are returned (default 30, at most 100): `total` is the number that matched and
+`truncated` is true when some are left out, narrow the pattern then.
+Every dataset carries the `node` that holds it, `nodes` tells whether each node answered.
 """
 
 _GET_SCHEMA_DOC = """\
@@ -79,7 +108,12 @@ without recording its end.
 """
 
 _QUERY_DOC = """\
-Run ONE read-only SQL SELECT (DuckDB dialect) over the datasets of one node and return the rows.
+Peek at the data: run ONE small read-only SQL SELECT (DuckDB dialect) over the datasets of one node.
+
+This is only a way to see what a dataset looks like (a few sample rows, a count, a small aggregate).
+It is NOT for large queries or bulk extraction: always filter on the partition keys, add LIMIT (a few
+rows are enough), and aggregate in SQL instead of pulling rows. Never SELECT a whole dataset or scan
+many partitions. A big query is slow, gets `truncated` or is interrupted.
 
 Use dataset names as "<source>.<dataset>", e.g. SELECT count(*) FROM tushare.full_tradedates.
 The query runs on a single node and sees only that node's datasets: when several nodes are served

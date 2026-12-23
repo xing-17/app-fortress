@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnRmbLoanThs(AkshareDataset):
-    """新增人民币贷款，按采集日保存上游返回的完整历史快照。"""
+    """
+    China new RMB loans (THS), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_rmb_loan_ths"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_rmb_loan_ths"
+
+    """
 
     name: ClassVar[str] = "macro_cn_rmb_loan_ths"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

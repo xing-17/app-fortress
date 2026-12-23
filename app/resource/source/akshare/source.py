@@ -18,6 +18,43 @@ from app.setting._source import AkshareSourceSetting
 
 @dataclass(kw_only=True)
 class AkshareSource(BaseSource):
+    """
+    AKShare data source for CN macro snapshots.
+
+    Args:
+    ----------
+        provider (SourceProvider):
+            Source provider, fixed to SourceProvider.AKSHARE
+        type (SourceProviderType):
+            Source provider type, fixed to SourceProviderType.ORG
+        board (SourceBoard):
+            Source board, fixed to SourceBoard.MACRO
+        country (GeoCountry):
+            Source country, fixed to GeoCountry.CN
+        fetch_type (SourceFetchType):
+            Source fetch type, fixed to SourceFetchType.AUTOMATIC
+        name (str):
+            Source name, e.g. "prod_akshare"
+        description (str):
+            Source description, default is "AKShare China macroeconomic snapshots."
+        max_threads (int):
+            Max threads running the datasets
+        provision_path (Path | str | None):
+            Provision path of the source
+        log_stream (LogStream | None):
+            Source log stream, a stream named after the source is used when omitted
+        storage (Storage | None):
+            Where the vault of the source is, handed to its datasets, default is None
+        owner (str | None):
+            Who runs the datasets, the node name, default is the source name
+
+    Methods:
+    ----------
+        from_setting(setting: AkshareSourceSetting) -> AkshareSource:
+            Build the source from its setting.
+
+    """
+
     provider: ClassVar[SourceProvider] = SourceProvider.AKSHARE
     type: ClassVar[SourceProviderType] = SourceProviderType.ORG
     board: ClassVar[SourceBoard] = SourceBoard.MACRO

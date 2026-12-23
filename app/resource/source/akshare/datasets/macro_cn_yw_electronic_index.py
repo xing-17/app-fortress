@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnYwElectronicIndex(AkshareDataset):
-    """义乌小商品指数-电子元器件，按采集日保存上游返回的完整历史快照。"""
+    """
+    Yiwu small commodity index, electronic components, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_yw_electronic_index"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_yw_electronic_index"
+
+    """
 
     name: ClassVar[str] = "macro_cn_yw_electronic_index"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

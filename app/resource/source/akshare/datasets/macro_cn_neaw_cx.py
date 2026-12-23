@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnNeawCx(AkshareDataset):
-    """新经济行业入职平均工资水平，按采集日保存上游返回的完整历史快照。"""
+    """
+    Caixin new economy industries average entry wage, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_neaw_cx"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_neaw_cx"
+
+    """
 
     name: ClassVar[str] = "macro_cn_neaw_cx"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

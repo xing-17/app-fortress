@@ -145,7 +145,12 @@ class McpHostService(BaseService[McpHostServiceSetting]):
             _errors: list[Exception] = [e for e in _failures if e is not None]
             if len(_errors) == len(_clients):
                 raise _errors[0]
-            self._server = build_server(_clients, self.log, fanout_timeout_seconds=self.setting.fanout_timeout_seconds)
+            self._server = build_server(
+                _clients,
+                self.log,
+                fanout_timeout_seconds=self.setting.fanout_timeout_seconds,
+                descriptions={n.name: n.description for n in self._nodes},
+            )
         except BaseException:
             self._fleet.close()
             raise

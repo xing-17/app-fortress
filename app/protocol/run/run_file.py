@@ -24,6 +24,10 @@ class RunFile(IProtocolDomain):
             Number of rows in the file.
         bytes (int):
             Size of the file.
+        sources (tuple[str, ...]):
+            Only a compact file has them: the origin files it was made of, as the path under the origin
+            partitions folder. Default is (), which a compact snapshot reads as "unknown". A row keeps them in
+            one string, one per line, because a metadata row holds scalars only.
 
     Methods:
     ----------
@@ -43,6 +47,7 @@ class RunFile(IProtocolDomain):
     partition: str = ""
     rows: int
     bytes: int
+    sources: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         Run(run_id=self.run_id)
@@ -50,13 +55,16 @@ class RunFile(IProtocolDomain):
             raise ValueError("RunFile: rows and bytes cannot be negative")
 
     def to_row(self) -> dict[str, Any]:
-        return {
+        _row: dict[str, Any] = {
             "run_id": self.run_id,
             "location": self.location,
             "partition": self.partition,
             "rows": self.rows,
             "bytes": self.bytes,
         }
+        if self.sources:
+            _row["sources"] = "\n".join(self.sources)
+        return _row
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> RunFile:
@@ -66,4 +74,5 @@ class RunFile(IProtocolDomain):
             partition=row["partition"] or "",
             rows=row["rows"],
             bytes=row["bytes"],
+            sources=tuple(row["sources"].split("\n")) if row.get("sources") else (),
         )

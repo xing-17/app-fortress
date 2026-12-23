@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnCustomsTrade(AkshareDataset):
-    """海关进出口增减情况，按采集日保存上游返回的完整历史快照。"""
+    """
+    China customs import and export changes, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_customs_trade"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_customs_trade"
+
+    """
 
     name: ClassVar[str] = "macro_cn_customs_trade"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

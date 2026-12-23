@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnShippingBci(AkshareDataset):
-    """海岬型运费指数，按采集日保存上游返回的完整历史快照。"""
+    """
+    Baltic Capesize Index (BCI), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_shipping_bci"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_shipping_bci"
+
+    """
 
     name: ClassVar[str] = "macro_cn_shipping_bci"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnFxGoldEm(AkshareDataset):
-    """黄金与外汇储备（东方财富），按采集日保存上游返回的完整历史快照。"""
+    """
+    China gold and foreign exchange reserves (Eastmoney), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_fx_gold_em"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_fx_gold_em"
+
+    """
 
     name: ClassVar[str] = "macro_cn_fx_gold_em"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

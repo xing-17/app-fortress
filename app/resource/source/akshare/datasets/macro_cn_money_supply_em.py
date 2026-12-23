@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnMoneySupplyEm(AkshareDataset):
-    """货币供应量（东方财富），按采集日保存上游返回的完整历史快照。"""
+    """
+    China money supply (Eastmoney), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_money_supply_em"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_money_supply_em"
+
+    """
 
     name: ClassVar[str] = "macro_cn_money_supply_em"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

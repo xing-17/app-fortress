@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnSocialFinancing(AkshareDataset):
-    """社会融资规模增量及构成，按采集日保存上游返回的完整历史快照。"""
+    """
+    China aggregate financing increment and composition, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_social_financing"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_social_financing"
+
+    """
 
     name: ClassVar[str] = "macro_cn_social_financing"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnFxLoan(AkshareDataset):
-    """外汇贷款，按采集日保存上游返回的完整历史快照。"""
+    """
+    China foreign currency loans, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_fx_loan"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_fx_loan"
+
+    """
 
     name: ClassVar[str] = "macro_cn_fx_loan"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

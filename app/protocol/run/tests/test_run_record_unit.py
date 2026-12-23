@@ -107,3 +107,13 @@ class TestRunFile:
     def test_counts_cannot_be_negative(self):
         with pytest.raises(ValueError):
             RunFile(run_id=RUN, location="a", rows=-1, bytes=1)
+
+    def test_sources_are_stored_only_when_there_are_some(self):
+        assert "sources" not in RunFile(run_id=RUN, location="a", rows=1, bytes=1).to_row()
+        file = RunFile(run_id=RUN, location="a", rows=1, bytes=1, sources=("x=1/r.parquet", "x=2/r.parquet"))
+        assert file.to_row()["sources"] == "x=1/r.parquet\nx=2/r.parquet"
+        assert RunFile.from_row(file.to_row()) == file
+
+    def test_a_row_without_sources_has_none(self):
+        row = {"run_id": RUN, "location": "a", "partition": "", "rows": 1, "bytes": 1}
+        assert RunFile.from_row(row).sources == ()

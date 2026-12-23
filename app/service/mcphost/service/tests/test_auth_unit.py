@@ -216,7 +216,7 @@ class TestCaller:
 
     def test_the_user_is_in_the_call_trace(self, web, user_auth, log):
         _session = _open_session(web, _bearer(user_auth, "phone"))
-        _call(web, _session, "list_datasets", {})
+        _call(web, _session, "list_datasets", {"source": "src"})
         _meta = log.info.call_args.kwargs["metadata"]
         assert _meta["caller"] == "phone"
 

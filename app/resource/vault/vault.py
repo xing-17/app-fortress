@@ -55,8 +55,8 @@ class Vault(IAbstractDomain):
             A dataset of a source of the vault.
         run_dataset(source: str, dataset: str, params: dict[str, Any] | None = None, run: Run | None = None) -> RunRecord:
             Run a dataset once and return the finished record, pass an earlier `run` to redrive it.
-        compact_dataset(source: str, dataset: str) -> list[RunFile]:
-            Rebuild the compact tier of a dataset from its origin and return the compact files.
+        compact_dataset(source: str, dataset: str, full: bool = False) -> list[RunFile]:
+            Compact what changed in the origin of a dataset and return the compact files, `full` packs everything again.
         export() -> dict[str, Any]:
             Name, filesystem and source names, the storage is not exported.
 
@@ -161,8 +161,9 @@ class Vault(IAbstractDomain):
         self,
         source: str,
         dataset: str,
+        full: bool = False,
     ) -> list[RunFile]:
-        return self.dataset(source, dataset).compact()
+        return self.dataset(source, dataset).compact(full=full)
 
     def export(self) -> dict[str, Any]:
         return {

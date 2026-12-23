@@ -50,8 +50,8 @@ def build_manifest(
     Columns:
     ----------
         vault, source, dataset, root, write_mode, partitions ("year,month"), frequency, tiers ("origin", or
-        "origin,compact" once a compact snapshot exists), compact_run_id (the run whose files are the compact
-        tier, "" without one, the files are `compact/partitions/<compact_run_id>-*.parquet`),
+        "origin,compact" once a compact snapshot exists), compact_run_id (the newest run that wrote a file of
+        the compact tier, "" without one, the files are `compact/partitions/<run_id>-*.parquet`),
         definition_run_id and definition_hash8 of the newest definition, last_run_id, last_success_at,
         last_success_rows and last_success_files of the newest run that succeeded, error, generated_at.
     """
@@ -112,7 +112,7 @@ def _dataset_state(
     _snapshot: list[RunFile] = dataset.asset_read(Tier.COMPACT).read_snapshot()
     if _snapshot:
         _state["tiers"] = "origin,compact"
-        _state["compact_run_id"] = _snapshot[0].run_id
+        _state["compact_run_id"] = max(_f.run_id for _f in _snapshot)
 
     _versions: list[tuple[str, str]] = AssetDefinitionHistory(vault.storage, _layout).versions()
     if _versions:

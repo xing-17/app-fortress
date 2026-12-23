@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnSocietyElectricity(AkshareDataset):
-    """全社会用电分类情况表，按采集日保存上游返回的完整历史快照。"""
+    """
+    China electricity consumption by category, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_society_electricity"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_society_electricity"
+
+    """
 
     name: ClassVar[str] = "macro_cn_society_electricity"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

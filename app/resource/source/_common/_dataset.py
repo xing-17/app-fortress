@@ -85,9 +85,10 @@ class BaseDataset(
         asset_write() -> AssetWrite:
             Writer of the origin tier of the dataset.
         asset_compact() -> AssetCompact:
-            Compactor that rebuilds the compact tier from the origin tier.
-        compact(grace: timedelta = timedelta(hours=1)) -> list[RunFile]:
-            Rebuild the compact tier and return its files, it only reads origin and can be repeated any time.
+            Compactor that packs the origin tier into the compact tier.
+        compact(grace: timedelta = timedelta(hours=1), full: bool = False) -> list[RunFile]:
+            Compact what changed in origin and return the files of the compact tier, `full` packs everything again.
+            It only reads origin and can be repeated any time.
         get_column_annotation(name: str) -> ColumnAnnotation:
             Description and unit of a column, empty when the dataset does not declare it.
         list_column_annotations() -> list[ColumnAnnotation]:
@@ -191,10 +192,11 @@ class BaseDataset(
     def compact(
         self,
         grace: timedelta = timedelta(hours=1),
+        full: bool = False,
     ) -> list[RunFile]:
         _started: float = time.perf_counter()
         try:
-            _files: list[RunFile] = self.asset_compact().compact(grace=grace)
+            _files: list[RunFile] = self.asset_compact().compact(grace=grace, full=full)
         except Exception as e:
             self.log_stream.error(f"Dataset {self.name} compact failed: {e}")
             raise

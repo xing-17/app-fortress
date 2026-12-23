@@ -124,9 +124,9 @@ class TestDRASetting:
     def test_defaults(self):
         _s = NodeServiceSetting().dra
         assert (_s.timeout_seconds, _s.max_rows, _s.max_result_mb, _s.memory_limit_mb, _s.threads) == (
-            60,
+            120,
             10_000,
-            128,
+            64,
             1024,
             4,
         )

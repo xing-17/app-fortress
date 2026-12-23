@@ -27,20 +27,27 @@ class AssetCompact:
 
     Many small origin files become a few big ones with the same rows. Nothing is deduplicated, no write mode is
     looked at and the origin tier is only read, never changed, so a compact run can be repeated or abandoned
-    at any point without losing data.
+    at any point without losing data. The compact tier is not meant to be the latest, it holds what origin had
+    when its files were made.
 
-    The origin files are ordered by (partition values, run id) and cut into groups whenever the running size
-    reaches the target, so the groups cover consecutive ranges of the partition keys. Each group becomes one file
-    `compact/partitions/<run_id>-<seq>.parquet` with a health beside it. The partition columns are written as
-    real string columns in front, and the `_frts_` columns stay, so a row reads the same as it does from origin.
-    One origin file holds one partition of one run, so the concatenation of the files is already ordered by
-    (partition keys, `_frts_run_datetime`, `_frts_run_id`) and nothing is sorted. Memory holds one group.
+    A run only packs what changed. Every compact file of the snapshot lists the origin files it was made of
+    (`sources`), so a run finds the origin files that are new and the ones that are gone (an overwrite deleted
+    them). A compact file that lost a source, and a file whose sources add up to less than the target (the
+    unfinished last group of an earlier run), are made again with the new origin files from the sources that are
+    left. Every other file is kept as it is, neither read nor written. A snapshot without `sources`, or `full`,
+    packs every origin file.
+
+    The origin files to pack are ordered by location (partition values, then run id) and cut into groups whenever
+    the running size reaches the target. Each group becomes one file `compact/partitions/<run_id>-<seq>.parquet`
+    with a health beside it. The partition columns are written as real string columns in front, and the `_frts_`
+    columns stay, so a row reads the same as it does from origin. Memory holds one group.
 
     The files only count once the run puts `compact/snapshot.json`, the list of its files: that single atomic
-    put is the commit and the switch from the previous compact run. A reader goes through the snapshot and never
-    lists the folder, because files of an unfinished run sit there too. A run that finds a snapshot of a
-    newer run drops its own files instead of replacing it. The files of older runs are deleted only after
-    `grace`, so a reader of the previous snapshot is not cut off and a run in progress is not raced.
+    put is the commit and the switch from the previous snapshot. A reader goes through the snapshot and never
+    lists the folder, because files of an unfinished run sit there too. A run that finds the snapshot changed
+    since it started, or the snapshot of a newer run, drops its own files instead of replacing it. After the
+    commit the files the snapshot replaced are deleted at once, and the leftovers of other runs only after `grace`,
+    so a run in progress is not raced.
 
     Args:
     ----------
@@ -53,9 +60,10 @@ class AssetCompact:
 
     Methods:
     ----------
-        compact(run: Run | None = None, grace: timedelta = timedelta(hours=1)) -> list[RunFile]:
-            Write the compact files and their snapshot and return the files of the snapshot. An origin without
-            data writes nothing, and a run that was superseded returns an empty list.
+        compact(run: Run | None = None, grace: timedelta = timedelta(hours=1), full: bool = False) -> list[RunFile]:
+            Write the compact files and the snapshot and return the files of the snapshot, the previous ones when
+            nothing changed. An origin without data writes nothing, and a run that was superseded returns an
+            empty list. `full` packs every origin file again.
 
     Raises:
     ----------
@@ -93,18 +101,26 @@ class AssetCompact:
             storage=storage,
             layout=self._compact_layout,
         )
+        self._prefix: str = f"{layout.kind_path(Kind.PARTITIONS)}/"
 
     def compact(
         self,
         run: Run | None = None,
         grace: timedelta = timedelta(hours=1),
+        full: bool = False,
     ) -> list[RunFile]:
         _run: Run = run or Run.new()
-        _plan: list[ObjectInfo] = self._plan()
-        _groups: list[list[ObjectInfo]] = self._group(_plan)
-        if not _groups:
+        _previous: list[RunFile] = self._compacted.read_snapshot()
+        _origin: dict[str, ObjectInfo] = self._list_origin()
+        if not _origin:
             return []
 
+        _plan: tuple[list[RunFile], list[str]] | None = self._plan(_previous, _origin, full)
+        if _plan is None:
+            return _previous
+        _kept, _pool = _plan
+
+        _groups: list[list[ObjectInfo]] = self._group([_origin[_s] for _s in self._ordered(_pool)])
         _files: list[RunFile] = []
         try:
             for _seq, _group in enumerate(_groups):
@@ -118,32 +134,73 @@ class AssetCompact:
             self._discard(_run)
             raise
 
-        if self._superseded(_run):
+        if self._superseded(_run, _previous):
             self._discard(_run)
             return []
 
         # The commit, a reader sees the whole new snapshot or the previous one
+        _snapshot: list[RunFile] = _kept + _files
         self.storage.put(
             location=self._compact_layout.snapshot_location(),
-            data=dump_rows([_f.to_row() for _f in _files]),
+            data=dump_rows([_f.to_row() for _f in _snapshot]),
         )
-        self._remove_stale(_run, grace)
-        return _files
+        self._remove_stale(_run, grace, _previous, _snapshot)
+        return _snapshot
 
-    # The origin data files in the order they are compacted
-    def _plan(self) -> list[ObjectInfo]:
-        _found: list[tuple[tuple[tuple[str, ...], str], ObjectInfo]] = []
-        _path: str = self.layout.kind_path(Kind.PARTITIONS)
-        for _o in self.storage.list_objects(_path):
+    # The origin data files by their path under the partitions folder, the form `sources` keeps
+    def _list_origin(self) -> dict[str, ObjectInfo]:
+        _found: dict[str, ObjectInfo] = {}
+        for _o in self.storage.list_objects(self._prefix):
             if not _o.location.endswith(".parquet"):
                 continue
             try:
-                _parsed = AssetLayoutParse.parse(_o.location)
+                AssetLayoutParse.parse(_o.location)
             except ValueError:
                 continue
-            _found.append(((tuple(_parsed.partitions.values()), _parsed.run_id), _o))
-        _found.sort(key=lambda _item: _item[0])
-        return [_o for _, _o in _found]
+            _found[_o.location[len(self._prefix) :]] = _o
+        return _found
+
+    # What stays and what is packed (sources), None when nothing would change
+    def _plan(
+        self,
+        previous: list[RunFile],
+        origin: dict[str, ObjectInfo],
+        full: bool,
+    ) -> tuple[list[RunFile], list[str]] | None:
+        if full or any(not _f.sources for _f in previous):
+            return [], list(origin)
+
+        _covered: set[str] = set()
+        _kept: list[RunFile] = []
+        _redo: list[str] = []
+        _lost: bool = False
+        _unsealed: int = 0
+        for _f in previous:
+            _covered.update(_f.sources)
+            _left: list[str] = [_s for _s in _f.sources if _s in origin]
+            _gone: bool = len(_left) < len(_f.sources)
+            if not _gone and sum(origin[_s].bytes for _s in _left) >= self.target_bytes:
+                _kept.append(_f)
+                continue
+            _redo.extend(_left)
+            _lost = _lost or _gone
+            _unsealed += 0 if _gone else 1
+
+        _new: list[str] = [_s for _s in origin if _s not in _covered]
+        if not _new and not _lost and _unsealed < 2:
+            return None
+        return _kept, _redo + _new
+
+    # The order the files are packed: partition values, then run id
+    def _ordered(
+        self,
+        sources: list[str],
+    ) -> list[str]:
+        def _key(_source: str) -> tuple[tuple[str, ...], str]:
+            _parsed = AssetLayoutParse.parse(self._prefix + _source)
+            return tuple(_parsed.partitions.values()), _parsed.run_id
+
+        return sorted(sources, key=_key)
 
     # A group is closed as soon as it reaches the target, the last one holds what is left
     def _group(
@@ -220,16 +277,20 @@ class AssetCompact:
             location=_location,
             rows=_df.height,
             bytes=len(_data),
+            sources=tuple(_l[len(self._prefix) :] for _l in locations),
         )
 
-    # A newer run already switched
-    # replacing its snapshot would only make the compact tier older
+    # The snapshot is not the one this run started from, or a newer run already switched,
+    # replacing it would drop files of the other run or make the compact tier older
     def _superseded(
         self,
         run: Run,
+        started: list[RunFile],
     ) -> bool:
         _snapshot: list[RunFile] = self._compacted.read_snapshot()
-        return bool(_snapshot) and _snapshot[0].run_id > run.run_id
+        if {_f.location for _f in _snapshot} != {_f.location for _f in started}:
+            return True
+        return bool(_snapshot) and max(_f.run_id for _f in _snapshot) > run.run_id
 
     # Only the files of this very run
     def _discard(
@@ -245,17 +306,33 @@ class AssetCompact:
                 if _parsed.run_id == run.run_id:
                     self.storage.delete(_o.location)
 
-    # Files of older runs,
-    # once they are older than the grace period,
+    # The files the new snapshot replaced go at once,
+    # the leftovers of older runs once they are older than the grace period,
     # data before health
     def _remove_stale(
         self,
         run: Run,
         grace: timedelta,
+        previous: list[RunFile],
+        snapshot: list[RunFile],
     ) -> None:
+        _health = self._compact_layout.health_location
+        _live: set[str] = set()
+        for _f in snapshot:
+            _live.update((_f.location, _health(_f.location)))
+        _replaced: set[str] = set()
+        for _f in previous:
+            _replaced.update((_f.location, _health(_f.location)))
+        _replaced -= _live
+
         _cutoff: datetime = datetime.now(timezone.utc) - grace
         for _kind in (Kind.PARTITIONS, Kind.HEALTH):
             for _o in self.storage.list_objects(self._compact_layout.kind_path(_kind)):
+                if _o.location in _live:
+                    continue
+                if _o.location in _replaced:
+                    self.storage.delete(_o.location)
+                    continue
                 try:
                     _parsed = AssetLayoutParse.parse(_o.location)
                 except ValueError:

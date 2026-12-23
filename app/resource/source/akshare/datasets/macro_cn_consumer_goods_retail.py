@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnConsumerGoodsRetail(AkshareDataset):
-    """社会消费品零售总额，按采集日保存上游返回的完整历史快照。"""
+    """
+    China total retail sales of consumer goods, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_consumer_goods_retail"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_consumer_goods_retail"
+
+    """
 
     name: ClassVar[str] = "macro_cn_consumer_goods_retail"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

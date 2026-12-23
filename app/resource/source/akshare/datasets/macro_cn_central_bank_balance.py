@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnCentralBankBalance(AkshareDataset):
-    """央行货币当局资产负债，按采集日保存上游返回的完整历史快照。"""
+    """
+    PBOC monetary authority balance sheet, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_central_bank_balance"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_central_bank_balance"
+
+    """
 
     name: ClassVar[str] = "macro_cn_central_bank_balance"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

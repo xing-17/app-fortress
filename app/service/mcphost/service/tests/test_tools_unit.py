@@ -102,7 +102,9 @@ class TestToolList:
     def test_exposes_the_tools(self, server):
         assert {t.name for t in tools_of(server)} == {
             "list_nodes",
+            "list_sources",
             "list_datasets",
+            "search_datasets",
             "get_schema",
             "get_quality",
             "list_runs",
@@ -121,6 +123,8 @@ class TestToolList:
         assert "NOT saved" in _query.description
         assert "truncated" in _query.description
         assert "VARCHAR" in _query.description
+        assert "NOT for large queries" in _query.description
+        assert "LIMIT" in _query.description
 
     def test_name_and_instructions(self, fake, log):
         _server = build_server({"centre": fake}, log, name="snt")
@@ -187,7 +191,13 @@ class TestListMachineSnapshots:
 class TestListNodes:
     def test_lists_the_node_with_its_sources(self, server, fake):
         fake.sources = [{"name": "src"}, {"name": "other"}]
-        assert data(call(server, "list_nodes")) == [{"name": "centre", "reachable": True, "sources": ["src", "other"]}]
+        assert data(call(server, "list_nodes")) == [
+            {"name": "centre", "description": "", "reachable": True, "sources": ["src", "other"]}
+        ]
+
+    def test_shows_the_description_of_the_node(self, fake, log):
+        _server = build_server({"centre": fake}, log, descriptions={"centre": "Shanghai, OSS"})
+        assert data(call(_server, "list_nodes"))[0]["description"] == "Shanghai, OSS"
 
     def test_a_node_that_is_down_is_marked_not_reachable(self, server, fake):
         fake.raises = NodeUnavailableError("node http://secret-host:8800 is unreachable")
@@ -221,9 +231,88 @@ class TestListLogs:
         assert "Source 'nope' not found" in text(_res)
 
 
+class TestListSources:
+    def test_lists_the_sources_of_the_node(self, server, fake):
+        fake.sources = [{"name": "src", "description": "d", "provider": "p", "country": "AU", "datasets": ["a", "b"]}]
+        assert data(call(server, "list_sources")) == {
+            "sources": [
+                {
+                    "node": "centre",
+                    "source": "src",
+                    "description": "d",
+                    "provider": "p",
+                    "country": "AU",
+                    "dataset_count": 2,
+                }
+            ],
+            "nodes": [{"name": "centre", "reachable": True}],
+        }
+
+    def test_a_node_that_is_down_is_marked_not_reachable(self, server, fake):
+        fake.raises = NodeUnavailableError("node http://secret-host:8800 is unreachable")
+        _res = call(server, "list_sources")
+        assert not _res.is_error
+        _body = data(_res)
+        assert _body["sources"] == []
+        assert _body["nodes"][0]["reachable"] is False
+        assert "secret-host" not in text(_res)
+
+
+class TestSearchDatasets:
+    @pytest.fixture
+    def many(self, fake):
+        fake.datasets = [
+            _info("tushare", "daily"),
+            _info("tushare", "daily_basic"),
+            {**_info("nswvg", "psi"), "description": "Property Sales Information"},
+        ]
+        return fake
+
+    def _names(self, server, args):
+        return [d["dataset"] for d in data(call(server, "search_datasets", args))["datasets"]]
+
+    def test_wildcard_matches_the_full_name(self, server, many):
+        assert self._names(server, {"pattern": "tushare.daily*"}) == ["tushare.daily", "tushare.daily_basic"]
+
+    def test_wildcard_matches_the_bare_name(self, server, many):
+        assert self._names(server, {"pattern": "*_basic"}) == ["tushare.daily_basic"]
+
+    def test_keywords_must_all_match_name_or_description(self, server, many):
+        assert self._names(server, {"pattern": "sales property"}) == ["nswvg.psi"]
+        assert self._names(server, {"pattern": "sales daily"}) == []
+
+    def test_keywords_are_case_insensitive(self, server, many):
+        assert self._names(server, {"pattern": "DAILY"}) == ["tushare.daily", "tushare.daily_basic"]
+
+    def test_source_narrows_the_search(self, server, many):
+        assert self._names(server, {"pattern": "*", "source": "nswvg"}) == ["nswvg.psi"]
+        assert ("list_datasets", ("nswvg",)) in many.calls
+
+    def test_limit_truncates_and_reports_the_total(self, server, many):
+        _res = data(call(server, "search_datasets", {"pattern": "*", "limit": 2}))
+        assert len(_res["datasets"]) == 2
+        assert _res["total"] == 3
+        assert _res["truncated"] is True
+
+    def test_no_match_is_an_empty_answer(self, server, many):
+        _res = data(call(server, "search_datasets", {"pattern": "zzz"}))
+        assert (_res["datasets"], _res["total"], _res["truncated"]) == ([], 0, False)
+
+    def test_empty_pattern_is_an_error(self, server):
+        assert call(server, "search_datasets", {"pattern": "  "}).is_error
+
+    def test_unknown_source_is_an_error(self, server):
+        _res = call(server, "search_datasets", {"pattern": "x", "source": "nope"})
+        assert _res.is_error
+        assert "Source 'nope' not found" in text(_res)
+
+
 class TestListDatasets:
+    def test_source_is_required(self, server):
+        assert call(server, "list_datasets").is_error
+
     def test_maps_the_fields_the_ai_needs(self, server):
-        _res = data(call(server, "list_datasets"))
+        _res = data(call(server, "list_datasets", {"source": "src"}))
         assert _res == {
             "datasets": [
                 {
@@ -248,7 +337,7 @@ class TestListDatasets:
 
     def test_a_node_that_is_down_is_marked_not_reachable(self, server, fake):
         fake.raises = NodeUnavailableError("node http://secret-host:8800 is unreachable")
-        _res = call(server, "list_datasets")
+        _res = call(server, "list_datasets", {"source": "src"})
         assert not _res.is_error
         _body = data(_res)
         assert _body["datasets"] == []
@@ -281,17 +370,19 @@ class TestMultipleNodes:
         assert [(n["name"], n["reachable"]) for n in _res] == [("snt", True), ("sh", False)]
         assert _res[0]["sources"] == ["tushare"]
 
-    def test_list_datasets_merges_the_nodes(self, server):
-        _res = data(call(server, "list_datasets"))
+    def test_list_datasets_merges_the_nodes(self, server, sh):
+        sh.datasets = [_info("tushare", "other")]
+        sh.sources = [{"name": "tushare"}]
+        _res = data(call(server, "list_datasets", {"source": "tushare"}))
         assert [(d["node"], d["dataset"]) for d in _res["datasets"]] == [
             ("snt", "tushare.tradedates"),
-            ("sh", "nswvg.psi"),
+            ("sh", "tushare.other"),
         ]
         assert all(n["reachable"] for n in _res["nodes"])
 
     def test_list_datasets_keeps_the_others_when_a_node_is_down(self, server, sh):
         sh.raises = NodeUnavailableError("gone")
-        _res = data(call(server, "list_datasets"))
+        _res = data(call(server, "list_datasets", {"source": "tushare"}))
         assert [d["dataset"] for d in _res["datasets"]] == ["tushare.tradedates"]
         assert [(n["name"], n["reachable"]) for n in _res["nodes"]] == [("snt", True), ("sh", False)]
 
@@ -301,7 +392,7 @@ class TestMultipleNodes:
         assert all(n["reachable"] for n in _res["nodes"])
 
     def test_list_datasets_of_one_node(self, server, snt):
-        _res = data(call(server, "list_datasets", {"node": "sh"}))
+        _res = data(call(server, "list_datasets", {"source": "nswvg", "node": "sh"}))
         assert [n["name"] for n in _res["nodes"]] == ["sh"]
         assert [c[0] for c in snt.calls] == []
 
@@ -644,7 +735,7 @@ class TestCallTrace:
         assert len(log.info.call_args.kwargs["metadata"]["arguments"]["sql"]) == 500
 
     def test_every_tool_is_traced(self, server, fake, log):
-        call(server, "list_datasets")
+        call(server, "list_datasets", {"source": "src"})
         call(server, "get_schema", {"dataset": "src.alpha"})
         call(server, "get_quality", {"dataset": "src.alpha"})
         call(server, "query", {"sql": "SELECT 1"})

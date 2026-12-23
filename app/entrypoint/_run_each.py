@@ -15,6 +15,7 @@ _PASSED_KEYS: tuple[str, ...] = (
     "vault",
     "source",
     PARAMS_KEY,
+    "full",
 )
 
 

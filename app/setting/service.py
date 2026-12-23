@@ -19,8 +19,6 @@ _HOST_PATTERN = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-
 # A bearer token is compared as is, so it has to be too long to guess
 _MIN_TOKEN_LENGTH = 32
 
@@ -134,7 +132,7 @@ class DRASetting(IAbstractSetting):
 
     # Single query settings
     timeout_seconds: float = Field(
-        default=60.0,
+        default=120.0,
         description="[Optional] Wall-clock limit of one query in seconds",
         gt=0,
     )
@@ -144,7 +142,7 @@ class DRASetting(IAbstractSetting):
         ge=1,
     )
     max_result_mb: float = Field(
-        default=128.0,
+        default=64.0,
         description="[Optional] Size cap of one result in MB",
         gt=0,
     )
@@ -161,12 +159,12 @@ class DRASetting(IAbstractSetting):
 
     # Group session settings
     max_sessions: int = Field(
-        default=4,
+        default=2,
         ge=1,
         description="[Optional] Max concurrent sessions",
     )
     max_session_idle_seconds: float = Field(
-        default=900.0,
+        default=600.0,
         ge=0,
         description="[Optional] Max idle time before a session is closed, 0 disables",
     )
@@ -422,6 +420,9 @@ class NodeEndpointSetting(IAbstractSetting):
             Node name, matches SystemSetting.node of that node
         endpoint (str):
             Base URL of the node service
+        description (str):
+            What the AI should know about the node: where it runs, which storage it reads,
+            how reliable its connection is. Shown by the MCP host in `list_nodes`
         token (SecretStr | None):
             Bearer token of this host on the node (the secret of its entry in the node's `auth`),
             held as SecretStr so repr and export never show it
@@ -446,6 +447,10 @@ class NodeEndpointSetting(IAbstractSetting):
         ...,
         description="Base URL of the node service",
         min_length=1,
+    )
+    description: str = Field(
+        default="",
+        description="[Optional] Where the node runs, its storage and connection quality, shown to the AI by `list_nodes`",
     )
     token: SecretStr | None = Field(
         default=None,

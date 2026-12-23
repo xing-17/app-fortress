@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnIndustrialValueAdded(AkshareDataset):
-    """工业增加值增速，按采集日保存上游返回的完整历史快照。"""
+    """
+    China industrial value added growth, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_industrial_value_added"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_industrial_value_added"
+
+    """
 
     name: ClassVar[str] = "macro_cn_industrial_value_added"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

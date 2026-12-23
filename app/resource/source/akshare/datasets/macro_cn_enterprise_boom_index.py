@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnEnterpriseBoomIndex(AkshareDataset):
-    """企业景气及企业家信心指数，按采集日保存上游返回的完整历史快照。"""
+    """
+    China enterprise boom and entrepreneur confidence index, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_enterprise_boom_index"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_enterprise_boom_index"
+
+    """
 
     name: ClassVar[str] = "macro_cn_enterprise_boom_index"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

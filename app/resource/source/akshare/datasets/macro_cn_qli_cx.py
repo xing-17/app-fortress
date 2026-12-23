@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnQliCx(AkshareDataset):
-    """高质量因子，按采集日保存上游返回的完整历史快照。"""
+    """
+    Caixin high-quality factor, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_qli_cx"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_qli_cx"
+
+    """
 
     name: ClassVar[str] = "macro_cn_qli_cx"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

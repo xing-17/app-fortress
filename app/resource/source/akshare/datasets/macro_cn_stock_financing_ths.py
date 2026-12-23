@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnStockFinancingThs(AkshareDataset):
-    """股票筹资，按采集日保存上游返回的完整历史快照。"""
+    """
+    China stock financing (THS), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_stock_financing_ths"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_stock_financing_ths"
+
+    """
 
     name: ClassVar[str] = "macro_cn_stock_financing_ths"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

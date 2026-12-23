@@ -21,7 +21,7 @@ AI client ──► HTTP (streamable MCP)
         BearerAuthMiddleware ──► Principal (which user / device)
                 │
                 ▼
-        MCPServer  (tools: list_nodes, list_datasets, get_schema, get_quality, list_logs, list_runs, get_dataset_run, list_machine_snapshots, query)
+        MCPServer  (tools: list_nodes, list_sources, list_datasets, search_datasets, get_schema, get_quality, list_logs, list_runs, get_dataset_run, list_machine_snapshots, query)
                 │
                 ▼
         MCPGuard   (log start, time, translate errors, log result)
@@ -175,12 +175,14 @@ mcphost:
 
 ## Tools
 
-The AI is guided to the flow `list_datasets` → `get_schema` → `query`, with `get_quality` to judge completeness, `list_runs` to see how the last runs went, and `list_logs` / `list_machine_snapshots` when something misbehaves. Datasets are always named `<source>.<dataset>`, which is also the table name in SQL (`_split` validates this form). Every tool except `list_nodes` takes an optional `node`, needed only when several nodes are served and the target is ambiguous.
+The AI is guided to the flow `list_sources` → `list_datasets` (or `search_datasets`) → `get_schema` → `query`, with `get_quality` to judge completeness, `list_runs` to see how the last runs went, and `list_logs` / `list_machine_snapshots` when something misbehaves. Datasets are always named `<source>.<dataset>`, which is also the table name in SQL (`_split` validates this form). Every tool except `list_nodes` takes an optional `node`, needed only when several nodes are served and the target is ambiguous. `query` is described as a peek at the data, not a tool for large scans.
 
 | Tool | Node calls | Returns |
 |---|---|---|
-| `list_nodes()` | `list_sources` (all nodes) | Per node: name, `reachable`, source names, or a fixed `error` text when it is down |
-| `list_datasets(source?, node?)` | `list_datasets` (all nodes, or one) | `datasets` (node, dataset, description, frequency, partition keys) and `nodes` (reachable or not). A node that does not know `source` is skipped; the call fails only when no node knows it |
+| `list_nodes()` | `list_sources` (all nodes) | Per node: name, `description` (from `NodeEndpointSetting.description`: where it runs, storage, connection quality), `reachable`, source names, or a fixed `error` text when it is down |
+| `list_sources(node?)` | `list_sources` (all nodes, or one) | `sources` (node, source, description, provider, country, dataset count) and `nodes` (reachable or not) |
+| `list_datasets(source, node?)` | `list_datasets` (all nodes, or one) | `datasets` (node, dataset, description, frequency, partition keys) of ONE source and `nodes` (reachable or not). A node that does not know `source` is skipped; the call fails only when no node knows it |
+| `search_datasets(pattern, source?, limit=30, node?)` | `list_datasets` (all nodes, or one) | Datasets matching `pattern`: keywords (all must appear in name or description) or a wildcard (`*`, `?`, `[]`) on the name. `limit` clamped 1..100, with `total` and `truncated` |
 | `get_schema(dataset)` | `get_dataset`, `list_definitions` | Description, partition keys, and `definitions`: each distinct schema (columns with type, `description` and `unit`, both empty when the dataset does not declare them) with its `partition_count` and the min/max of each partition key. Sorted by partition count, the most common schema first |
 | `get_quality(dataset, limit=20)` | `list_qualities` | Per partition file, newest first (limit clamped 1..200): rows, complete rows, duplicates, columns with a NULL rate, constant columns, all-NULL columns. `checked: false` when a file has no health record |
 | `list_logs(source, limit=50)` | `get_source` (find the node), `list_logs` | The latest log events of a source, newest first (limit clamped 1..500). Empty when the source keeps no log file |

@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnBdtiIndex(AkshareDataset):
-    """原油运输指数，按采集日保存上游返回的完整历史快照。"""
+    """
+    Baltic Dirty Tanker Index (BDTI), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_bdti_index"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_bdti_index"
+
+    """
 
     name: ClassVar[str] = "macro_cn_bdti_index"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

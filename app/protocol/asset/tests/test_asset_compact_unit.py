@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 from datetime import datetime, timedelta, timezone
 
 import polars as pl
@@ -15,6 +16,7 @@ from app.protocol import (
     Tier,
     WriteMode,
 )
+from app.protocol._common.protocol_json import dump_rows
 
 R1 = Run(run_id="20240101T000000Z-00000001")
 R2 = Run(run_id="20240102T000000Z-00000002")
@@ -244,25 +246,26 @@ class TestRepeat:
         _fill(writer)
         compactor.compact(run=C1)
         first = _sorted(compacted.read())
-        compactor.compact(run=C2)
+        compactor.compact(run=C2, full=True)
         assert _sorted(compacted.read()).equals(first)
         assert compacted.read_snapshot()[0].run_id == C2.run_id
 
-    def test_the_previous_files_stay_for_the_grace_period(self, writer, storage, layout, compacted):
+    def test_the_replaced_files_are_deleted_at_once(self, writer, storage, layout, compacted):
         _fill(writer)
         previous = Run.new(datetime.now(timezone.utc) - timedelta(minutes=10))
         latest = Run.new()
         AssetCompact(storage, layout).compact(run=previous)
-        AssetCompact(storage, layout).compact(run=latest)
-        names = [o.location for o in storage.list_objects(f"{BASE}/compact/partitions")]
-        assert any(previous.run_id in n for n in names)
-        assert any(latest.run_id in n for n in names)
+        AssetCompact(storage, layout).compact(run=latest, full=True)
+        for kind in ("partitions", "health"):
+            names = [o.location for o in storage.list_objects(f"{BASE}/compact/{kind}")]
+            assert names and all(latest.run_id in n for n in names)
         assert all(latest.run_id in f for f in compacted.list_files())
 
-    def test_files_older_than_the_grace_period_are_deleted(self, writer, storage, compactor):
+    def test_leftovers_older_than_the_grace_period_are_deleted(self, writer, storage, compactor):
         _fill(writer)
         compactor.compact(run=C1)
-        compactor.compact(run=C2)
+        storage.delete(f"{BASE}/compact/snapshot.json")
+        compactor.compact(run=C2, grace=NOW)
         for kind in ("partitions", "health"):
             names = [o.location for o in storage.list_objects(f"{BASE}/compact/{kind}")]
             assert names and all(C2.run_id in n for n in names)
@@ -284,11 +287,102 @@ class TestRepeat:
         assert 2 not in compacted.read()["value"].to_list()
 
 
+class TestIncremental:
+    def _paths(self, storage):
+        prefix = f"{BASE}/origin/partitions/"
+        return {o.location[len(prefix) :] for o in storage.list_objects(prefix)}
+
+    def test_the_sources_of_the_files_are_the_origin_files(self, writer, storage, layout):
+        _fill(writer)
+        files = AssetCompact(storage, layout, target_bytes=1).compact(run=C1)
+        assert all(len(f.sources) == 1 for f in files)
+        assert {s for f in files for s in f.sources} == self._paths(storage)
+
+    def test_nothing_changed_writes_nothing(self, writer, storage, layout, compacted):
+        _fill(writer)
+        first = AssetCompact(storage, layout).compact(run=C1)
+        before = [(o.location, o.bytes) for o in storage.list_objects(f"{BASE}/compact")]
+        assert AssetCompact(storage, layout).compact(run=C2) == first
+        assert [(o.location, o.bytes) for o in storage.list_objects(f"{BASE}/compact")] == before
+        assert compacted.read_snapshot() == first
+
+    def test_a_new_origin_file_only_adds_a_file(self, writer, storage, layout, origin, compacted):
+        _fill(writer)
+        first = AssetCompact(storage, layout, target_bytes=1).compact(run=C1)
+        writer.write(_df(("2025", "01", 99)), Run(run_id="20240104T000000Z-00000004"))
+        files = AssetCompact(storage, layout, target_bytes=1).compact(run=C2)
+        assert files[: len(first)] == first
+        assert len(files) == len(first) + 1
+        assert files[-1].run_id == C2.run_id
+        assert _sorted(compacted.read()).equals(_sorted(origin.read()))
+
+    def test_an_overwrite_only_makes_the_files_that_lost_a_source_again(
+        self, writer, storage, layout, origin, compacted
+    ):
+        _fill(writer)
+        first = AssetCompact(storage, layout, target_bytes=1).compact(run=C1)
+        writer.write(_df(("2024", "01", 5)), Run(run_id="20240105T000000Z-00000005"), WriteMode.OVERWRITE)
+        files = AssetCompact(storage, layout, target_bytes=1).compact(run=C2)
+
+        # Two files held 2024/01, they are gone and one new file holds the overwrite
+        assert len(files) == len(first) - 2 + 1
+        assert [f for f in files if f.run_id == C1.run_id] == [
+            f for f in first if not any("month=01" in s for s in f.sources)
+        ]
+        assert _sorted(compacted.read()).equals(_sorted(origin.read()))
+        names = {o.location for o in storage.list_objects(f"{BASE}/compact/partitions")}
+        assert names == {f.location for f in files}
+
+    def test_the_unfinished_last_file_is_made_again_with_the_new_data(self, writer, storage, layout, origin, compacted):
+        _fill(writer)
+        (first,) = AssetCompact(storage, layout).compact(run=C1)
+        writer.write(_df(("2025", "01", 99)), Run(run_id="20240104T000000Z-00000004"))
+        (second,) = AssetCompact(storage, layout).compact(run=C2)
+        assert second.run_id == C2.run_id
+        assert set(first.sources) < set(second.sources)
+        assert not storage.exists(first.location)
+        assert _sorted(compacted.read()).equals(_sorted(origin.read()))
+
+    def test_a_snapshot_without_sources_is_packed_again(self, writer, storage, layout, origin, compacted):
+        _fill(writer)
+        AssetCompact(storage, layout, target_bytes=1).compact(run=C1)
+        legacy = [{**f.to_row(), "sources": ""} for f in compacted.read_snapshot()]
+        storage.put(f"{BASE}/compact/snapshot.json", dump_rows(legacy))
+        files = AssetCompact(storage, layout, target_bytes=1).compact(run=C2)
+        assert all(f.run_id == C2.run_id and f.sources for f in files)
+        assert _sorted(compacted.read()).equals(_sorted(origin.read()))
+
+    def test_full_packs_everything_again(self, writer, storage, layout, compacted):
+        _fill(writer)
+        AssetCompact(storage, layout, target_bytes=1).compact(run=C1)
+        files = AssetCompact(storage, layout, target_bytes=1).compact(run=C2, full=True)
+        assert len(files) == 6
+        assert all(f.run_id == C2.run_id for f in files)
+        assert compacted.read_snapshot() == files
+
+    def test_a_snapshot_that_changed_meanwhile_is_not_replaced(self, writer, storage, layout, compacted):
+        _fill(writer)
+        compactor = AssetCompact(storage, layout, target_bytes=1)
+        compactor.compact(run=C1)
+        writer.write(_df(("2025", "01", 99)), Run(run_id="20240104T000000Z-00000004"))
+
+        class _Switch(AssetCompact):
+            # Another run commits after this one has read the snapshot it starts from
+            def _write_group(self, run, seq, locations):
+                AssetCompact(storage, layout, target_bytes=1).compact(run=Run(run_id="20240203T000000Z-000000c3"))
+                return super()._write_group(run, seq, locations)
+
+        assert _Switch(storage, layout, target_bytes=1).compact(run=C2) == []
+        assert {f.run_id for f in compacted.read_snapshot()} >= {"20240203T000000Z-000000c3"}
+        names = [o.location for o in storage.list_objects(f"{BASE}/compact")]
+        assert not any(C2.run_id in n for n in names)
+
+
 class TestConcurrent:
     def test_an_older_run_does_not_replace_a_newer_snapshot(self, writer, storage, compacted, compactor):
         _fill(writer)
         compactor.compact(run=C2)
-        assert compactor.compact(run=C1, grace=NOW) == []
+        assert compactor.compact(run=C1, grace=NOW, full=True) == []
         assert compacted.read_snapshot()[0].run_id == C2.run_id
         names = [o.location for o in storage.list_objects(f"{BASE}/compact")]
         assert not any(C1.run_id in n for n in names)
@@ -321,7 +415,7 @@ class TestCrash:
 
         # Count the mutations of a clean run first
         counter = CrashingStorage(storage)
-        AssetCompact(counter, layout, target_bytes=1).compact(run=C2, grace=NOW)
+        AssetCompact(counter, layout, target_bytes=1).compact(run=C2, grace=NOW, full=True)
         total = counter.ops
         assert total > 5
 
@@ -329,13 +423,13 @@ class TestCrash:
             self._setup(storage, layout)
             crashing = CrashingStorage(storage, crash_at=crash_at)
             with pytest.raises(Crash):
-                AssetCompact(crashing, layout, target_bytes=1).compact(run=C2, grace=NOW)
+                AssetCompact(crashing, layout, target_bytes=1).compact(run=C2, grace=NOW, full=True)
 
             assert _sorted(origin.read()).equals(expected)
             assert _sorted(compacted.read()).equals(expected)
 
             # Repeating the run finishes the job and leaves a clean tier
-            AssetCompact(storage, layout, target_bytes=1).compact(run=C2, grace=NOW)
+            AssetCompact(storage, layout, target_bytes=1).compact(run=C2, grace=NOW, full=True)
             assert _sorted(compacted.read()).equals(expected)
             names = [o.location for o in storage.list_objects(f"{BASE}/compact")]
             assert all(C2.run_id in n or n.endswith("snapshot.json") for n in names)
@@ -347,7 +441,7 @@ class TestCrash:
 
         flaky = CrashingStorage(storage, vanish=R3.run_id)
         with pytest.raises(FileNotFoundError):
-            AssetCompact(flaky, layout, target_bytes=1).compact(run=C2)
+            AssetCompact(flaky, layout, target_bytes=1).compact(run=C2, full=True)
 
         assert compacted.read_snapshot() == before
         names = [o.location for o in storage.list_objects(f"{BASE}/compact")]
@@ -358,3 +452,104 @@ class TestCrash:
         compactor.compact(run=C1)
         folders = {o.location.split("/")[5] for o in storage.list_objects(f"{BASE}/compact")}
         assert folders == {Kind.PARTITIONS.value, Kind.HEALTH.value, "snapshot.json"}
+
+
+def _rows(df):
+    return sorted(df.select(sorted(df.columns)).rows(), key=repr)
+
+
+def _at(year, step):
+    return Run.new(datetime(year, 3, 1, tzinfo=timezone.utc) + timedelta(seconds=step))
+
+
+class TestNoLoss:
+    # Random appends, overwrites and compacts, some of them cut short by a crash.
+    # Right after a compact finishes the compact tier must hold exactly the rows of origin,
+    # a crash must leave the tier either as it was or as it would have been.
+    @pytest.mark.parametrize("seed", range(60))
+    def test_the_compact_tier_never_loses_or_doubles_a_row(
+        self, storage, layout, compact_layout, writer, origin, compacted, seed
+    ):
+        rng = random.Random(seed)
+        counter = 0
+        for step in range(40):
+            action = rng.choice(["append", "append", "overwrite", "compact", "compact", "full", "crash"])
+            if action in ("append", "overwrite"):
+                rows = []
+                for _ in range(rng.randint(1, 3)):
+                    part = (rng.choice(["2023", "2024"]), rng.choice(["01", "02", "03"]))
+                    for _ in range(rng.randint(1, 4)):
+                        counter += 1
+                        rows.append((*part, counter))
+                mode = WriteMode.OVERWRITE if action == "overwrite" else WriteMode.APPEND
+                writer.write(_df(*rows), _at(2024, step), mode)
+                continue
+            if not _origin_objects(storage):
+                continue
+
+            target = rng.choice([1, 300, 1500, 10**9])
+            expected = _rows(origin.read())
+            if action == "crash":
+                before = _rows(compacted.read())
+                crashing = CrashingStorage(storage, crash_at=rng.randint(0, 15))
+                try:
+                    AssetCompact(crashing, layout, target_bytes=target).compact(run=_at(2025, step), grace=NOW)
+                except Crash:
+                    pass
+                assert _rows(compacted.read()) in (before, expected)
+
+            AssetCompact(storage, layout, target_bytes=target).compact(
+                run=_at(2026, step),
+                grace=NOW,
+                full=action == "full",
+            )
+            assert _rows(compacted.read()) == expected
+
+            # Every origin file is in exactly one compact file and every compact file is complete
+            snapshot = compacted.read_snapshot()
+            prefix = f"{BASE}/origin/partitions/"
+            paths = sorted(o.location[len(prefix) :] for o in _origin_objects(storage) if o.location.startswith(prefix))
+            assert sorted(s for f in snapshot for s in f.sources) == paths
+            assert sum(f.rows for f in snapshot) == len(expected)
+            for f in snapshot:
+                assert storage.exists(f.location)
+                assert storage.exists(compact_layout.health_location(f.location))
+
+    def test_a_crash_at_any_point_of_an_incremental_run_loses_nothing(self, storage, layout, writer, origin, compacted):
+        for step, part in enumerate([("2023", "01"), ("2023", "02"), ("2024", "01"), ("2024", "02")]):
+            writer.write(_df((*part, step)), _at(2024, step))
+        AssetCompact(storage, layout, target_bytes=1).compact(run=_at(2025, 0))
+        before = _rows(compacted.read())
+        saved = {o.location: storage.get(o.location) for o in storage.list_objects(f"{BASE}/compact")}
+
+        # A new file, and an overwrite that deletes one: the run has to add, to remake and to delete
+        writer.write(_df(("2025", "01", 100)), _at(2024, 10))
+        writer.write(_df(("2024", "01", 101)), _at(2024, 11), WriteMode.OVERWRITE)
+        expected = _rows(origin.read())
+        assert expected != before
+
+        def _restore():
+            for o in storage.list_objects(f"{BASE}/compact"):
+                storage.delete(o.location)
+            for location, data in saved.items():
+                storage.put(location, data)
+
+        counting = CrashingStorage(storage)
+        AssetCompact(counting, layout, target_bytes=1).compact(run=_at(2026, 0), grace=NOW)
+        assert _rows(compacted.read()) == expected
+        total = counting.ops
+        assert total > 4
+
+        for crash_at in range(total):
+            _restore()
+            assert _rows(compacted.read()) == before
+
+            crashing = CrashingStorage(storage, crash_at=crash_at)
+            with pytest.raises(Crash):
+                AssetCompact(crashing, layout, target_bytes=1).compact(run=_at(2026, 1), grace=NOW)
+            assert _rows(origin.read()) == expected
+            assert _rows(compacted.read()) in (before, expected)
+
+            # Repeating the run finishes the job
+            AssetCompact(storage, layout, target_bytes=1).compact(run=_at(2026, 2), grace=NOW)
+            assert _rows(compacted.read()) == expected

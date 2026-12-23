@@ -27,6 +27,38 @@ NBS = {
 
 
 class AkshareDataset(BaseDataset):
+    """
+    Base class for AKShare China macro datasets, declared in `datasets/macro_cn_<name>.py`.
+
+    Every run pulls the whole upstream history through the AKShare function named by `method`
+    and stores it as one `snapshotdate` partition (dated in Asia/Shanghai).
+    A subclass whose upstream is queried by date range overrides `partitions`, `fetch` and `transform`.
+
+    Args:
+    ----------
+        provider (SourceProvider):
+            Source provider, fixed to SourceProvider.AKSHARE
+        name (str):
+            Dataset name, declared by the subclass
+        partitions (list[str]):
+            Partition keys of the dataset, default is ["snapshotdate"]
+        frequency (FrequencyOption):
+            Update frequency, fixed to FrequencyOption.DAY
+        write_mode (WriteMode):
+            Fixed to WriteMode.OVERWRITE, a run of the same day replaces the snapshot
+        method (str):
+            AKShare function called by `fetch()`, declared by the subclass
+
+    Methods:
+    ----------
+        fetch(params: dict | None = None) -> pl.DataFrame:
+            Call the AKShare function and return the full upstream history, `params` are ignored.
+            An empty result raises ValueError so that nothing is committed.
+        transform(df: pl.DataFrame) -> pl.DataFrame:
+            Add the `snapshotdate` column.
+
+    """
+
     provider = SourceProvider.AKSHARE
     partitions = ["snapshotdate"]
     frequency = FrequencyOption.DAY
@@ -37,8 +69,6 @@ class AkshareDataset(BaseDataset):
         import akshare as ak
         import pandas as pd
 
-        if params:
-            raise ValueError("Snapshot scope is fixed to prevent partial overwrites")
         call = getattr(ak, self.method)
         if self.method == "macro_china_new_house_price":
             frames = []

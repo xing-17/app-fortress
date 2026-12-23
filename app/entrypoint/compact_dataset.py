@@ -12,7 +12,7 @@ def handler(
     context: Any | None = None,
 ) -> dict[str, Any]:
     """
-    Rebuild the compact tier of one dataset of a vault,
+    Compact what changed in the origin tier of one dataset of a vault,
     it reads the origin tier and changes nothing there,
     so it can be repeated or retried any time.
     The setting is found like in `run_dataset.handler`.
@@ -24,6 +24,7 @@ def handler(
             "vault": "<vault_name>",
             "source": "<source_name>",
             "dataset": "<dataset_name>",
+            "full": False,  # optional, True packs every origin file again
         }
 
     Returns:
@@ -33,9 +34,9 @@ def handler(
             - "vault": The name of the vault.
             - "source": The name of the source.
             - "dataset": The name of the dataset.
-            - "run_id": The run ID of the compaction.
-            - "file_count": The number of files processed.
-            - "row_count": The total number of rows processed.
+            - "run_id": The newest run that wrote a file of the compact tier.
+            - "file_count": The number of files of the compact tier.
+            - "row_count": The total number of rows of the compact tier.
 
     """
     _payload: dict[str, Any] = payload or {}
@@ -45,16 +46,20 @@ def handler(
         if not isinstance(_value, str) or not _value:
             raise ValueError(f"payload needs `{_key}`")
         _names[_key] = _value
+    _full: Any = _payload.get("full", False)
+    if not isinstance(_full, bool):
+        raise ValueError("payload `full` must be true or false")
 
     _vault: Vault = resolve_vault(_payload, _names["vault"])
     _files: list[RunFile] = _vault.compact_dataset(
         source=_names["source"],
         dataset=_names["dataset"],
+        full=_full,
     )
     return {
         "ok": True,
         **_names,
-        "run_id": _files[0].run_id if _files else "",
+        "run_id": max((_f.run_id for _f in _files), default=""),
         "file_count": len(_files),
         "row_count": sum(_f.rows for _f in _files),
     }

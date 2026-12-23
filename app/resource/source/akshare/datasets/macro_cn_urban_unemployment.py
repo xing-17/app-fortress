@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnUrbanUnemployment(AkshareDataset):
-    """城镇调查失业率，按采集日保存上游返回的完整历史快照。"""
+    """
+    China surveyed urban unemployment rate, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_urban_unemployment"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_urban_unemployment"
+
+    """
 
     name: ClassVar[str] = "macro_cn_urban_unemployment"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

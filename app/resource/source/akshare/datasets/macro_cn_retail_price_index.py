@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnRetailPriceIndex(AkshareDataset):
-    """商品零售价格指数，按采集日保存上游返回的完整历史快照。"""
+    """
+    China retail price index, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_retail_price_index"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_retail_price_index"
+
+    """
 
     name: ClassVar[str] = "macro_cn_retail_price_index"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

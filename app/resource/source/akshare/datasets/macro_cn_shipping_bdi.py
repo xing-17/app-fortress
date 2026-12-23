@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnShippingBdi(AkshareDataset):
-    """波罗的海干散货指数，按采集日保存上游返回的完整历史快照。"""
+    """
+    Baltic Dry Index (BDI), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_shipping_bdi"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_shipping_bdi"
+
+    """
 
     name: ClassVar[str] = "macro_cn_shipping_bdi"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

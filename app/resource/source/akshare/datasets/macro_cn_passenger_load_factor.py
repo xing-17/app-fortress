@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnPassengerLoadFactor(AkshareDataset):
-    """民航客座率及载运率，按采集日保存上游返回的完整历史快照。"""
+    """
+    China civil aviation passenger load factor, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_passenger_load_factor"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_passenger_load_factor"
+
+    """
 
     name: ClassVar[str] = "macro_cn_passenger_load_factor"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

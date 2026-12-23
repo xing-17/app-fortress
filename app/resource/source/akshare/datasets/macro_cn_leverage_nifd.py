@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnLeverageNifd(AkshareDataset):
-    """中国宏观杠杆率，按采集日保存上游返回的完整历史快照。"""
+    """
+    China macro leverage ratio (NIFD), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_leverage_nifd"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_leverage_nifd"
+
+    """
 
     name: ClassVar[str] = "macro_cn_leverage_nifd"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

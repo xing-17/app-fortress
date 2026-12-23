@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnNbsRegion(AkshareDataset):
-    """国家统计局分省季度地区生产总值累计值，按采集日保存上游返回的完整历史快照。"""
+    """
+    NBS provincial quarterly cumulative GDP, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_nbs_region"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_nbs_region"
+
+    """
 
     name: ClassVar[str] = "macro_cn_nbs_region"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

@@ -181,9 +181,11 @@ mcphost:
   fanout_timeout_seconds: 10      # 慢节点最多等这么久，超时按 reachable: false 报告
   nodes:
     - name: snt                   # 本机
+      description: Sydney, reads S3. # 给 AI 看：部署在哪、连哪种存储、连接是否稳定（list_nodes 返回）
       endpoint: http://127.0.0.1:8800
       token: ...
     - name: shanghai              # 远端，经 Cloudflare Tunnel 暴露
+      description: Shanghai, reads OSS.
       endpoint: https://node-sh.example.com
       token: ...                  # 远端节点签发的令牌
       headers:                    # 远端被 Access 保护时，Access 服务令牌

@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnNationalTaxReceipts(AkshareDataset):
-    """全国税收收入，按采集日保存上游返回的完整历史快照。"""
+    """
+    China national tax receipts, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_national_tax_receipts"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_national_tax_receipts"
+
+    """
 
     name: ClassVar[str] = "macro_cn_national_tax_receipts"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

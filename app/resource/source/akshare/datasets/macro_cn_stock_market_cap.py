@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnStockMarketCap(AkshareDataset):
-    """沪深股票市场月度交易统计，按采集日保存上游返回的完整历史快照。"""
+    """
+    Shanghai and Shenzhen stock market monthly trading statistics, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_stock_market_cap"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_stock_market_cap"
+
+    """
 
     name: ClassVar[str] = "macro_cn_stock_market_cap"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

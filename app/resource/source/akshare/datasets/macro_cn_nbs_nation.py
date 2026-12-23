@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnNbsNation(AkshareDataset):
-    """国家统计局年度总人口及构成，按采集日保存上游返回的完整历史快照。"""
+    """
+    NBS annual total population and composition, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_nbs_nation"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_nbs_nation"
+
+    """
 
     name: ClassVar[str] = "macro_cn_nbs_nation"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

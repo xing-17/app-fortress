@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnGdp(AkshareDataset):
-    """国内生产总值及三次产业增加值（季度累计），按采集日保存上游返回的完整历史快照。"""
+    """
+    China GDP and value added by industry, cumulative by quarter, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_gdp"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_gdp"
+
+    """
 
     name: ClassVar[str] = "macro_cn_gdp"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

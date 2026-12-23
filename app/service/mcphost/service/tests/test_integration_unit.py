@@ -15,7 +15,7 @@ class TestThroughANode:
         return build_server({"node": node_client}, log)
 
     def test_list_datasets(self, node_client, log):
-        _res = data(call(self._server(node_client, log), "list_datasets"))
+        _res = data(call(self._server(node_client, log), "list_datasets", {"source": "src"}))
         assert sorted(d["dataset"] for d in _res["datasets"]) == ["src.alpha", "src.beta"]
         assert {d["node"] for d in _res["datasets"]} == {"node"}
 

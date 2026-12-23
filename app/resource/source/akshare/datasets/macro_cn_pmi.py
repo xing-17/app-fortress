@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnPmi(AkshareDataset):
-    """采购经理人指数，按采集日保存上游返回的完整历史快照。"""
+    """
+    China purchasing managers index (PMI), a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_pmi"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_pmi"
+
+    """
 
     name: ClassVar[str] = "macro_cn_pmi"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

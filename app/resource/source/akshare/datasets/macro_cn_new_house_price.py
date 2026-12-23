@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnNewHousePrice(AkshareDataset):
-    """70 城新建商品住宅和二手住宅价格指数，按采集日保存上游返回的完整历史快照。"""
+    """
+    70-city new and second-hand residential price indices, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_new_house_price"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_new_house_price"
+
+    """
 
     name: ClassVar[str] = "macro_cn_new_house_price"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

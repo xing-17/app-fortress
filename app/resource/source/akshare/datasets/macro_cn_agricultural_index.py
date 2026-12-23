@@ -7,7 +7,17 @@ from app.resource.source.akshare.dataset import AkshareDataset
 
 
 class MacroCnAgriculturalIndex(AkshareDataset):
-    """农副指数，按采集日保存上游返回的完整历史快照。"""
+    """
+    China agricultural products index, a full-history snapshot of the upstream data saved per collection day.
+
+    Args:
+    ----------
+        name (str):
+            Dataset name, fixed to "macro_cn_agricultural_index"
+        method (str):
+            AKShare function called by `fetch()`, fixed to "macro_china_agricultural_index"
+
+    """
 
     name: ClassVar[str] = "macro_cn_agricultural_index"
     partitions: ClassVar[list[str]] = ["snapshotdate"]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fnmatch
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -30,7 +31,9 @@ from .instructions import (
     _LIST_MACHINE_SNAPSHOTS_DOC,
     _LIST_NODES_DOC,
     _LIST_RUNS_DOC,
+    _LIST_SOURCES_DOC,
     _QUERY_DOC,
+    _SEARCH_DATASETS_DOC,
 )
 
 T = TypeVar("T")
@@ -42,6 +45,8 @@ _DEFAULT_RUN_LIMIT = 20
 _MAX_RUN_LIMIT = 100
 _DEFAULT_LOG_LIMIT = 50
 _MAX_LOG_LIMIT = 500
+_DEFAULT_SEARCH_LIMIT = 30
+_MAX_SEARCH_LIMIT = 100
 
 # The node words these for the caller, the AI sees them as they are and can adjust its next call
 _CALLER_ERRORS = tuple(CALLER_ERRORS)
@@ -163,6 +168,29 @@ def _split(dataset: str) -> tuple[str, str]:
     if not _dot or not _source or not _name or "." in _name:
         raise NodeBadRequestError(f"dataset must be '<source>.<dataset>', got {dataset!r}")
     return _source, _name
+
+
+def _dataset_matcher(pattern: str) -> Callable[[dict[str, Any]], bool]:
+    # A wildcard pattern matches the dataset name, plain words must all appear in name or description
+    _pattern: str = pattern.strip().lower()
+    if not _pattern:
+        raise NodeBadRequestError("pattern must not be empty")
+
+    if any(_c in _pattern for _c in "*?["):
+
+        def _wildcard(item: dict[str, Any]) -> bool:
+            _full: str = item["dataset"].lower()
+            return fnmatch.fnmatchcase(_full, _pattern) or fnmatch.fnmatchcase(_full.partition(".")[2], _pattern)
+
+        return _wildcard
+
+    _words: list[str] = _pattern.split()
+
+    def _keywords(item: dict[str, Any]) -> bool:
+        _text: str = f"{item['dataset']} {item.get('description', '')}".lower()
+        return all(_w in _text for _w in _words)
+
+    return _keywords
 
 
 def _partition_range(partitions: list[dict[str, str]]) -> dict[str, list[str]]:
@@ -372,13 +400,15 @@ def build_server(
     log: LogStream,
     name: str = "fortress",
     fanout_timeout_seconds: float = 10.0,
+    descriptions: Mapping[str, str] | None = None,
 ) -> MCPServer:
     """
     Build the MCP server whose tools answer from `clients`
 
     The tools are plain `def` functions, the SDK runs them in a worker thread so a slow node
-    call does not block the event loop. `list_nodes` and `list_datasets` ask every node at once,
-    the other tools go to one node: the `node` argument, else the node that holds the dataset.
+    call does not block the event loop. `list_nodes`, `list_sources`, `list_datasets` and
+    `search_datasets` ask every node at once, the other tools go to one node: the `node` argument,
+    else the node that holds the dataset.
 
     Args:
     ----------
@@ -390,19 +420,53 @@ def build_server(
             Server name announced to the MCP client
         fanout_timeout_seconds (float):
             How long a tool that asks every node waits for the slow ones
+        descriptions (Mapping[str, str] | None):
+            Description of each node by node name, shown by `list_nodes`
 
     """
     _server = MCPServer(name, instructions=_INSTRUCTIONS)
     _guard = MCPGuard(log)
     _router = NodeRouter(clients, log, fanout_timeout_seconds)
+    _descriptions: dict[str, str] = dict(descriptions or {})
+
+    def _gather(source: str | None, node: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        # Datasets of every asked node plus whether each node answered, a node without the source is skipped
+        _outcomes: list[_Outcome] = _router.fan_out(lambda c: c.list_datasets(source), node)
+        _datasets: list[dict[str, Any]] = []
+        _nodes: list[dict[str, Any]] = []
+        _missing: int = 0
+        for _o in _outcomes:
+            _entry: dict[str, Any] = {"name": _o.node, "reachable": True}
+            if _o.error is None:
+                for _d in _o.value:
+                    _datasets.append(
+                        {
+                            "node": _o.node,
+                            "dataset": _d["dataset"],
+                            "description": _d["description"],
+                            "frequency": _d["frequency"],
+                            "partition_keys": _d["partitions"],
+                        }
+                    )
+            elif isinstance(_o.error, NodeSourceNotFoundError):
+                _missing += 1
+            else:
+                _entry["reachable"] = False
+                _entry["error"] = _failure_reason(_o.error)
+            _nodes.append(_entry)
+        if _missing == len(_outcomes):
+            raise NodeSourceNotFoundError(f"Source '{source}' not found on any node")
+        return _datasets, _nodes
 
     @_server.tool(name="list_nodes", description=_LIST_NODES_DOC)
     def list_nodes(ctx: Context) -> list[dict[str, Any]]:
         def _call() -> list[dict[str, Any]]:
-            return [
-                _node_entry(_o, "sources", lambda sources: [s["name"] for s in sources])
-                for _o in _router.fan_out(lambda c: c.list_sources())
-            ]
+            _res: list[dict[str, Any]] = []
+            for _o in _router.fan_out(lambda c: c.list_sources()):
+                _entry = _node_entry(_o, "sources", lambda sources: [s["name"] for s in sources])
+                _entry["description"] = _descriptions.get(_o.node, "")
+                _res.append(_entry)
+            return _res
 
         return _guard.run(
             tool="list_nodes",
@@ -412,34 +476,42 @@ def build_server(
             caller=_caller_of(ctx),
         )
 
-    @_server.tool(name="list_datasets", description=_LIST_DATASETS_DOC)
-    def list_datasets(ctx: Context, source: str | None = None, node: str | None = None) -> dict[str, Any]:
+    @_server.tool(name="list_sources", description=_LIST_SOURCES_DOC)
+    def list_sources(ctx: Context, node: str | None = None) -> dict[str, Any]:
         def _call() -> dict[str, Any]:
-            _outcomes: list[_Outcome] = _router.fan_out(lambda c: c.list_datasets(source), node)
-            _datasets: list[dict[str, Any]] = []
+            _sources: list[dict[str, Any]] = []
             _nodes: list[dict[str, Any]] = []
-            _missing: int = 0
-            for _o in _outcomes:
-                _entry: dict[str, Any] = {"name": _o.node, "reachable": True}
+            for _o in _router.fan_out(lambda c: c.list_sources(), node):
+                _entry: dict[str, Any] = {"name": _o.node, "reachable": _o.error is None}
                 if _o.error is None:
-                    for _d in _o.value:
-                        _datasets.append(
+                    for _s in _o.value:
+                        _sources.append(
                             {
                                 "node": _o.node,
-                                "dataset": _d["dataset"],
-                                "description": _d["description"],
-                                "frequency": _d["frequency"],
-                                "partition_keys": _d["partitions"],
+                                "source": _s["name"],
+                                "description": _s.get("description", ""),
+                                "provider": _s.get("provider", ""),
+                                "country": _s.get("country", ""),
+                                "dataset_count": len(_s.get("datasets", [])),
                             }
                         )
-                elif isinstance(_o.error, NodeSourceNotFoundError):
-                    _missing += 1
                 else:
-                    _entry["reachable"] = False
                     _entry["error"] = _failure_reason(_o.error)
                 _nodes.append(_entry)
-            if _missing == len(_outcomes):
-                raise NodeSourceNotFoundError(f"Source '{source}' not found on any node")
+            return {"sources": _sources, "nodes": _nodes}
+
+        return _guard.run(
+            tool="list_sources",
+            arguments={"node": node},
+            func=_call,
+            metrics=lambda r: {"sources": len(r["sources"])},
+            caller=_caller_of(ctx),
+        )
+
+    @_server.tool(name="list_datasets", description=_LIST_DATASETS_DOC)
+    def list_datasets(ctx: Context, source: str, node: str | None = None) -> dict[str, Any]:
+        def _call() -> dict[str, Any]:
+            _datasets, _nodes = _gather(source, node)
             return {"datasets": _datasets, "nodes": _nodes}
 
         return _guard.run(
@@ -447,6 +519,34 @@ def build_server(
             arguments={"source": source, "node": node},
             func=_call,
             metrics=lambda r: {"datasets": len(r["datasets"])},
+            caller=_caller_of(ctx),
+        )
+
+    @_server.tool(name="search_datasets", description=_SEARCH_DATASETS_DOC)
+    def search_datasets(
+        ctx: Context,
+        pattern: str,
+        source: str | None = None,
+        limit: int = _DEFAULT_SEARCH_LIMIT,
+        node: str | None = None,
+    ) -> dict[str, Any]:
+        def _call() -> dict[str, Any]:
+            _match = _dataset_matcher(pattern)
+            _limit: int = max(1, min(limit, _MAX_SEARCH_LIMIT))
+            _datasets, _nodes = _gather(source, node)
+            _found: list[dict[str, Any]] = [d for d in _datasets if _match(d)]
+            return {
+                "datasets": _found[:_limit],
+                "total": len(_found),
+                "truncated": len(_found) > _limit,
+                "nodes": _nodes,
+            }
+
+        return _guard.run(
+            tool="search_datasets",
+            arguments={"pattern": pattern, "source": source, "limit": limit, "node": node},
+            func=_call,
+            metrics=lambda r: {"datasets": len(r["datasets"]), "total": r["total"]},
             caller=_caller_of(ctx),
         )
 
