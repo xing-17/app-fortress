@@ -378,6 +378,10 @@ class TestETFSharesizeTransform:
 
 
 class TestETFBasketTransform:
+    @pytest.fixture(autouse=True)
+    def _open_days(self, api):
+        api.tradecal = pd.DataFrame({"cal_date": ["20260615", "20260625"]})
+
     def test_shbasket_turns_dash_into_null(self, source, api):
         api.etfshcons = pd.DataFrame(
             {
@@ -407,8 +411,23 @@ class TestETFBasketTransform:
         api.etfbasic = pd.DataFrame({"ts_code": ["510050.SH", "517030.SH"]})
         _dataset = source.dataset("delta_etf_shbasket")
         _dataset.fetch({"trade_date": "20260615"})
-        assert api.calls[0]["exchange"] == "SH"
-        assert sorted(_c["ts_code"] for _c in api.calls[1:]) == ["510050.SH", "517030.SH"]
+        assert api.calls[0]["exchange"] == "SSE"
+        assert api.calls[1]["exchange"] == "SH"
+        assert sorted(_c["ts_code"] for _c in api.calls[2:]) == ["510050.SH", "517030.SH"]
+
+    @pytest.mark.parametrize("name", ["delta_etf_shbasket", "delta_etf_szbasket"])
+    def test_a_closed_day_is_only_the_calendar_call(self, source, api, name):
+        api.tradecal = pd.DataFrame()
+        api.etfbasic = pd.DataFrame({"ts_code": ["510050.SH"]})
+        _dataset = source.dataset(name)
+        assert _dataset.fetch({"trade_date": "20260613"}).is_empty()
+        assert [_c.get("exchange") for _c in api.calls] == ["SSE"]
+
+    def test_a_window_is_narrowed_to_its_trading_days(self, source, api):
+        api.etfbasic = pd.DataFrame({"ts_code": ["510050.SH"]})
+        _dataset = source.dataset("delta_etf_shbasket")
+        _dataset.fetch({"start_date": "20260613", "end_date": "20260626"})
+        assert (api.calls[-1]["start_date"], api.calls[-1]["end_date"]) == ("20260615", "20260625")
 
     def test_shbasket_with_a_code_is_a_single_call(self, source, api):
         _dataset = source.dataset("delta_etf_shbasket")
@@ -448,3 +467,43 @@ class TestETFBasketTransform:
     def test_empty_tushare_result_stays_empty(self, source, api, name):
         _dataset = source.dataset(name)
         assert _dataset.transform(_dataset.fetch()).is_empty()
+
+
+class TestStockList:
+    def test_statuses_and_dates(self, source, monkeypatch):
+        dataset = source.dataset("full_stock_list")
+        calls = []
+
+        def fetch_page(self, method, params):
+            calls.append((method, params))
+            if params["list_status"] != "D":
+                return pl.DataFrame()
+            return pl.DataFrame({"list_date": ["20000101"], "delist_date": ["20240101"]})
+
+        monkeypatch.setattr(type(dataset), "call", fetch_page)
+        frame = dataset.transform(dataset.fetch())
+        assert [p["list_status"] for _, p in calls] == ["L", "D", "P", "G"]
+        assert all(m == "stock_basic" and p["fields"] == ",".join(dataset.origin) for m, p in calls)
+        assert frame.height == 1
+        assert frame.schema["list_date"] == frame.schema["delist_date"] == pl.Date
+        assert "snapshotdate" in frame.columns
+        calls.clear()
+        assert dataset.fetch({"list_status": "L"}).is_empty()
+        assert len(calls) == 1 and calls[0][1]["list_status"] == "L"
+
+
+class TestStockST:
+    def test_daily_list(self, source, api, monkeypatch):
+        dataset = source.dataset("delta_stock_st")
+        rows = pd.DataFrame([["000001.SZ", "ST测试", "20260625", "ST", "风险警示"]], columns=dataset.origin)
+
+        def stock_st(**params):
+            api.calls.append(params)
+            return rows
+
+        monkeypatch.setattr(api, "stock_st", stock_st, raising=False)
+        frame = dataset.transform(dataset.fetch({"trade_date": "20260625"}))
+        assert api.calls[-1]["fields"] == "ts_code,name,trade_date,type,type_name"
+        assert api.calls[-1]["limit"] == 1000
+        assert frame.schema["trade_date"] == pl.Date
+        assert frame["date"].to_list() == ["2026-06-25"]

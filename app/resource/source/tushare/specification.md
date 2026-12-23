@@ -10,7 +10,7 @@
 | 提供方 | Tushare（中国第三方数据组织），`provider = tushare` |
 | 时区 | 数据集内所有日期按 `Asia/Shanghai` 解释，Tushare 的日期是中国日期 |
 | 写入模式 | 全部数据集 `overwrite`：同一分区重跑会替换，不会产生重复记录 |
-| 数据集数量 | 28 个：20 个 `delta_*`（增量，按日期分区），8 个 `full_*`（全量快照，按 `snapshotdate` 分区） |
+| 数据集数量 | 40 个：31 个 `delta_*`（增量，按日期分区），9 个 `full_*`（全量快照，按 `snapshotdate` 分区） |
 | 配置 | `settings/system.yaml` 的 `fnt_local` vault 下 `tushare` 数据源，密钥用 `${FORTRESS_TUSHARE_KEY}`（本地读 `settings/.env`） |
 | 依赖 | 可选 extra `s_tushare`（`tushare`、`six`） |
 
@@ -20,22 +20,25 @@
 
 - `date` 是事实日期，不是运行日：多数是 `trade_date`，`delta_fund_dividend` 是公告日 `ann_date`，`delta_rate_lpr` 和 `delta_rate_shibor` 是它们自己的 `date`，`delta_fx_dayline` 的 `trade_date` 是 GMT 日期。所以晚到的数据或回补的数据，都会落在它所描述的那一天的分区里，重跑只覆盖那一天。
 - 一次运行可能写入多个分区，也可能一个都不写（非交易日、周末、LPR 未发布的日子，Tushare 返回空，运行记为成功，0 个文件）。
-- 非交易日不做特殊处理，直接请求，返回空。
+- 非交易日不做特殊处理，直接请求，返回空。按代码取数的四个数据集例外，见第 3 节第 5 条。
 
 ### 2.2 `full_*`：全量快照，分区键 `snapshotdate`
 
 - 每次运行抓取整张表，`snapshotdate` 是抓取当天（中国日期）。同一天重跑覆盖当天快照，不同天的快照并存。
 - 没有日期窗口，不能按日期回补，回补脚本不跑这一类。
 
+ST 变更按发布日期取数，新股将发行日映射为同一天的 start_date 和 end_date。管理层薪酬接口要求股票代码，默认从 stock_basic 取上市、退市和暂停上市代码，每批 5 个，按公告日窗口在本地过滤。接口的 end_date 指报告期，不能用作公告日上界。该数据集每次都需扫描历史，回补宜一次传完整日期范围。
+
 ## 3. delta 的取数规则（基类 `TushareDeltaDataset`）
 
 1. **一次调用只取一天**。Tushare 对单次查询的 `offset` 上限是 100000，窗口越长越容易超过，所以窗口 `start_date` .. `end_date` 在基类里被拆成逐日调用后合并。给定单日参数（见 `date_param`）则只调用一次。
-2. **默认只取今天**（中国时间）。没有给 `start_date`、`end_date` 和日期参数时，窗口是 `today - lookback_days` .. `today`，`lookback_days` 默认 0。例外见第 4 节：`delta_etf_sharesize`、`delta_index_global_main_dayline`、`delta_fx_dayline`、`delta_fund_dividend` 默认取昨天和今天。
+2. **默认只取今天**（中国时间）。没有给 `start_date`、`end_date` 和日期参数时，窗口是 `today - lookback_days` .. `today`，`lookback_days` 默认 0。例外见第 4 节：`delta_stock_suspend`、`delta_etf_sharesize`、`delta_index_global_main_dayline`、`delta_fx_dayline`、`delta_fund_dividend` 默认取昨天和今天。`delta_stock_ipo` 默认回看 20 天，见 4.3。
 3. **日期参数名**由 `date_param` 声明，默认 `trade_date`；`fund_div` 用 `ann_date`，`shibor` 和 `shibor_lpr` 用 `date`。这些参数名已用真实 token 逐个验证。
 4. **`fields` 默认是 `origin` 的全部列**，否则 Tushare 会漏掉部分列。
 5. **按代码取数**（`code_list`）：沪市和深市申赎清单单日数据量接近或超过 10 万行，所以先用 `etf_basic` 列出该交易所的全部 ETF（含已退市），每个代码调用一次，窗口原样传给接口。这时窗口要保持很短，回补脚本是一天一个 run。
-6. **限流**：每个数据集有 `coolant`（两次调用之间固定休眠）和默认 `jitter`（0 到 0.2 秒随机），调用失败按 `retry` 重试 3 次，间隔 30 秒。技术因子接口每分钟只有 30 次，所以休眠 2 秒。一次 run 内按天循环才会休眠，两个 run 之间不休眠，回补要自己控制节奏。声明了 `rate_per_minute` 的数据集（两个申赎清单）改用限速器：一次 run 内所有线程的每一次 API 调用（含分页和 `etf_basic`）共用一个限速器，不再用 `coolant` 和 `jitter`。
-7. **并发**：`max_workers` 默认 1（串行）。两个申赎清单设为 4 个线程，按 ETF 代码并发取数，限速 400 次/分钟（10000 积分以上是 500 次/分钟）。线程只在 `fetch` 内部，结果按代码顺序合并，`transform` 和写入仍是一次；任何一个代码最终失败，整个 run 失败，不写入。
+   - **交易日检查**：沪市和深市申赎清单（`trading_days_only = True`）以及筹码数据集（按股票代码取数），取数前先用上交所日历（`trade_cal`，`is_open=1`）查一次。窗口内没有交易日就直接返回空表，不再逐代码调用，周末和节假日因此不产生每个代码一次的调用；有交易日时，窗口收窄到第一个和最后一个交易日。指定 `ts_code` 时不查日历。日历接口失败会让 run 失败，不当作休市。`delta_stock_rewards` 按公告日分区，公告可以发在非交易日，所以不用这个检查。
+6. **限流**：每个数据集有 `coolant`（两次调用之间固定休眠）和默认 `jitter`（0 到 0.2 秒随机），调用失败按 `retry` 重试 3 次，间隔 30 秒。技术因子接口每分钟只有 30 次，所以休眠 2 秒。一次 run 内按天循环才会休眠，两个 run 之间不休眠，回补要自己控制节奏。声明了 `rate_per_minute` 的数据集（申赎清单、筹码和管理层薪酬）改用限速器：一次 run 内所有线程的每一次 API 调用（含分页和 `etf_basic`）共用一个限速器，不再用 `coolant` 和 `jitter`。
+7. **并发**：`max_workers` 默认 1（串行）。两个申赎清单设为 4 个线程，按 ETF 代码并发取数，限速 400 次/分钟（10000 积分以上是 500 次/分钟）。筹码成本与胜率按股票代码使用 4 个线程，共享 240 次/分钟，按[特色数据频次](https://tushare.pro/document/1?doc_id=290)的 300 次/分钟预留 20% 余量。线程只在 `fetch` 内部，结果按代码顺序合并，`transform` 和写入仍是一次；任何一个代码最终失败，整个 run 失败，不写入。
 8. **运行日志**：基类 `run` 会记录调用参数、开始和结束时间（中国时间）、耗时、成功或失败（失败带异常）。
 7. **空结果**：`fetch` 没有任何数据时返回无列的空表，写入层对空表直接跳过，不报错。
 
@@ -43,7 +46,7 @@
 
 ### 4.0 `lookback_days = 1` 的四个数据集（2026-12-21 确认）
 
-其余 `delta_*` 默认只取今天，下面四个默认取昨天和今天，由次日 08:45（北京时间）的盘前任务补齐前一天的数据。原因是它们在当天晚上 20:30 取不到完整数据：
+停复牌数据在 09:25 和 20:30 均查询昨天和今天，次日补齐 21:28 的晚间更新。下面四个默认取昨天和今天，由次日 08:45（北京时间）的盘前任务补齐前一天的数据。原因是它们在当天晚上 20:30 取不到完整数据：
 
 | 数据集 | 当天晚上 20:30 的情况 | 次日盘前能否补齐 |
 |---|---|---|
@@ -70,12 +73,32 @@
 
 两个技术因子接口每分钟 30 次（5000 积分，8000 积分以上 500 次），休眠固定 2 秒。回补多天时，脚本里每一天是一个独立的 run，不会自动再休眠，这是审计时要注意的点。
 
+### 4.3 `delta_stock_ipo` 的 `lookback_days = 20`（2026-12-23 实测）
+
+- **原因**：`new_share` 按发行日 `ipo_date` 分区。发行日当天写入的行里，`issue_date`（上市日）是空，`ballot`（中签率）是占位的 0.00，要在之后几天才补上。2026-12-23 实测：`ipo_date` 为 1216 的行 `issue_date` 仍为空（5 个交易日后）、`ballot` 已为 0.02；1222 和 1223 的 `ballot` 都是 0.00。
+- **为什么是 20**：近期 7 只新股从发行日到上市日是 9 到 13 个自然日，20 天覆盖 13 天并留有余量。实测只能看出当前哪些列是空的，看不出 `issue_date` 在上市前几天才有值，所以宁大勿小。窗口外的行不会再更新。
+- **成本**：窗口 21 天就是每个 run 21 次 `new_share` 小调用，没有休眠限速。
+- **是否产生重复或误删**：不会。写入是 `overwrite`；窗口内没有新股的日子返回空表，写入层跳过，不会清掉已有分区。
+- **调度**：只在盘后任务（`delta_*` 通配）里跑，不需要进盘前任务。
+- **对回补的影响**：回补脚本显式传了 `start_date` 和 `end_date`，不使用 `lookback_days`。回补的历史日期数据已经完整。
+- **注意**：`new_share` 也会返回未来发行日的行，价格、市盈率、募集资金都是 0 占位，这些行落在它们自己的发行日分区，当天及之后的 run 会重写。
+
 ## 5. delta 数据集清单
 
 | 数据集 | 接口 | `date_param` | 取数方式 | 分页（行数 × 最大页数） | 休眠 | 列数 | 单日行数 | 内容和说明 |
 |---|---|---|---|---|---|---|---|---|
 | `delta_etf_adjfactor` | `fund_adj` | `trade_date` | 按天 | 2000 × 100 | 0 | 3 | 2,252 | ETF 复权因子 |
 | `delta_etf_dayline` | `fund_daily` | `trade_date` | 按天 | 5000 × 100 | 0 | 11 | 2,191 | ETF 日线行情（开高低收、成交量、成交额）。接口要求 `ts_code` 或 `trade_date` 至少一个，窗口单独不行 |
+| `delta_stock_st_change` | `st` | `pub_date` | 按天 | 1000 × 100 | 0 | 7 | 未实测 | ST风险警示变更 |
+| `delta_stock_ipo` | `new_share` | `ipo_date` | 按天 | 2000 × 100 | 0 | 12 | 未实测 | 新股发行 |
+| `delta_stock_rewards` | `stk_rewards` | `ann_date` | 按代码分批，公告日过滤 | 1000 × 100 | 100 次/分钟 | 7 | 未实测 | 管理层薪酬和持股 |
+| `delta_stock_chips` | `cyq_perf` | `trade_date` | 按股票 | 6000 × 100 | 240 次/分钟，4 线程 | 11 | 未实测 | A股筹码成本与胜率，2018-02-01 起。按上市区间筛选 L、D、P 股票，每只股票一次查询整个窗口，回补宜合并日期以节省每日额度 |
+| `delta_stock_dayline` | `daily` | `trade_date` | 按天 | 6000 × 100 | 0 | 13 | 未实测 | 未复权日线，停牌期间无数据 |
+| `delta_stock_limit` | `stk_limit` | `trade_date` | 按天 | 5800 × 100 | 0 | 7 | 未实测 | 全市场涨跌停价，保留 A/B 股和基金 |
+| `delta_stock_suspend` | `suspend_d` | `trade_date` | 按天 | 5000 × 100 | 0 | 4 | 未实测 | 每日停复牌及日内停牌时段 |
+| `delta_stock_adjfactor` | `adj_factor` | `trade_date` | 按天 | 5000 × 100 | 0 | 3 | 未实测 | 股票复权因子 |
+| `delta_stock_basicindicator` | `daily_basic` | `trade_date` | 按天 | 6000 × 100 | 0 | 19 | 未实测 | 股票每日基本面指标 |
+| `delta_stock_st` | `stock_st` | `trade_date` | 按天 | 1000 × 100 | 0 | 5 | 未实测 | 每日 ST 股票列表，历史从 2000-01-01 起 |
 | `delta_etf_limit` | `etf_limit` | `trade_date` | 按天 | 3000 × 100 | 0 | 7 | 2,256 | ETF 每日涨跌停价。当天 08:40 左右发布，之前运行取不到今天 |
 | `delta_etf_sharesize` | `etf_share_size` | `trade_date` | 按天，**默认昨天加今天** | 5000 × 100 | 0 | 8 | 1,754 | ETF 份额和规模，次日 08:30 左右发布，见 4.0 和 4.1 |
 | `delta_etf_shbasket` | `etf_sh_cons` | `trade_date` | **按 ETF 代码**（沪市，`etf_basic`） | 3000 × 300 | 限速 400/分钟，4 线程 | 10 | 121,246 | 沪市 ETF 申赎清单（PCF）成分明细，盘前披露。单日超过 10 万行，必须按代码取，需要 8000 积分 |
@@ -100,6 +123,7 @@
 | 数据集 | 接口 | 分页 | 列数 | 内容和说明 |
 |---|---|---|---|---|
 | `full_tradedates` | `trade_cal` | 5000 × 10 | 4 | 交易日历（交易所、日历日期、是否交易日、上一个交易日） |
+| `full_stock_list` | `stock_basic` | 6000 × 10 | 17 | 股票基础信息，默认分别查询 L、D、P、G（Tushare 不支持 `UN`），支持指定 list_status |
 | `full_etf_list` | `etf_basic` | 5000 × 10 | 14 | ETF 列表（含上市状态、交易所）。`delta_etf_shbasket` 和 `delta_etf_szbasket` 的代码来源接口同为 `etf_basic` |
 | `full_etf_index` | `etf_index` | 5000 × 10 | 8 | ETF 跟踪的基准指数 |
 | `full_index_list` | `index_basic` | 8000 × 10 | 13 | 指数列表，单次约 10,857 行 |
@@ -114,6 +138,13 @@
 
 | 数据集 | 数据可得时间 | 依据 | 在哪个任务里取 |
 |---|---|---|---|
+| `delta_stock_chips` | 每日约 18:00 至 19:00 | [文档](https://tushare.pro/document/2?doc_id=293) | 盘后 20:30 |
+| `delta_stock_dayline` | 15:00–16:00 | [文档](https://tushare.pro/document/2?doc_id=27) | 盘后 20:30 |
+| `delta_stock_limit` | 交易日约 09:00 | [文档](https://tushare.pro/document/2?doc_id=183) | 盘前 09:25 |
+| `delta_stock_suspend` | 每天更新 10 次，最后一次 21:28，入库稍晚 | [文档](https://tushare.pro/document/2?doc_id=214) | 盘前 09:25 和盘后 20:30，默认昨天加今天 |
+| `delta_stock_adjfactor` | 09:15–09:20 | [文档](https://tushare.pro/document/2?doc_id=28) | 盘前 09:25 |
+| `delta_stock_basicindicator` | 15:00–17:00 | [文档](https://tushare.pro/document/2?doc_id=32) | 盘后 20:30 |
+| `delta_stock_st` | 每天上午 09:20 更新 | [文档](https://tushare.pro/document/2?doc_id=397) | 盘前 09:25 取当天 |
 | `delta_etf_limit` | 当天 08:40 | 代码 | 盘前 |
 | `delta_etf_shbasket`、`delta_etf_szbasket` | 当天盘前披露 | 代码 | 盘前 |
 | `delta_etf_adjfactor` | 文档没写，08:45 能不能取到当天要实测 | 未验证 | 盘前和盘后各取一次，默认只取当天，见下 |
@@ -127,7 +158,7 @@
 | `delta_etf_dayline`、`delta_etf_techfactor`、`delta_index_techfactor`、`delta_future_dayline`、`delta_option_dayline`、`delta_option_factor`、`delta_index_main_dayline`、`delta_market_dailyinfo`、`delta_fx_midrate` | 当天收盘后，具体时间文档没写 | 未验证 | 盘后 |
 
 - `delta_etf_adjfactor` 盘前和盘后各取一次，默认只取当天（`lookback_days = 0`）。文档没写它几点发布，所以两次都跑：08:45 取到就先落地，取不到是空表，写入层跳过，不报错；20:30 再取一次，同一天的分区被整体覆盖，不会重复。实测出它的发布时间后，可以只保留其中一个。
-- 两个 FC 任务在 `app-ynt-cloud` 的 `platforms/ynt-cloud/modules/fortress/module.yml`：盘前 08:45（UTC 00:45）和盘后 20:30（UTC 12:30），cron 按 UTC 写。
+- 三个 Tushare FC 任务在 `app-ynt-cloud` 的 `platforms/ynt-cloud/modules/fortress/module.yml`：盘前 08:45（UTC 00:45）、盘前 ST、股票复权因子、涨跌停价和停复牌 09:25（UTC 01:25）和盘后 20:30（UTC 12:30），cron 按 UTC 写。
 - 盘后任务 20:30 能取到的当天数据，以收盘后行情为主；上表"未验证"的时间要等一个交易日实测，记下每个数据集第一次能取到当天数据的时间。
 
 ### 7.1 本地回补一天的耗时（2026-12-21 实测和推算）

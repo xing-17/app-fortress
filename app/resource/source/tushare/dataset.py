@@ -356,6 +356,10 @@ class TushareDeltaDataset(TushareDataset):
         code_list (tuple[str, dict] | None):
             API method and params that list the codes, default is None. When set, `fetch` calls the
             dataset method once per code with the whole window, so keep the window short
+        trading_days_only (bool):
+            Default is False. When True, a code-by-code fetch asks the SSE calendar once first, returns nothing
+            if the window has no trading day, and narrows the window to its first and last trading day.
+            Do not set it for a date that is not a trading day by nature, such as an announcement date
 
     Methods:
     ----------
@@ -370,6 +374,7 @@ class TushareDeltaDataset(TushareDataset):
     date_param: ClassVar[str] = "trade_date"
     lookback_days: ClassVar[int] = 0
     code_list: ClassVar[tuple[str, dict[str, str]] | None] = None
+    trading_days_only: ClassVar[bool] = False
 
     def _to_day(
         self,
@@ -414,6 +419,25 @@ class TushareDeltaDataset(TushareDataset):
             _msg: str = f"Param 'start_date' {_start} is after 'end_date' {_end}"
             raise ValueError(_msg)
         return [(_first + timedelta(days=_i)).strftime("%Y%m%d") for _i in range((_last - _first).days + 1)]
+
+    # First and last trading day of the day or window in `params`, None when there is none
+    def _open_window(
+        self,
+        params: dict,
+    ) -> tuple[str, str] | None:
+        if params.get(self.date_param):
+            _first = _last = params[self.date_param]
+        else:
+            _days: list[str] = self._window_dates(params)
+            _first, _last = _days[0], _days[-1]
+        _calendar: pl.DataFrame = self.call(
+            "trade_cal",
+            {"exchange": "SSE", "start_date": _first, "end_date": _last, "is_open": "1", "fields": "cal_date"},
+        )
+        if _calendar.is_empty():
+            return None
+        _open: list[str] = sorted(_calendar["cal_date"].cast(pl.String).to_list())
+        return _open[0], _open[-1]
 
     # One API call with its pages, none of the delta windowing
     def _fetch_once(
@@ -488,6 +512,12 @@ class TushareDeltaDataset(TushareDataset):
         _params: dict = self._default_params(params)
 
         if self.code_list is not None and not _params.get("ts_code"):
+            if self.trading_days_only:
+                _window = self._open_window(_params)
+                if _window is None:
+                    return pl.DataFrame()
+                if not _params.get(self.date_param):
+                    _params["start_date"], _params["end_date"] = _window
             _method, _listing_params = self.code_list
             _listing: pl.DataFrame = self.call(_method, {**_listing_params, "fields": "ts_code"})
             _codes: list[str] = [] if _listing.is_empty() else _listing["ts_code"].to_list()

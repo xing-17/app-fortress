@@ -257,6 +257,14 @@ class TestDeltaFetch:
         _dataset.fetch({"ts_code": "510050.SH"})
         assert [_c["ts_code"] for _c in api.calls] == ["510050.SH"]
 
+    def test_trading_days_only_is_off_by_default(self, session, log_stream, api):
+        class _ByCode(DemoDeltaDataset):
+            code_list: ClassVar[tuple[str, dict[str, str]] | None] = ("etf_basic", {"exchange": "SH"})
+
+        api.etfbasic = pd.DataFrame({"ts_code": ["510050.SH"]})
+        _ByCode(session=session, log_stream=log_stream).fetch({"trade_date": "20200104"})
+        assert all(_c.get("exchange") != "SSE" for _c in api.calls)
+
     def test_no_codes_is_an_empty_frame(self, session, log_stream, api):
         class _ByCode(DemoDeltaDataset):
             code_list: ClassVar[tuple[str, dict[str, str]] | None] = ("etf_basic", {"exchange": "SH"})

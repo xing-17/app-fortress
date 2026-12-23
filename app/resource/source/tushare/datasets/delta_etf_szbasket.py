@@ -116,6 +116,7 @@ class DeltaETFSzbasket(TushareDeltaDataset):
     rate_per_minute: ClassVar[int | None] = 400
     max_workers: ClassVar[int] = 4
     code_list: ClassVar[tuple[str, dict[str, str]] | None] = ("etf_basic", {"exchange": "SZ"})
+    trading_days_only: ClassVar[bool] = True
     # [Inherited] lookback_days: ClassVar[int] = 0
     # [Inherited] jitter: ClassVar[Jitter]
     # [Inherited] retry: ClassVar[Retry]
