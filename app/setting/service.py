@@ -164,7 +164,7 @@ class DRASetting(IAbstractSetting):
         description="[Optional] Max concurrent sessions",
     )
     max_session_idle_seconds: float = Field(
-        default=600.0,
+        default=3600.0,
         ge=0,
         description="[Optional] Max idle time before a session is closed, 0 disables",
     )

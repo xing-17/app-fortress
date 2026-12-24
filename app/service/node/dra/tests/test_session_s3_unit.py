@@ -135,8 +135,9 @@ class TestDRASessionS3Read:
 
     def test_anonymous_mount_cannot_read_private_data(self, s3_endpoint):
         _mount_obj = _mount(s3_endpoint, key_id=None, secret=None, session_token=None)
-        with pytest.raises(DRAQueryError):
-            DRASession({"cloud.ds": _mount_obj})
+        with DRASession({"cloud.ds": _mount_obj}) as _session:
+            with pytest.raises(DRAQueryError):
+                _session.query("SELECT id FROM cloud.ds")
 
     def test_max_rows_applies_to_remote_data(self, s3_endpoint):
         _limits = DRALimits(max_rows=2)
@@ -231,8 +232,9 @@ class TestDRASessionS3Secrets:
 
     def test_unreachable_endpoint_error_hides_secret(self):
         _mount_obj = _mount(f"127.0.0.1:{_free_port()}")
-        with pytest.raises(DRAQueryError) as _info:
-            DRASession({"cloud.ds": _mount_obj})
+        with DRASession({"cloud.ds": _mount_obj}) as _session:
+            with pytest.raises(DRAQueryError) as _info:
+                _session.query("SELECT id FROM cloud.ds")
         assert _SECRET not in str(_info.value)
         assert _TOKEN not in str(_info.value)
 

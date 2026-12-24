@@ -688,30 +688,30 @@ class TestQuery:
         service.query(_BOB, _SQL)
         assert service._pool.session("alice") is not service._pool.session("bob")
 
-    def test_empty_dataset_is_not_mounted(self, service, vault):
+    def test_empty_dataset_cannot_be_queried(self, service, vault):
         _write(vault, "alpha", pl.DataFrame({"a": [1]}))
-        with pytest.raises(Exception, match="beta"):
+        with pytest.raises(Exception, match="cannot mount src.beta"):
             service.query(_ALICE, "SELECT * FROM src.beta")
+
+    def test_empty_dataset_does_not_break_the_others(self, service, vault):
+        _write(vault, "alpha", pl.DataFrame({"a": [1]}))
+        assert service.query(_ALICE, "SELECT a FROM src.alpha").rows == [[1]]
 
     def test_catalog_failure_identifies_the_session_and_mounts(self, service, vault, log):
         _write(vault, "alpha", pl.DataFrame({"a": [1]}))
         service.query(_ALICE, _SQL)
         _built = next(c.kwargs["metadata"] for c in log.info.call_args_list if c.args[0] == "DRA session built")
         _ok = log.info.call_args.kwargs["metadata"]
-        assert _built["datasets"] == ["src.alpha"]
-        with pytest.raises(Exception, match="beta"):
-            service.query(_ALICE, "SELECT * FROM src.beta")
+        assert _built["datasets"] == ["src.alpha", "src.beta"]
+        with pytest.raises(Exception, match="gamma"):
+            service.query(_ALICE, "SELECT * FROM src.gamma")
         _failed = log.info.call_args.kwargs["metadata"]
         assert _built["session_id"] == _ok["session_id"] == _failed["session_id"]
         assert _failed["stage"] == "query"
         assert _failed["cause"] == "CatalogException"
-        assert _failed["mounts"] == 1
+        assert _failed["mounts"] == 2
         assert _failed["duration_ms"] >= 0
         assert _failed["session_age_s"] >= _ok["session_age_s"]
-
-    def test_no_mountable_dataset_is_rejected(self, service):
-        with pytest.raises(DRARejectedError, match="at least one mount"):
-            service.query(_ALICE, "SELECT 1")
 
     def test_non_select_is_rejected_and_logged(self, service, vault, log):
         _write(vault, "alpha", pl.DataFrame({"a": [1]}))

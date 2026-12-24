@@ -80,10 +80,10 @@ On `start` the node fails the running records of its own name that an earlier pr
 
 | Step | Who | What |
 |---|---|---|
-| 1. Mounts | `NodeService._mounts` | Every dataset with at least one data file becomes a `DRAMount` named `<source>.<dataset>` (from `dataset_mount(vault, dataset)`): the files of all partitions of the origin tier, the scope is the `partitions/` folder alone. Rows also carry `_frts_run_id` and `_frts_run_datetime`. Empty datasets are skipped, a view over no files cannot be created. |
+| 1. Mounts | `NodeService._mounts` | Every dataset becomes a `DRAMount` named `<source>.<dataset>` (from `dataset_mount(vault, dataset)`): the files of all partitions of the origin tier, the scope is the `partitions/` folder alone. Rows also carry `_frts_run_id` and `_frts_run_datetime`. No file is listed here; a dataset without files fails with `cannot mount` when a statement names it. |
 | 2. Pool | `NodeService.__init__` | Builds `DRAPool` with `_build_session` as factory, `setting.dra.max_sessions`, `max_session_idle_seconds`, and `_log_session_closed` as `on_close`. |
-| 3. Session build | `NodeService._build_session` | `setting.dra` is validated into `DRALimits`; a `DRASession(mounts, limits)` is created. All mounts are fixed at this point. |
-| 4. Lease | `NodeService.query` | `pool.lease(caller.name)`: one session per principal, built on first use. Over capacity, the least recently used idle session is evicted; if all are busy, `DRABusyError`. |
+| 3. Session build | `NodeService._build_session` | `setting.dra` is validated into `DRALimits`; a `DRASession(mounts, limits)` is created. The set of datasets is fixed at this point, their views are created later, on first use. |
+| 4. Lease | `NodeService.query` | `pool.lease(caller.name)`: one session per principal, built on first use outside the pool lock. Over capacity, the least recently used idle session is evicted once the new one is built; if all are busy, `DRABusyError`. |
 | 5. Credential refresh | `NodeService._refresh_session` | Inside the lease, if the session holds secrets and `refresh_interval_seconds` has passed, mounts are re-resolved and `session.refresh(mounts)` replaces the credentials without a rebuild. Any non-DRA failure becomes `DRARefreshError` carrying only the exception type, never the secret. |
 | 6. Execute | `DRASession.query` | `DRAGuard` checks one SELECT, the locked DuckDB runs it under `DRALimits` (timeout, rows, size, memory). Returns `DRADataResult`, possibly `truncated`. |
 | 7. Log | `NodeService.query` | `DRAError` is logged as a warning (error type only) and re-raised; success is logged with `rows` and `elapsed_ms`. SQL is cut to 500 characters in the log. |

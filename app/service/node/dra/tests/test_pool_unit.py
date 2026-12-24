@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from app.service.node.dra.errors import DRABusyError
@@ -210,3 +212,121 @@ class TestIntrospection:
 
     def test_session_of_an_unknown_key_is_none(self):
         assert _Env().pool.session("a") is None
+
+
+class _Gate:
+    """A factory that blocks until opened, to hold a build in flight."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.entered = threading.Event()
+        self.open = threading.Event()
+        self.fail = fail
+        self.calls = 0
+
+    def __call__(self) -> _FakeSession:
+        self.calls += 1
+        self.entered.set()
+        assert self.open.wait(5)
+        if self.fail:
+            raise RuntimeError("build failed")
+        return _FakeSession()
+
+
+def _lease_in_thread(pool: DRAPool, key: str, out: list, errors: list) -> threading.Thread:
+    def _run() -> None:
+        try:
+            with pool.lease(key) as _session:
+                out.append(_session)
+        except BaseException as e:
+            errors.append(e)
+
+    _t = threading.Thread(target=_run)
+    _t.start()
+    return _t
+
+
+class TestConcurrentBuild:
+    def test_a_slow_build_does_not_block_other_keys(self):
+        _gate = _Gate()
+        _builds = iter([_gate, _FakeSession])
+        _pool = DRAPool(factory=lambda: next(_builds)(), max_sessions=2)
+        _out: list = []
+        _errors: list = []
+        _slow = _lease_in_thread(_pool, "slow", _out, _errors)
+        assert _gate.entered.wait(5)
+        with _pool.lease("fast") as _fast:
+            assert isinstance(_fast, _FakeSession)
+        _gate.open.set()
+        _slow.join(5)
+        assert _errors == []
+        assert len(_out) == 1
+
+    def test_callers_of_one_key_share_a_single_build(self):
+        _gate = _Gate()
+        _pool = DRAPool(factory=_gate, max_sessions=1)
+        _out: list = []
+        _errors: list = []
+        _threads = [_lease_in_thread(_pool, "a", _out, _errors) for _ in range(4)]
+        assert _gate.entered.wait(5)
+        _gate.open.set()
+        for _t in _threads:
+            _t.join(5)
+        assert _errors == []
+        assert _gate.calls == 1
+        assert len(_out) == 4
+        assert all(s is _out[0] for s in _out)
+
+    def test_waiters_get_the_error_of_a_failed_build(self):
+        _gate = _Gate(fail=True)
+        _pool = DRAPool(factory=_gate, max_sessions=1)
+        _out: list = []
+        _errors: list = []
+        _threads = [_lease_in_thread(_pool, "a", _out, _errors) for _ in range(3)]
+        assert _gate.entered.wait(5)
+        _gate.open.set()
+        for _t in _threads:
+            _t.join(5)
+        assert _out == []
+        assert len(_errors) == 3
+        assert _pool.keys() == []
+
+    def test_a_key_can_be_built_again_after_a_failed_build(self):
+        _env = _Env(max_sessions=1)
+        _env.fail = True
+        with pytest.raises(RuntimeError):
+            _env.use("a")
+        _env.fail = False
+        assert _env.use("a") is not None
+        assert _env.pool.keys() == ["a"]
+
+    def test_a_build_in_flight_holds_its_slot(self):
+        _gate = _Gate()
+        _pool = DRAPool(factory=_gate, max_sessions=1)
+        _out: list = []
+        _errors: list = []
+        _t = _lease_in_thread(_pool, "a", _out, _errors)
+        assert _gate.entered.wait(5)
+        with pytest.raises(DRABusyError):
+            with _pool.lease("b"):
+                pass
+        _gate.open.set()
+        _t.join(5)
+        assert _errors == []
+
+    def test_the_victim_stays_until_the_replacement_is_built(self):
+        _first = _FakeSession()
+        _gate = _Gate()
+        _builds = iter([lambda: _first, _gate])
+        _pool = DRAPool(factory=lambda: next(_builds)(), max_sessions=1)
+        with _pool.lease("a"):
+            pass
+        _out: list = []
+        _errors: list = []
+        _t = _lease_in_thread(_pool, "b", _out, _errors)
+        assert _gate.entered.wait(5)
+        assert not _first.closed
+        _gate.open.set()
+        _t.join(5)
+        assert _errors == []
+        assert _first.closed
+        assert _pool.keys() == ["b"]

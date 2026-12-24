@@ -74,16 +74,19 @@ class TestDRASessionInit:
     def test_unmatched_glob_is_a_query_error(self, tmp_path):
         _empty = tmp_path / "empty"
         _empty.mkdir()
-        with pytest.raises(DRAQueryError, match="cannot mount sales.orders"):
-            DRASession({"sales.orders": _mount_of(_empty)})
+        with DRASession({"sales.orders": _mount_of(_empty)}) as _session:
+            with pytest.raises(DRAQueryError, match="cannot mount sales.orders"):
+                _session.query("SELECT * FROM sales.orders")
 
-    def test_one_bad_mount_rejects_whole_session(self, tmp_path, orders_dir):
+    def test_one_bad_mount_only_fails_its_own_dataset(self, tmp_path, orders_dir):
         _mounts = {
             "sales.orders": _mount_of(orders_dir),
             "sales.missing": _mount_of(tmp_path / "missing"),
         }
-        with pytest.raises(DRAError):
-            DRASession(_mounts)
+        with DRASession(_mounts) as _session:
+            assert _session.query("SELECT count(*) FROM sales.orders").rows == [[5]]
+            with pytest.raises(DRAError):
+                _session.query("SELECT * FROM sales.missing")
 
     def test_default_limits_are_used(self, session):
         assert session._limits == DRALimits()
@@ -197,6 +200,80 @@ class TestDRASessionQuery:
         assert session.query("SELECT 1").rows == [[1]]
 
 
+class TestDRASessionLazyMount:
+    def test_nothing_is_mounted_until_a_statement_names_it(self, session):
+        assert session._mounted == set()
+        session.query("SELECT 1")
+        assert session._mounted == set()
+
+    def test_only_the_named_datasets_are_mounted(self, tmp_path, orders_dir):
+        _users = tmp_path / "users"
+        _write_parquet(_users / "u.parquet", "SELECT 1 AS id")
+        _mounts = {"sales.orders": _mount_of(orders_dir), "crm.users": _mount_of(_users)}
+        with DRASession(_mounts) as _session:
+            _session.query("SELECT count(*) FROM sales.orders")
+            assert _session._mounted == {"sales.orders"}
+            _session.query("SELECT count(*) FROM crm.users")
+            assert _session._mounted == {"sales.orders", "crm.users"}
+
+    def test_a_mounted_dataset_is_not_mounted_again(self, session, monkeypatch):
+        session.query("SELECT count(*) FROM sales.orders")
+        monkeypatch.setattr(session, "_views", {})
+        assert session.query("SELECT count(*) FROM sales.orders").rows == [[5]]
+
+    def test_the_name_in_another_source_is_not_mounted(self, tmp_path, orders_dir):
+        _other = tmp_path / "other"
+        _write_parquet(_other / "o.parquet", "SELECT 1 AS id")
+        _mounts = {"sales.orders": _mount_of(orders_dir), "crm.orders": _mount_of(_other)}
+        with DRASession(_mounts) as _session:
+            _session.query("SELECT count(*) FROM crm.orders")
+            assert _session._mounted == {"crm.orders"}
+
+    def test_definition_mounts_the_dataset(self, session):
+        session.definition("sales.orders")
+        assert session._mounted == {"sales.orders"}
+
+    def test_a_failed_mount_is_retried_on_the_next_statement(self, tmp_path):
+        _dir = tmp_path / "late"
+        _dir.mkdir()
+        with DRASession({"s.d": _mount_of(_dir)}) as _session:
+            with pytest.raises(DRAQueryError, match="cannot mount s.d"):
+                _session.query("SELECT * FROM s.d")
+            assert _session._mounted == set()
+            _write_parquet(_dir / "a.parquet", "SELECT 7 AS id")
+            assert _session.query("SELECT id FROM s.d").rows == [[7]]
+
+    def test_waiting_for_a_mount_counts_against_the_timeout(self, orders_dir):
+        with DRASession({"sales.orders": _mount_of(orders_dir)}, DRALimits(timeout_seconds=0.2)) as _session:
+            with _session._mount_locks["sales.orders"]:
+                with pytest.raises(DRAQueryTimeoutError, match="exceeded"):
+                    _session.query("SELECT count(*) FROM sales.orders")
+
+    def test_concurrent_first_queries_all_succeed(self, tmp_path):
+        _mounts = {}
+        for _i in range(4):
+            _dir = tmp_path / f"d{_i}"
+            _write_parquet(_dir / "a.parquet", f"SELECT {_i} AS id")
+            _mounts[f"s.d{_i}"] = _mount_of(_dir)
+        _results: list[int] = []
+        _errors: list[BaseException] = []
+        with DRASession(_mounts) as _session:
+
+            def _run(i: int) -> None:
+                try:
+                    _results.append(_session.query(f"SELECT id FROM s.d{i % 4}").rows[0][0])
+                except BaseException as e:
+                    _errors.append(e)
+
+            _threads = [threading.Thread(target=_run, args=(i,)) for i in range(16)]
+            for _t in _threads:
+                _t.start()
+            for _t in _threads:
+                _t.join()
+        assert _errors == []
+        assert sorted(_results) == sorted(i % 4 for i in range(16))
+
+
 class TestDRASessionSandbox:
     def test_file_outside_scope_cannot_be_read(self, tmp_path, session):
         _secret = _write_parquet(tmp_path / "secret" / "s.parquet", "SELECT 42 AS v")
@@ -301,7 +378,7 @@ class TestDRASessionDefinition:
 
     def test_vanished_file_is_a_query_error(self, session, orders_dir):
         (orders_dir / "part.parquet").unlink()
-        with pytest.raises(DRAQueryError, match="cannot describe"):
+        with pytest.raises(DRAQueryError, match="cannot mount sales.orders"):
             session.definition("sales.orders")
 
     def test_partitions_are_reported_and_queryable(self, tmp_path):

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from uuid import uuid4
 
 import duckdb
@@ -28,6 +30,9 @@ from .result import (
 
 _BATCH_ROWS = 1024
 
+# Every identifier a statement could name, a dataset is referenced only when its source and its name both appear
+_WORD = re.compile(r"[a-z_][a-z0-9_]*")
+
 # The CA bundles of the common Linux distributions, the ones DuckDB itself names in its error.
 # The S3 client reads one over TLS, which the locked engine refuses unless it is allowed.
 _CA_BUNDLES = (
@@ -47,9 +52,10 @@ class DRASession:
     """
     Read-only query session over mounted datasets
 
-    Each mount becomes a view `<source>.<dataset>`. Only a single SELECT is accepted, reads are
-    confined to the mount scopes, and the engine configuration is locked at construction, so all
-    mounts must be given up front.
+    Each mount becomes a view `<source>.<dataset>`, created the first time a statement names it: binding
+    a view reads every file of the dataset, so doing it for all mounts at once is what a large node cannot
+    afford. Only a single SELECT is accepted, reads are confined to the mount scopes, and the engine
+    configuration is locked at construction, so all mounts must be given up front.
 
     Args:
     ----------
@@ -84,7 +90,6 @@ class DRASession:
         self._limits = limits or DRALimits()
         self._lock = threading.RLock()
         self._closed = False
-        self._partitions: dict[str, list[str]] = {}
 
         # Validate everything before the engine exists
         # a rejected mount leaves nothing behind.
@@ -94,6 +99,10 @@ class DRASession:
             _scope, _glob = DRAGuard.check_mount(_mount)
             _checked[_name] = (_source, _dataset, _scope, _glob, _mount)
         self._scopes = {name: c[2] for name, c in _checked.items()}
+        self._views = {name: (c[0], c[1], c[3], c[4]) for name, c in _checked.items()}
+        self._partitions = {name: list(c[4].partitions) for name, c in _checked.items()}
+        self._mounted: set[str] = set()
+        self._mount_locks = {name: threading.Lock() for name in _checked}
 
         # Dataset name -> engine secret of each s3 mount, and the digest of what the secret holds
         _remote: dict[str, DRAMount] = {n: c[4] for n, c in _checked.items() if c[4].scheme == "s3"}
@@ -105,14 +114,15 @@ class DRASession:
         _secret_mounts = {self._secrets[n]: m for n, m in _remote.items()}
         self._con = self._connect(_sorted_scopes, _secret_mounts)
         try:
-            for _name, (_source, _dataset, _, _glob, _mount) in _checked.items():
-                self._mount(_name, _source, _dataset, _glob, _mount)
+            for _source in sorted({c[0] for c in _checked.values()}):
+                self._con.execute(f'CREATE SCHEMA IF NOT EXISTS "{_source}"')
         except BaseException:
             self._con.close()
             raise
 
     @property
     def names(self) -> list[str]:
+        """Every dataset of the session, mounted or not."""
         return list(self._scopes)
 
     @property
@@ -170,11 +180,14 @@ class DRASession:
             _cur = self._con.cursor()
 
         try:
-            _rows = _cur.execute(f'DESCRIBE "{_source}"."{_dataset}"').fetchall()
-        except duckdb.Error as e:
-            # The view is lazy
-            # a vanished or unreadable file surfaces here.
-            raise DRAQueryError(f"cannot describe {name}: {e}") from e
+            with self._budget(_cur) as (_timed_out, _deadline):
+                self._mount(_cur, name, _deadline, _timed_out)
+                try:
+                    _rows = _cur.execute(f'DESCRIBE "{_source}"."{_dataset}"').fetchall()
+                except duckdb.Error as e:
+                    if _timed_out.is_set():
+                        raise self._timeout_error() from e
+                    raise DRAQueryError(f"cannot describe {name}: {e}") from e
         finally:
             _cur.close()
 
@@ -299,30 +312,79 @@ class DRASession:
         _create = "CREATE OR REPLACE SECRET" if replace else "CREATE SECRET"
         return f"{_create} {name} ({', '.join(_parts)})"
 
+    @contextmanager
+    def _budget(
+        self,
+        cur: duckdb.DuckDBPyConnection,
+    ) -> Generator[tuple[threading.Event, float]]:
+        """Arm the timeout on `cur`, yields the event the timeout sets and the deadline in monotonic seconds."""
+        _timed_out = threading.Event()
+
+        def _stop() -> None:
+            _timed_out.set()
+            cur.interrupt()
+
+        # Interrupt must hit the cursor that runs the work, not the parent connection.
+        _timer = threading.Timer(self._limits.timeout_seconds, _stop)
+        _timer.daemon = True
+        _deadline = time.monotonic() + self._limits.timeout_seconds
+        _timer.start()
+        try:
+            yield _timed_out, _deadline
+        finally:
+            _timer.cancel()
+
+    def _timeout_error(self) -> DRAQueryTimeoutError:
+        return DRAQueryTimeoutError(f"query exceeded {self._limits.timeout_seconds}s")
+
+    def _referenced(
+        self,
+        sql: str,
+    ) -> list[str]:
+        """Datasets not mounted yet whose source and name both appear in `sql`, a name in a string only costs a mount."""
+        _words = set(_WORD.findall(sql.lower()))
+        return [
+            name
+            for name, (source, dataset, _, _) in self._views.items()
+            if name not in self._mounted and source in _words and dataset in _words
+        ]
+
     def _mount(
         self,
+        cur: duckdb.DuckDBPyConnection,
         name: str,
-        source: str,
-        dataset: str,
-        glob: str,
-        mount: DRAMount,
+        deadline: float,
+        timed_out: threading.Event,
     ) -> None:
-        # Declared partitions come from the directory names,
-        # as VARCHAR, the SQL casts what it needs.
-        if mount.partitions:
-            _options = "hive_partitioning=true, hive_types_autocast=false"
-        else:
-            _options = "hive_partitioning=false"
-        self._con.execute(f'CREATE SCHEMA IF NOT EXISTS "{source}"')
+        """Create the view of `name` on `cur` unless it exists, one caller per dataset binds it, the others wait."""
+        if name in self._mounted:
+            return
+
+        _lock = self._mount_locks[name]
+        if not _lock.acquire(timeout=max(deadline - time.monotonic(), 0)):
+            raise self._timeout_error()
         try:
-            _glob: str = DRAGuard.stringify_sql(glob)
-            self._con.execute(
-                f'CREATE OR REPLACE VIEW "{source}"."{dataset}" AS '
-                f"SELECT * FROM read_parquet({_glob}, {_options}, union_by_name=true)"
-            )
-        except duckdb.Error as e:
-            raise DRAQueryError(f"cannot mount {name}: {e}") from e
-        self._partitions[name] = list(mount.partitions)
+            if name in self._mounted:
+                return
+            _source, _dataset, _glob, _mount = self._views[name]
+            # Declared partitions come from the directory names,
+            # as VARCHAR, the SQL casts what it needs.
+            if _mount.partitions:
+                _options = "hive_partitioning=true, hive_types_autocast=false"
+            else:
+                _options = "hive_partitioning=false"
+            try:
+                cur.execute(
+                    f'CREATE OR REPLACE VIEW "{_source}"."{_dataset}" AS '
+                    f"SELECT * FROM read_parquet({DRAGuard.stringify_sql(_glob)}, {_options}, union_by_name=true)"
+                )
+            except duckdb.Error as e:
+                if timed_out.is_set():
+                    raise self._timeout_error() from e
+                raise DRAQueryError(f"cannot mount {name}: {e}") from e
+            self._mounted.add(name)
+        finally:
+            _lock.release()
 
     def _fetch(
         self,
@@ -332,51 +394,45 @@ class DRASession:
         """Run one validated statement on `cur` with the timeout and the row/size caps applied."""
         _limits = self._limits
         _max_bytes = int(_limits.max_result_mb * 1024 * 1024)
-        _timed_out = threading.Event()
-
-        def _stop() -> None:
-            _timed_out.set()
-            cur.interrupt()
-
-        # Interrupt must hit the cursor that runs the query, not the parent connection.
-        _timer = threading.Timer(_limits.timeout_seconds, _stop)
-        _timer.daemon = True
         _start = time.perf_counter()
-        _timer.start()
         try:
-            _rel = cur.sql(sql)
-            _columns = list(_rel.columns)
-            _types = [str(t) for t in _rel.types]
-            _huge_columns = [i for i, t in enumerate(_types) if t in _HUGE_INT_TYPES]
-            _rows: list[list] = []
-            _size = 0
-            _truncated_by = None
-            for _batch in _rel.to_arrow_reader(_BATCH_ROWS):
-                _room = _limits.max_rows - len(_rows)
-                if _batch.num_rows > _room:
-                    _batch = _batch.slice(0, _room)
-                    _truncated_by = "rows"
-                if _size + _batch.nbytes > _max_bytes:
-                    # Keep the share of rows that fits
-                    # so a tiny cap still returns something.
-                    _fit = int((_max_bytes - _size) * _batch.num_rows / _batch.nbytes)
-                    _batch = _batch.slice(0, _fit)
-                    _truncated_by = "size"
-                _size += _batch.nbytes
-                _values = [c.to_pylist() for c in _batch.columns]
-                for _i in _huge_columns:
-                    _values[_i] = [None if v is None else int(v) for v in _values[_i]]
-                _rows.extend(list(r) for r in zip(*_values))
-                if _truncated_by:
-                    break
-        except duckdb.Error as e:
-            if _timed_out.is_set():
-                raise DRAQueryTimeoutError(f"query exceeded {_limits.timeout_seconds}s") from e
-            if isinstance(e, duckdb.InterruptException):
-                raise DRAQueryError(str(e)) from e
-            raise DRAQueryError(f"{type(e).__name__}: {e}") from e
+            # The timeout covers mounting the datasets the statement names as well
+            with self._budget(cur) as (_timed_out, _deadline):
+                try:
+                    for _name in self._referenced(sql):
+                        self._mount(cur, _name, _deadline, _timed_out)
+                    _rel = cur.sql(sql)
+                    _columns = list(_rel.columns)
+                    _types = [str(t) for t in _rel.types]
+                    _huge_columns = [i for i, t in enumerate(_types) if t in _HUGE_INT_TYPES]
+                    _rows: list[list] = []
+                    _size = 0
+                    _truncated_by = None
+                    for _batch in _rel.to_arrow_reader(_BATCH_ROWS):
+                        _room = _limits.max_rows - len(_rows)
+                        if _batch.num_rows > _room:
+                            _batch = _batch.slice(0, _room)
+                            _truncated_by = "rows"
+                        if _size + _batch.nbytes > _max_bytes:
+                            # Keep the share of rows that fits
+                            # so a tiny cap still returns something.
+                            _fit = int((_max_bytes - _size) * _batch.num_rows / _batch.nbytes)
+                            _batch = _batch.slice(0, _fit)
+                            _truncated_by = "size"
+                        _size += _batch.nbytes
+                        _values = [c.to_pylist() for c in _batch.columns]
+                        for _i in _huge_columns:
+                            _values[_i] = [None if v is None else int(v) for v in _values[_i]]
+                        _rows.extend(list(r) for r in zip(*_values))
+                        if _truncated_by:
+                            break
+                except duckdb.Error as e:
+                    if _timed_out.is_set():
+                        raise self._timeout_error() from e
+                    if isinstance(e, duckdb.InterruptException):
+                        raise DRAQueryError(str(e)) from e
+                    raise DRAQueryError(f"{type(e).__name__}: {e}") from e
         finally:
-            _timer.cancel()
             cur.close()
 
         return DRADataResult(

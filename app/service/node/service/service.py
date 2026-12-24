@@ -983,8 +983,5 @@ class NodeService(BaseService[NodeServiceSetting]):
         _res: dict[str, DRAMount] = {}
         for _vault, _source in self._sources.values():
             for _dataset in _source.list_datasets():
-                # A view over no files cannot be created
-                if not _dataset.asset_read().list_files():
-                    continue
                 _res[f"{_source.name}.{_dataset.name}"] = dataset_mount(_vault, _dataset)
         return _res

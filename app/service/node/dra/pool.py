@@ -5,7 +5,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.service.node.dra.errors import DRABusyError
 
@@ -14,11 +14,16 @@ from .session import DRASession
 
 @dataclass
 class DRAPoolEntry:
-    session: DRASession
+    session: DRASession | None = None
     in_use: int = 0
     last_used: float = 0.0
     # Dropped from the pool while busy, the last user closes it
     retired: bool = False
+    # Set once the build ended, `error` holds why when it failed
+    ready: threading.Event = field(default_factory=threading.Event)
+    error: BaseException | None = None
+    # Idle session picked to make room for a build in flight
+    evicting: bool = False
 
 
 class DRAPool:
@@ -32,7 +37,8 @@ class DRAPool:
     Args:
     ----------
         factory (Callable[[], DRASession]):
-            Builds the session of a new key, called under the pool lock
+            Builds the session of a new key, called outside the pool lock, so a slow build blocks only the callers of
+            its own key, who all wait for that one build
         max_sessions (int):
             Max sessions held at once
         max_idle_seconds (float):
@@ -127,35 +133,73 @@ class DRAPool:
         key: str,
     ) -> DRAPoolEntry:
         _closed: list[tuple[str, str, DRASession]] = []
+        _victim_key: str | None = None
+        _victim: DRAPoolEntry | None = None
         try:
-            # Built under the lock
-            # so one key never ends up with two sessions
             with self._lock:
                 _now: float = self._clock()
                 _closed.extend(self._pop_expired(_now))
                 _entry: DRAPoolEntry | None = self._entries.get(key)
-                if _entry is None:
-                    _victim: str | None = None
-                    if len(self._entries) >= self._max_sessions:
-                        _victim = self._lru_idle_key()
-                        if _victim is None:
-                            raise DRABusyError(f"all {self._max_sessions} sessions are busy")
-                    # A failing factory must not cost the pool a healthy session
-                    _entry = DRAPoolEntry(session=self._factory())
-                    if _victim is not None:
-                        _closed.append((_victim, "lru", self._entries.pop(_victim).session))
-                    self._entries[key] = _entry
-                else:
+                if _entry is not None:
                     self._entries.move_to_end(key)
-                _entry.in_use += 1
-                _entry.last_used = _now
-                return _entry
+                    _entry.in_use += 1
+                    _entry.last_used = _now
+                    _builder: bool = False
+                else:
+                    if sum(1 for e in self._entries.values() if not e.evicting) >= self._max_sessions:
+                        _victim_key = self._lru_idle_key()
+                        if _victim_key is None:
+                            raise DRABusyError(f"all {self._max_sessions} sessions are busy")
+                        _victim = self._entries[_victim_key]
+                        _victim.evicting = True
+                    # The slot is taken now, the session is built outside the lock
+                    _entry = DRAPoolEntry(in_use=1, last_used=_now)
+                    self._entries[key] = _entry
+                    _builder = True
         finally:
             # Closing can be slow, keep it out of the lock
-            for _key, _reason, _session in _closed:
-                _session.close()
-                if self._on_close is not None:
-                    self._on_close(_key, _reason)
+            self._close(_closed)
+
+        if not _builder:
+            _entry.ready.wait()
+            if _entry.error is not None:
+                raise _entry.error
+            return _entry
+
+        try:
+            _session: DRASession = self._factory()
+        except BaseException as e:
+            # A failing factory must not cost the pool a healthy session
+            with self._lock:
+                if self._entries.get(key) is _entry:
+                    del self._entries[key]
+                if _victim is not None:
+                    _victim.evicting = False
+                _entry.error = e
+            _entry.ready.set()
+            raise
+
+        with self._lock:
+            _entry.session = _session
+            if _victim is not None and _victim_key is not None and self._entries.get(_victim_key) is _victim:
+                del self._entries[_victim_key]
+                if _victim.in_use == 0 and _victim.session is not None:
+                    _closed.append((_victim_key, "lru", _victim.session))
+                else:
+                    _victim.retired = True
+        _entry.ready.set()
+        self._close(_closed)
+        return _entry
+
+    def _close(
+        self,
+        closed: list[tuple[str, str, DRASession]],
+    ) -> None:
+        for _key, _reason, _session in closed:
+            _session.close()
+            if self._on_close is not None:
+                self._on_close(_key, _reason)
+        closed.clear()
 
     def _release(
         self,
@@ -165,7 +209,7 @@ class DRAPool:
             entry.in_use -= 1
             entry.last_used = self._clock()
             _close: bool = entry.retired and entry.in_use == 0
-        if _close:
+        if _close and entry.session is not None:
             entry.session.close()
 
     def _pop_expired(
@@ -176,13 +220,13 @@ class DRAPool:
             return []
         _res: list[tuple[str, str, DRASession]] = []
         for _key, _entry in list(self._entries.items()):
-            if _entry.in_use == 0 and now - _entry.last_used > self._max_idle_seconds:
+            if _entry.session is not None and _entry.in_use == 0 and now - _entry.last_used > self._max_idle_seconds:
                 del self._entries[_key]
                 _res.append((_key, "idle", _entry.session))
         return _res
 
     def _lru_idle_key(self) -> str | None:
         for _key, _entry in self._entries.items():
-            if _entry.in_use == 0:
+            if _entry.in_use == 0 and not _entry.evicting:
                 return _key
         return None

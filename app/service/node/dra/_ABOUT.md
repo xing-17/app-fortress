@@ -35,11 +35,11 @@ caller ─► NodeService.query(principal, sql)
                                              DRADataResult (capped, timed)
 ```
 
-1. **Mounts.** `NodeService` turns every parquet dataset into a `DRAMount` and builds a session from them. Each mount becomes a view `<source>.<dataset>`, queryable as is in SQL. Declared partition keys are exposed as VARCHAR columns.
+1. **Mounts.** `NodeService` turns every parquet dataset into a `DRAMount` and builds a session from them. Each mount becomes a view `<source>.<dataset>`, queryable as is in SQL, created **the first time a statement names it** (its source and its name both appear in the SQL). Binding a view reads every file of the dataset, so the session never does it for datasets nobody asks for. Declared partition keys are exposed as VARCHAR columns. Queries that list the catalog (`duckdb_views()`, `information_schema`) only see what was already used; use `list_datasets()` to discover.
 2. **`DRAGuard`** re-validates everything on the DRA side, the input is not trusted: identifiers (`[a-z_][a-z0-9_]*`, max 63), reserved schema names, mount schemes (`file`, `s3`), absolute paths with no `..`, patterns that stay inside their scope, and statements (exactly one, and it must be a SELECT).
 3. **`DRASession`** owns an in-memory DuckDB engine. It is configured and then locked: external access off, directory access limited to the mount scopes, no extension autoload, no spilling to disk, memory and thread limits set. All mounts must be given up front. S3 credentials live in engine secrets and can be replaced with `refresh()` without rebuilding; errors never carry them.
-4. **`DRALimits`** bounds one session: `timeout_seconds`, `max_rows`, `max_result_mb`, `memory_limit_mb`, `threads`. The dataclass defaults are 120 s, 10 000, 128, 1024 and 2, but a node builds it from `node.dra` (`DRASetting`), whose defaults are 60 s, 10 000, 128, 1024 and 4. Over the row or size cap the result is cut and marked `truncated` (`truncated_by` is `rows` or `size`); over the timeout the query is interrupted.
-5. **`DRAPool`** keeps at most `max_sessions` sessions, one per key (the caller's principal name, so callers are isolated). A new key evicts the least recently used idle session; idle ones expire after `max_idle_seconds`. A leased session is never evicted; when all are leased a new key gets `DRABusyError`. `reset()` closes idle sessions and retires busy ones.
+4. **`DRALimits`** bounds one session: `timeout_seconds`, `max_rows`, `max_result_mb`, `memory_limit_mb`, `threads`. The dataclass defaults are 120 s, 10 000, 128, 1024 and 2, but a node builds it from `node.dra` (`DRASetting`), whose defaults are 60 s, 10 000, 128, 1024 and 4. Over the row or size cap the result is cut and marked `truncated` (`truncated_by` is `rows` or `size`); over the timeout the query is interrupted. The timeout also covers creating the views the statement needs.
+5. **`DRAPool`** keeps at most `max_sessions` sessions, one per key (the caller's principal name, so callers are isolated). A new key evicts the least recently used idle session; idle ones expire after `max_idle_seconds`. A leased session is never evicted; when all are leased a new key gets `DRABusyError`. A session is built outside the pool lock, so a slow build blocks only the callers of its own key, who share that one build. `reset()` closes idle sessions and retires busy ones.
 6. **Results** are frozen pydantic models, so they are safe to share and serialise.
 
 ## Errors
@@ -57,7 +57,7 @@ caller ─► NodeService.query(principal, sql)
 
 - **One SELECT per call.** No DDL, DML, `COPY`, `ATTACH`, `PRAGMA`, or multi-statement input.
 - **Read-only, confined.** Reads stay inside the mount scopes. Do not loosen the engine lock or the guard.
-- **Mounts are fixed per session.** A changed mount set needs a new session (`refresh()` rejects it).
+- **Mounts are fixed per session.** A changed dataset set needs a new session (`refresh()` rejects it).
 - **Parquet only** for now, over `file` and `s3` schemes.
 - **Never leak secrets.** Not in messages, logs or errors; the engine keeps only a digest of what a secret holds.
 - **Results are capped.** Always check `truncated`; a truncated result is a sample, not the answer.
