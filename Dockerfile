@@ -1,4 +1,4 @@
-# Built by `make image`, which writes dist/*.whl and build/requirements.image.txt first
+# Needs dist/*.whl and build/requirements.image.txt, written by `make dist` (`make image` runs both)
 FROM python:3.12-slim AS build
 WORKDIR /build
 

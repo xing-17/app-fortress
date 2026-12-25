@@ -15,7 +15,7 @@ DOCKER_PLATFORM := linux/$(if $(filter aarch64,$(ARCH)),arm64,amd64)
 # its locked commit is built here
 ENGINE_SOURCE := $(shell sed -n 's|^source = { git = "\(https://github.com/xing-17/app-fortress-region.git\)\#\([0-9a-f]*\)" }|\1 \2|p' uv.lock)
 
-.PHONY: env install upgrade clean lint test build image up setup restart status logs mac-install mac-uninstall mac-status
+.PHONY: env install upgrade clean lint test build dist image up setup restart status logs mac-install mac-uninstall mac-status
 
 # ==== Python environment ====
 env:
@@ -100,11 +100,16 @@ build:
 	@uv build --wheel --out-dir dist
 	@echo "$(TAG) wheel built: $$(ls dist/*.whl) ✅ "
 
-image: build
+
+# Everything the image and the scheduled compute are made of: both wheels and the locked requirements
+dist: build
 	@mkdir -p build
 	@uv export --frozen --no-hashes --no-emit-project --no-emit-package app-fortress-region \
 		-o build/requirements.image.txt >/dev/null
 	@git clone -q $(word 1,$(ENGINE_SOURCE)) build/engine && git -C build/engine checkout -q $(word 2,$(ENGINE_SOURCE))
 	@uv build --wheel --out-dir dist build/engine
+	@echo "$(TAG) wheels and requirements: dist/ build/ ✅ "
+
+image: dist
 	@docker build --platform $(DOCKER_PLATFORM) -t $(IMAGE):$(APP_VERS) -t $(IMAGE):latest .
 	@echo "$(TAG) image: $(IMAGE):$(APP_VERS) $(DOCKER_PLATFORM) ✅ "

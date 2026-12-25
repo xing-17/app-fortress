@@ -3,12 +3,12 @@
 | 场景 | 节点 | 运行方式 | 入口 |
 |---|---|---|---|
 | [本机 Mac](#2-本机-mac) | `fnt` | 前台或菜单栏 | 回环；可选 Cloudflare Tunnel |
-| [AWS EC2](#3-aws-ec2主节点) | `snt` | systemd | Cloudflare Tunnel，无入站端口 |
+| [AWS EC2](#3-aws-ec2主节点) | `snt` | 容器（`app-snt-cloud` 模块） | Cloudflare Tunnel，无入站端口 |
 | [中国大陆阿里云 ECS](#4-中国大陆阿里云-ecs只读-node) | `ynt` | systemd | HTTPS 8443，只放行 `snt` |
 
 节点之间的关系见 [cluster.md](cluster.md)。建议先部署 `ynt`，再部署 `snt`，最后配置 `fnt`。
 
-`app-ynt-cloud` 和 `app-snt-cloud` 里现有的 fortress 模块仍按旧实现编写（`system.yaml`、`services.yaml`、`--setting-path`、旧的 extras），不能直接部署当前代码。本文写的是手动步骤。
+`app-ynt-cloud` 里现有的 fortress 模块仍按旧实现编写（`system.yaml`、`services.yaml`、`--setting-path`、旧的 extras），不能直接部署当前代码，第 4 节写的是手动步骤。
 
 ## 1. 配置文件
 
@@ -103,113 +103,33 @@ RuntimeETL.run(
 
 ## 3. AWS EC2（主节点）
 
-### 3.1 AWS 资源
+由 `app-snt-cloud` 的 fortress 模块部署：`pulumi up` 在本机构建 `linux/amd64` 镜像、推到 ECR，再经 SSM 在实例上用容器运行。实例、bucket、IAM、Cloudflare 隧道和 Access、定时的 Glue 任务都由模块管理。
 
-| 项目 | 值 |
-|---|---|
-| 系统 | Amazon Linux 2023，x86_64 |
-| 规格 | `t3.medium`，磁盘 30 GB |
-| 安全组 | 不开任何入站端口；出站放行 |
-| 管理 | SSM Session Manager |
-| 实例角色 | `AmazonSSMManagedInstanceCore`，加 vault bucket 的 `s3:ListBucket`、`s3:GetObject` |
-| 元数据 | 要求 IMDSv2 |
+前置：
 
-### 3.2 代码和依赖
+- 本机有 Docker、uv，git 凭据能读 `app-fortress` 和 `app-fortress-region`。
+- SSM 里已有 SecureString `/fortress/snt/env`，内容是 `NAME=value` 行，至少有 `FORTRESS_YNT_NODE_SECRET`。
+- 环境变量 `CLOUDFLARE_API_TOKEN`。
 
-准备一个对 `app-fortress` 和 `app-fortress-region` 有只读权限的 GitHub fine-grained token。
+在 `app-snt-cloud` 根目录：
 
 ```bash
-sudo dnf install -y git make
-sudo useradd --system --no-create-home --home-dir /opt/fortress --shell /bin/bash fortress
-sudo install -d -o fortress -g fortress /opt/fortress
-
-sudo -iu fortress
-git -c credential.helper=store clone https://github.com/xing-17/app-fortress.git /opt/fortress
-git config --global credential.helper store   # uv 拉引擎时复用；token 明文存在 ~/.git-credentials
-chmod 600 ~/.git-credentials
-exit
-
-cd /opt/fortress && sudo make setup
+make preview P=snt A=prod M=fortress
+make deploy P=snt A=prod M=fortress
 ```
 
-`make setup` 安装 uv 和依赖（Python 3.12），写好并启用 `fortress.service`。它可以重复执行，不会启动或重启服务。
+手写的配置只有 `components/setting/instances/snt/node.yaml`，模块补上 `name`、`secret`、bucket、`hub.access`、`web`、`mcp` 和 `peers`。
 
-### 3.3 配置
+镜像和 Glue 用的引擎版本都是 `uv.lock` 锁定的那一个。升级引擎：`uv lock --upgrade-package app-fortress-region`，推送后再部署。
 
-`/opt/fortress/settings/.env`：
+`fnt` 访问 `snt` 需要的值从 `make outputs P=snt A=prod M=fortress SECRETS=1` 里取：`settings/snt/secret`，以及 `cloudflare/access/fortress/snt/client-id`、`client-secret`。
+
+节点上排错（经 SSM Session Manager）：
 
 ```bash
-FORTRESS_NODE_SECRET=<fortress secret 生成>
-FORTRESS_YNT_NODE_SECRET=<ynt 的 secret>
-```
-
-`/opt/fortress/settings/node.yaml`：
-
-```yaml
-name: snt
-secret: ${FORTRESS_NODE_SECRET}
-vaults:
-  - name: snt_cloud
-    filesystem: s3
-    bucket: <bucket>
-    region: ap-southeast-2
-hub:
-  description: AU 主节点，悉尼 AWS，读 S3
-  display_timezone: Australia/Sydney
-  access:
-    team_domain: <team>.cloudflareaccess.com
-    users: {alice: alice@example.com}
-  web:
-    port: 8802
-    public_hosts: [<snt-web 主机名>]
-    audience: <网页应用的 AUD>
-  mcp:
-    port: 8801
-    public_hosts: [<snt-mcp 主机名>]
-    audience: <MCP 应用的 AUD>
-  peers:
-    - name: ynt
-      description: 阿里云上海，A 股和宏观数据
-      endpoint: https://<ynt EIP>:8443
-      secret: ${FORTRESS_YNT_NODE_SECRET}
-      ca_file: /opt/fortress/settings/ynt.crt
-```
-
-`ynt.crt` 从第 4 节生成的证书复制过来（只复制证书，不复制私钥）。
-
-```bash
-sudo chown -R fortress:fortress /opt/fortress/settings
-sudo chmod 700 /opt/fortress/settings
-sudo find /opt/fortress/settings -type f -exec chmod 600 {} +
-```
-
-### 3.4 Cloudflare
-
-先建好 Access 应用，再发布主机名，避免中间出现无保护的入口。
-
-| 主机名 | 隧道目标 | Access 策略 |
-|---|---|---|
-| `snt-mcp` | `http://127.0.0.1:8801` | 邮箱白名单，开启 Managed OAuth |
-| `snt-web` | `http://127.0.0.1:8802` | 邮箱白名单 |
-| `snt-node` | `http://127.0.0.1:8800` | 只允许 service token（Service Auth） |
-
-`snt-node` 只在需要让 `fnt` 访问时建。控制台步骤见 [cloudflare.md](cloudflare.md)。
-
-装隧道连接器并启动：
-
-```bash
-cd /opt/fortress
-read -rs TOKEN                                  # 粘贴 tunnel token，不进 shell 历史
-sudo CLOUDFLARED_TOKEN="$TOKEN" make setup
-sudo make restart
-sudo make status                                # 服务、隧道、端口、公网主机名
-```
-
-### 3.5 升级
-
-```bash
-sudo -iu fortress git -C /opt/fortress pull --ff-only
-cd /opt/fortress && sudo make setup && sudo make restart
+sudo docker ps
+sudo docker logs --tail 100 fortress
+sudo systemctl status cloudflared
 ```
 
 ## 4. 中国大陆阿里云 ECS（只读 node）
