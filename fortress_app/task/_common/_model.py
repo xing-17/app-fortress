@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 
 @dataclass(
@@ -11,26 +11,26 @@ from typing import Any, Literal
 )
 class TaskDefinition:
     """
-    A scheduled task: a timer trigger whose payload is the engine event it sends.
+    A scheduled task, from a schedule of the setting.
 
     Attributes:
     ----------
         function (str):
-            Function the trigger invokes, the engine records it as the owner of the runs.
+            Function or Glue job the schedule starts, the engine records it as the owner of the runs.
         trigger (str):
-            Trigger name.
+            Schedule name.
         cron (str):
-            Cron expression or `@every <n><unit>`.
+            Cron expression, see `TaskCron`.
         enabled (bool):
-            Whether the trigger fires.
+            Whether the schedule fires.
         source (str):
-            Source of the event.
+            Source it runs.
         action (str):
             `run`, `compact` or `manifest`.
-        datasets (Any):
-            Dataset patterns of the event, None is every dataset.
-        error (str):
-            Why the payload could not be read, "" when it could.
+        datasets (list[str] | None):
+            Dataset patterns, None is every dataset.
+        timezone (str):
+            IANA zone of `cron`.
 
     """
 
@@ -40,8 +40,8 @@ class TaskDefinition:
     enabled: bool
     source: str = ""
     action: str = "run"
-    datasets: Any = None
-    error: str = ""
+    datasets: list[str] | None = None
+    timezone: str = "UTC"
 
 
 @dataclass(

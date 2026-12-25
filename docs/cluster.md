@@ -100,7 +100,7 @@ hub:
 | `GET .../runs[?status=&limit=]`、`GET .../runs/{run_id}` | 运行记录、事件和文件 |
 | `POST /internal/query` `{"sql", "page_rows"?}` | 执行一次，返回第一页 |
 | `GET /internal/query/{query_id}?cursor=&page_rows=` | 翻页；超过 40 秒的查询返回 `state: running`，稍后取 |
-| `GET /internal/tasks/{function}/logs` | SLS 函数日志 |
+| `GET /internal/tasks/{function}/logs` | 函数日志（SLS）或 Glue 任务输出（CloudWatch） |
 | `GET /internal/logs`、`GET /internal/machine/snapshots` | node 日志、机器快照 |
 
 错误码：400 请求或查询错误、401 认证失败、404 不存在、408 查询超时、413 请求过大、503 查询繁忙、500 其他。

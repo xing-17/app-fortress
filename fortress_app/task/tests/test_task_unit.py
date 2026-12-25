@@ -11,7 +11,7 @@ import pytest
 
 from fortress_app.catalog import NodeCatalog
 from fortress_app.conftest import VaultKit
-from fortress_app.setting import TaskSetting, VaultSetting
+from fortress_app.setting import ScheduleSetting, TaskSetting, VaultSetting
 from fortress_app.task import (
     BaseTaskProbe,
     TaskBoard,
@@ -22,12 +22,21 @@ from fortress_app.task import (
     TaskState,
 )
 from fortress_app.task.aliyun.probe import AliyunTaskProbe
+from fortress_app.task.aws.probe import AwsTaskProbe
 
 _NOW: datetime = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
 _SETTING: TaskSetting = TaskSetting(
     region="cn-shanghai",
     account_id="1",
-    functions=["fn-demo"],
+    schedules=[
+        ScheduleSetting(
+            name="daily",
+            function="fn-demo",
+            cron="0 0 * * * *",
+            source="demo",
+            datasets=["sample_*"],
+        )
+    ],
     cache_seconds=0,
 )
 
@@ -58,9 +67,18 @@ class TestTaskCron:
             2026, 1, 5, 0, 45, tzinfo=timezone.utc
         )
 
+    def test_reads_event_bridge_expressions(self):
+        # 2 = Monday in EventBridge, 18:00 Sydney is 07:00 UTC in January
+        _cron: TaskCron = TaskCron("cron(0 18 ? * 2-6 *)", "Australia/Sydney")
+        _saturday: datetime = datetime(2026, 1, 3, 3, 0, tzinfo=timezone.utc)
+        assert _cron.previous(_saturday) == datetime(2026, 1, 2, 7, 0, tzinfo=timezone.utc)
+        assert _cron.following(_saturday) == datetime(2026, 1, 5, 7, 0, tzinfo=timezone.utc)
+
     def test_rejects_what_it_cannot_read(self):
         with pytest.raises(ValueError):
             TaskCron("45 8 * * *")
+        with pytest.raises(ValueError):
+            TaskCron("cron(0 18 ? * FRI 2027)")
 
 
 class TestTaskJudge:
@@ -116,18 +134,6 @@ class _FakeProbe(BaseTaskProbe):
     ) -> None:
         self._invocations = invocations
 
-    def definitions(self) -> list[TaskDefinition]:
-        return [
-            TaskDefinition(
-                function="fn-demo",
-                trigger="daily",
-                cron="0 0 * * * *",
-                enabled=True,
-                source="demo",
-                datasets="sample_*",
-            )
-        ]
-
     def invocations(
         self,
         function: str,
@@ -178,31 +184,15 @@ class TestTaskBoard:
 
 
 class TestAliyunTaskProbe:
-    def test_reads_task_definitions_and_invocations(self):
-        _event: str = json.dumps({"source": {"provider": "tushare"}, "datasets": "full_*"})
+    def test_reads_invocations(self):
         _fc = SimpleNamespace(
-            list_triggers=lambda function, request: SimpleNamespace(
-                body=SimpleNamespace(
-                    next_token=None,
-                    triggers=[
-                        SimpleNamespace(
-                            trigger_type="timer",
-                            trigger_name="daily",
-                            trigger_config=json.dumps(
-                                {"cronExpression": "0 0 1 * * *", "enable": False, "payload": _event}
-                            ),
-                        ),
-                        SimpleNamespace(trigger_type="http", trigger_name="web", trigger_config="{}"),
-                    ],
-                )
-            ),
             list_async_tasks=lambda function, request: SimpleNamespace(
                 body=SimpleNamespace(
                     next_token=None,
                     tasks=[
                         SimpleNamespace(
                             task_id="sched_1",
-                            task_payload=json.dumps({"triggerName": "daily", "payload": _event}),
+                            task_payload=json.dumps({"triggerName": "daily", "payload": "{}"}),
                             status="Failed",
                             started_time=1_000,
                             end_time=2_000,
@@ -215,7 +205,43 @@ class TestAliyunTaskProbe:
         )
         _probe: AliyunTaskProbe = AliyunTaskProbe(_SETTING, fc=_fc)
 
-        (_definition,) = _probe.definitions()
-        assert (_definition.source, _definition.datasets, _definition.enabled) == ("tushare", "full_*", False)
         (_task,) = _probe.invocations("fn-demo", _NOW)
         assert (_task.trigger, _task.state, _task.retries, _task.error) == ("daily", "failed", 1, "boom")
+
+
+class TestAwsTaskProbe:
+    _setting: TaskSetting = TaskSetting(
+        provider="aws",
+        region="ap-southeast-2",
+        schedules=[
+            ScheduleSetting(
+                name="job-demo-schedule",
+                function="job-demo",
+                cron="cron(0 18 ? * FRI *)",
+                timezone="Australia/Sydney",
+                source="demo",
+            )
+        ],
+    )
+
+    def test_reads_job_runs_since_and_their_output(self):
+        _runs: list[dict[str, Any]] = [
+            {"Id": "jr_2", "JobRunState": "TIMEOUT", "StartedOn": _NOW, "CompletedOn": _NOW, "ErrorMessage": "boom"},
+            {"Id": "jr_1", "JobRunState": "SUCCEEDED", "StartedOn": _NOW - timedelta(days=30)},
+        ]
+        _events: list[dict[str, Any]] = [
+            {"timestamp": 1_000, "message": "first\n", "logStreamName": "jr_2"},
+            {"timestamp": 2_000, "message": "second\n", "logStreamName": "jr_2"},
+        ]
+        _probe: AwsTaskProbe = AwsTaskProbe(
+            self._setting,
+            glue=SimpleNamespace(get_job_runs=lambda **_: {"JobRuns": _runs, "NextToken": "older"}),
+            logs=SimpleNamespace(
+                get_paginator=lambda _: SimpleNamespace(paginate=lambda **_: [{"events": _events}]),
+            ),
+        )
+
+        (_run,) = _probe.invocations("job-demo", _NOW - timedelta(days=1))
+        assert (_run.trigger, _run.state, _run.error) == ("job-demo-schedule", "failed", "boom")
+        _lines: list = _probe.logs("job-demo", _NOW - timedelta(days=1), _NOW, 1)
+        assert [_l["message"] for _l in _lines] == ["second"]

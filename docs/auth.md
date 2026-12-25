@@ -110,7 +110,8 @@ hub:
 |---|---|---|
 | S3 vault | EC2 实例角色 | `s3:ListBucket`、`s3:GetObject` |
 | OSS vault | ECS 实例 RAM 角色 | OSS 只读 |
-| 任务状态（阿里云） | ECS 实例 RAM 角色 | `fc:ListTriggers`、`fc:ListAsyncTasks`，函数日志库的 SLS 读权限 |
+| 任务状态（阿里云） | ECS 实例 RAM 角色 | `fc:ListAsyncTasks`，函数日志库的 SLS 读权限 |
+| 任务状态（AWS） | EC2 实例角色 | `glue:GetJobRuns`，`/aws-glue/jobs/output` 的 `logs:FilterLogEvents` |
 
 没有实例角色时，可以在 vault 里配 `access_key_id` 和 `access_key_secret`。不要授予 `fc:GetFunction` 和 `fc:ListFunctions`：函数环境变量里有数据源 token。
 

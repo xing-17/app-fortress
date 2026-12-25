@@ -114,8 +114,6 @@ class TaskJudge:
             if any(_m in _error.lower() for _m in cls._manual_markers):
                 _attention.append(_error[:200])
                 break
-        if definition.error:
-            _attention.append(definition.error)
         return TaskVerdict(
             state=_state,
             attention=_attention,

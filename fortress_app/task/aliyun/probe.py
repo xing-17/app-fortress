@@ -12,20 +12,20 @@ from alibabacloud_tea_openapi import models as openapi_models
 from fortress_region.identity.aliyun.identity import AliyunIdentity
 
 from fortress_app.setting import TaskSetting
-from fortress_app.task._common import BaseTaskProbe, TaskDefinition, TaskInvocation
+from fortress_app.task._common import BaseTaskProbe, TaskInvocation
 
 
 class AliyunTaskProbe(BaseTaskProbe):
     """
-    Function Compute timer triggers and async tasks, function logs from SLS.
+    Function Compute async tasks, function logs from SLS.
 
-    Needs `fc:ListTriggers`, `fc:ListAsyncTasks` and read on the log store, nothing that shows function
-    settings (they hold secrets). Async tasks are recorded only for functions with async tasks turned on.
+    Needs `fc:ListAsyncTasks` and read on the log store, nothing that shows function settings (they hold
+    secrets). Async tasks are recorded only for functions with async tasks turned on.
 
     Args:
     ----------
         setting (TaskSetting):
-            Region, account, functions and log store.
+            Region, account and log store.
         fc (Any | None):
             FC client, built from the credential chain when omitted.
         sls (Any | None):
@@ -60,37 +60,6 @@ class AliyunTaskProbe(BaseTaskProbe):
         self._sls = sls
 
     # ---------- Public methods ----------
-    def definitions(self) -> list[TaskDefinition]:
-        _result: list[TaskDefinition] = []
-        for _function in self.setting.functions:
-            _token: str | None = None
-            while True:
-                _body: Any = (
-                    self._fc_client()
-                    .list_triggers(
-                        _function,
-                        fc_models.ListTriggersRequest(
-                            limit=self._page_size,
-                            next_token=_token,
-                        ),
-                    )
-                    .body
-                )
-                for _trigger in _body.triggers or []:
-                    if _trigger.trigger_type != "timer":
-                        continue
-                    _result.append(
-                        self._definition(
-                            _function,
-                            _trigger.trigger_name,
-                            _trigger.trigger_config,
-                        )
-                    )
-                _token = _body.next_token
-                if not _token:
-                    break
-        return _result
-
     def invocations(
         self,
         function: str,
@@ -171,40 +140,6 @@ class AliyunTaskProbe(BaseTaskProbe):
             _network: str = "-intranet" if self.setting.in_vpc else ""
             self._sls = SLSClient(self._config(f"{self.setting.region}{_network}.log.aliyuncs.com"))
         return self._sls
-
-    def _definition(
-        self,
-        function: str,
-        trigger: str,
-        config: str,
-    ) -> TaskDefinition:
-        _cron: str = ""
-        _enabled: bool = False
-        try:
-            _config: dict[str, Any] = json.loads(config)
-            _cron = _config.get("cronExpression", "")
-            _enabled = bool(_config.get("enable", False))
-            _event: dict[str, Any] = json.loads(_config.get("payload") or "{}")
-            _source: dict[str, Any] = _event.get("source") or {}
-            _name: str = _source.get("name") or _source.get("provider") or ""
-            return TaskDefinition(
-                function=function,
-                trigger=trigger,
-                cron=_cron,
-                enabled=_enabled,
-                source=_name,
-                action=_event.get("action") or "run",
-                datasets=_event.get("datasets"),
-                error="" if _name else "payload names no source",
-            )
-        except (ValueError, TypeError, AttributeError) as e:
-            return TaskDefinition(
-                function=function,
-                trigger=trigger,
-                cron=_cron,
-                enabled=_enabled,
-                error=f"cannot read the trigger: {type(e).__name__}",
-            )
 
     def _invocation(
         self,

@@ -156,7 +156,7 @@ make deploy P=ynt A=prod M=fortress
 | ECS | Alibaba Cloud Linux 3，2 核 8 GB，固定 EIP，4 GB swap |
 | 服务 | systemd，`MemoryMax=3G`；节点配置在 `/opt/fortress/settings/node.yaml`，工作目录 `/var/lib/fortress` |
 | 安全组入站 | 8443，只放行 `snt`；3128 只放行函数 |
-| 节点 RAM 角色 | vault bucket 只读，`fc:ListTriggers`、`fc:ListAsyncTasks`，函数日志读 |
+| 节点 RAM 角色 | vault bucket 只读，`fc:ListAsyncTasks`，函数日志读 |
 | TLS | 自签证书（EIP 和 `127.0.0.1`） |
 | 函数计算 | 引擎打成 layer 和代码包；定时器的参数就是引擎事件；全部开启异步任务 |
 | squid | `module.yml` 的 `proxy_port`，`null` 则不装，函数直接访问公网 |

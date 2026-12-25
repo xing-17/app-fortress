@@ -42,7 +42,7 @@ flowchart TB
 | `mount/` | 查询引擎如何读各类 vault：`_common/` 加 `local`、`oss`、`s3` |
 | `dra/` | DuckDB 沙箱和会话池 |
 | `query/` | 执行一次，结果落盘分页 |
-| `task/` | `_common/` 加 `aliyun/`，cron、状态判定 |
+| `task/` | `_common/` 加 `aliyun/`、`aws/`，cron、状态判定 |
 | `peer/` | 节点连接：`_common/` 加 `local`、`http` |
 | `portal/` | 多节点缓存、探活和汇总 |
 | `web/`、`mcptool/` | 网页和 MCP 工具 |
@@ -105,7 +105,14 @@ sequenceDiagram
 
 ## 5. 任务状态
 
-只有配置了 `tasks` 的 node 有。任务定义来自函数计算的定时触发器，触发器的 `payload` 就是引擎事件（`source`、`datasets`、`action`）。调用结果来自 FC 异步任务列表，数据集结果来自 vault 的运行记录（`owner` 为函数名）。
+只有配置了 `tasks` 的 node 有。任务就是 `tasks.schedules` 里登记的定时任务，由部署脚本按它建的定时器写入；node 不向云平台查询有哪些定时任务。
+
+| `provider` | 定时器 | 调用结果 | 日志 |
+|---|---|---|---|
+| `aliyun` | 函数计算定时触发器 | FC 异步任务列表 | SLS |
+| `aws` | EventBridge Scheduler（经 Step Functions 启动 Glue 任务） | Glue 任务运行记录 | CloudWatch `/aws-glue/jobs/output` |
+
+数据集结果来自 vault 的运行记录（`owner` 为函数名或 Glue 任务名）。Glue 的运行记录不区分启动方式，手动启动的运行也算作该定时任务的调用。
 
 状态在读取时计算，不回写，默认缓存 60 秒。
 
@@ -116,24 +123,30 @@ sequenceDiagram
 | `pending` | 到点了但还在宽限期内（`grace_minutes`，默认 30） |
 | `running` | 运行中 |
 | `missed` | 超过宽限期没有任何调用和运行记录 |
-| `function_failed` | 函数层失败（超时、内存、依赖） |
+| `function_failed` | 函数或 Glue 任务失败（超时、内存、依赖） |
 | `dataset_failed` | 有数据集运行失败 |
 | `interrupted` | 函数已结束，运行记录仍是进行中 |
-| `disabled` | 触发器停用 |
+| `disabled` | 定时任务停用 |
 | `unknown` | 调用成功但没有运行记录 |
 
 `attention` 列出需要人处理的原因：连续失败达到 `failure_streak` 次（默认 3），或错误里出现 token、额度、权限、频次、手动下载等关键词。
 
-函数需要开启异步任务，否则查不到调用记录，只能靠运行记录判断。
+函数计算的函数需要开启异步任务，否则查不到调用记录，只能靠运行记录判断。在控制台改了定时器而没有重新部署，页面显示的仍是登记的内容。
 
 ```yaml
 tasks:
+  provider: aliyun             # 默认；AWS 写 aws
   region: cn-shanghai
-  account_id: "<阿里云账号 ID>"
+  account_id: "<阿里云账号 ID>"   # aliyun 必填
   in_vpc: true
-  functions:                   # 由部署脚本写入，node 不列出函数
-    - fortress-run-tushare-premarket-datasets
-  sls_project: my-project      # 两项一起配；不配则看不到函数日志
+  schedules:                   # 由部署脚本写入
+    - name: fortress-run-tushare-premarket-datasets-timer
+      function: fortress-run-tushare-premarket-datasets   # 函数名或 Glue 任务名
+      cron: "0 45 0 * * *"     # AWS 写 cron(0 18 ? * FRI *)
+      timezone: UTC
+      source: tushare
+      datasets: ["full_*"]     # 不写是全部
+  sls_project: my-project      # 仅 aliyun，两项一起配；不配则看不到函数日志
   sls_logstore: fc-log
 ```
 

@@ -25,7 +25,7 @@ class TaskBoard:
     Args:
     ----------
         setting (TaskSetting):
-            Grace, streak and cache.
+            The schedules, grace, streak and cache.
         probe (BaseTaskProbe):
             The compute platform.
         catalog (NodeCatalog):
@@ -77,7 +77,7 @@ class TaskBoard:
             _now: datetime = self._clock()
             _invocations: dict[str, list[TaskInvocation]] = {}
             _result: list[dict[str, Any]] = [
-                self._task(_definition, _now, _invocations) for _definition in self.probe.definitions()
+                self._task(_definition, _now, _invocations) for _definition in self._definitions()
             ]
             self._cached = (time.monotonic(), _result)
             return _result
@@ -89,7 +89,7 @@ class TaskBoard:
         until: datetime | None = None,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
-        if function not in self.setting.functions:
+        if all(_s.function != function for _s in self.setting.schedules):
             raise NodeNotFoundError(f"no task function {function!r}")
         if not 1 <= limit <= 1000:
             raise NodeBadRequestError("limit must be between 1 and 1000")
@@ -103,6 +103,21 @@ class TaskBoard:
         )
 
     # ---------- Private methods ----------
+    def _definitions(self) -> list[TaskDefinition]:
+        return [
+            TaskDefinition(
+                function=_s.function,
+                trigger=_s.name,
+                cron=_s.cron,
+                enabled=_s.enabled,
+                source=_s.source,
+                action=_s.action,
+                datasets=_s.datasets,
+                timezone=_s.timezone,
+            )
+            for _s in self.setting.schedules
+        ]
+
     def _task(
         self,
         definition: TaskDefinition,
@@ -113,12 +128,13 @@ class TaskBoard:
             "function": definition.function,
             "trigger": definition.trigger,
             "cron": definition.cron,
+            "timezone": definition.timezone,
             "enabled": definition.enabled,
             "source": definition.source,
             "action": definition.action,
         }
         try:
-            _cron: TaskCron = TaskCron(definition.cron)
+            _cron: TaskCron = TaskCron(definition.cron, definition.timezone)
             _fire_at: datetime = _cron.previous(now)
             _next_at: datetime = _cron.following(now)
         except (ValueError, KeyError) as e:
@@ -191,10 +207,9 @@ class TaskBoard:
         definition: TaskDefinition,
     ) -> list[str]:
         _known: list[str] = self.catalog.dataset_names(definition.source)
-        _spec: Any = definition.datasets
-        if _spec is None:
+        if definition.datasets is None:
             return _known
-        _items: list[str] = [_s.strip() for _s in (_spec.split(",") if isinstance(_spec, str) else _spec)]
+        _items: list[str] = [_s.strip() for _s in definition.datasets]
         _include: list[str] = [_i for _i in _items if _i and not _i.startswith("!")]
         _exclude: list[str] = [_i[1:].strip() for _i in _items if _i.startswith("!")]
         # A literal name that never ran is kept, so a missing run is still seen

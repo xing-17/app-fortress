@@ -10,14 +10,17 @@ from croniter import croniter
 
 class TaskCron:
     """
-    The fire times of a Function Compute cron expression.
+    The fire times of a cron expression of Function Compute or EventBridge Scheduler.
 
-    Six fields starting with seconds, UTC unless prefixed with `CRON_TZ=<zone>`, or `@every <n>s|m|h`.
+    Function Compute: six fields starting with seconds, or `@every <n>s|m|h`, a `CRON_TZ=<zone>` prefix
+    wins over `zone`. EventBridge Scheduler: `cron(minute hour day-of-month month day-of-week *)`.
 
     Args:
     ----------
         expression (str):
-            The trigger expression, raises ValueError when it cannot be read.
+            The schedule expression, raises ValueError when it cannot be read.
+        zone (str):
+            IANA zone the expression is read in.
 
     Methods:
     ----------
@@ -37,21 +40,35 @@ class TaskCron:
     # ---------- Class variables ----------
     _every: ClassVar[re.Pattern[str]] = re.compile(r"^@every\s+(\d+)\s*(s|m|h)$")
     _units: ClassVar[dict[str, int]] = {"s": 1, "m": 60, "h": 3600}
+    _aws: ClassVar[re.Pattern[str]] = re.compile(r"^cron\((.*)\)$")
+    # A day of week number, not the step after `/` or the week after `#`
+    _weekday: ClassVar[re.Pattern[str]] = re.compile(r"(?<![#/\d])\d+")
 
     # ---------- Instance variables ----------
     expression: str
     _zone: ZoneInfo
     _fields: str
+    _seconds: bool
     _interval: timedelta | None
 
     def __init__(
         self,
         expression: str,
+        zone: str = "UTC",
     ) -> None:
         self.expression = expression
-        self._zone = ZoneInfo("UTC")
+        self._zone = ZoneInfo(zone)
         self._fields = expression.strip()
+        self._seconds = True
         self._interval = None
+
+        _scheduler: re.Match[str] | None = self._aws.match(self._fields)
+        if _scheduler is not None:
+            self._fields = self._from_scheduler(_scheduler.group(1))
+            self._seconds = False
+            if not croniter.is_valid(self._fields):
+                raise ValueError(f"cannot read cron expression {expression!r}")
+            return
 
         _match: re.Match[str] | None = self._every.match(self._fields)
         if _match is not None:
@@ -98,5 +115,17 @@ class TaskCron:
         return croniter(
             self._fields,
             start,
-            second_at_beginning=True,
+            second_at_beginning=self._seconds,
         )
+
+    def _from_scheduler(
+        self,
+        body: str,
+    ) -> str:
+        """The five fields of croniter; EventBridge counts the week from 1 = Sunday and writes `?` for any."""
+        _parts: list[str] = body.split()
+        if len(_parts) != 6 or _parts[5] != "*":
+            raise ValueError(f"cannot read cron expression {self.expression!r}, the year must be `*`")
+        _minute, _hour, _day, _month, _week = _parts[:5]
+        _week = self._weekday.sub(lambda _m: str(int(_m.group()) - 1), _week)
+        return " ".join([_minute, _hour, _day.replace("?", "*"), _month, _week.replace("?", "*")])

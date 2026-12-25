@@ -21,6 +21,7 @@ class TaskProbeFactory:
     # ---------- Class variables ----------
     _registry: ClassVar[dict[str, str]] = {
         "aliyun": "fortress_app.task.aliyun.probe:AliyunTaskProbe",
+        "aws": "fortress_app.task.aws.probe:AwsTaskProbe",
     }
 
     # ---------- Class methods ----------

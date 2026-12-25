@@ -138,24 +138,68 @@ class MachineSetting(_Setting):
         return max(1, int(self.retention_hours * 3600 // self.interval_seconds))
 
 
-class TaskSetting(_Setting):
+class ScheduleSetting(_Setting):
     """
-    Where the scheduled tasks of this node run, the deployment writes the function names.
+    One schedule, as the deployment made it on the compute platform.
 
     Attributes:
     ----------
-        provider (Literal["aliyun"]):
-            Compute platform.
+        name (str):
+            Aliyun timer trigger or AWS EventBridge Scheduler schedule.
+        function (str):
+            Function or Glue job it starts, the engine records it as the owner of the runs.
+        cron (str):
+            `cron(...)` of EventBridge Scheduler, or the 6 fields or `@every <n><unit>` of Function Compute.
+        timezone (str):
+            IANA zone the expression is read in.
+        enabled (bool):
+            Whether it fires.
+        source (str):
+            Source it runs.
+        action (Literal["run", "compact", "manifest"]):
+            Action of the engine.
+        datasets (list[str] | None):
+            Dataset patterns, a `!` in front takes the matches out; None is every dataset.
+
+    """
+
+    name: str = Field(..., min_length=1)
+    function: str = Field(..., min_length=1)
+    cron: str = Field(..., min_length=1)
+    timezone: str = "UTC"
+    enabled: bool = True
+    source: str = Field(..., min_length=1)
+    action: Literal["run", "compact", "manifest"] = "run"
+    datasets: list[str] | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as e:
+            raise ValueError(f"unknown time zone {value!r}") from e
+        return value
+
+
+class TaskSetting(_Setting):
+    """
+    The schedules of this node, the deployment writes them.
+
+    Attributes:
+    ----------
+        provider (Literal["aliyun", "aws"]):
+            Compute platform: Function Compute, or Glue jobs.
         region (str):
-            Function Compute region.
-        account_id (str):
-            Aliyun account, part of the FC endpoint.
+            Region of the compute.
+        schedules (list[ScheduleSetting]):
+            The tasks. The node never asks the platform what is scheduled.
+        account_id (str | None):
+            Aliyun account, part of the FC endpoint; required on aliyun.
         in_vpc (bool):
-            Use the internal endpoints.
-        functions (list[str]):
-            Functions whose timer triggers are the tasks. The node never lists functions.
+            Use the internal endpoints of Aliyun.
         sls_project (str | None):
-            Log project of the functions, task logs are off without it.
+            Aliyun log project of the functions, task logs are off without it.
         sls_logstore (str | None):
             Set together with `sls_project`.
         grace_minutes (float):
@@ -167,11 +211,11 @@ class TaskSetting(_Setting):
 
     """
 
-    provider: Literal["aliyun"] = "aliyun"
+    provider: Literal["aliyun", "aws"] = "aliyun"
     region: str
-    account_id: str = Field(..., min_length=1)
+    schedules: list[ScheduleSetting] = Field(..., min_length=1)
+    account_id: str | None = Field(None, min_length=1)
     in_vpc: bool = True
-    functions: list[str] = Field(..., min_length=1)
     sls_project: str | None = None
     sls_logstore: str | None = None
     grace_minutes: float = Field(30, ge=0)
@@ -182,6 +226,15 @@ class TaskSetting(_Setting):
     def _check(self) -> TaskSetting:
         if (self.sls_project is None) != (self.sls_logstore is None):
             raise ValueError("tasks: sls_project and sls_logstore go together")
+        if self.provider == "aliyun" and self.account_id is None:
+            raise ValueError("tasks: account_id is required on aliyun")
+        _names: list[str] = [_s.name for _s in self.schedules]
+        if len(set(_names)) != len(_names):
+            raise ValueError("tasks: schedule names must be unique")
+        # A Glue job run does not say which schedule started it
+        _functions: set[str] = {_s.function for _s in self.schedules}
+        if self.provider == "aws" and len(_functions) != len(self.schedules):
+            raise ValueError("tasks: one schedule for each Glue job")
         return self
 
 

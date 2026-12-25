@@ -4,17 +4,15 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
-from fortress_app.task._common._model import TaskDefinition, TaskInvocation
+from fortress_app.task._common._model import TaskInvocation
 
 
 class BaseTaskProbe(ABC):
     """
-    Reads what a compute platform knows about the scheduled tasks, one subclass per platform.
+    Reads what a compute platform did with the scheduled tasks, one subclass per platform.
 
     Methods:
     ----------
-        definitions() -> list[TaskDefinition]:
-            The timer triggers of the configured functions.
         invocations(function, since) -> list[TaskInvocation]:
             Invocations started since, newest first.
         logs(function, since, until, limit) -> list[dict]:
@@ -23,10 +21,6 @@ class BaseTaskProbe(ABC):
     """
 
     # ---------- Public methods ----------
-    @abstractmethod
-    def definitions(self) -> list[TaskDefinition]:
-        """The timer triggers of the configured functions."""
-
     @abstractmethod
     def invocations(
         self,

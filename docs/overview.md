@@ -75,4 +75,4 @@ uv lock --upgrade-package app-fortress-region && uv sync --all-extras
 
 - 不支持跨节点 join。
 - 节点掉线只记日志并列在「Today」页里，没有推送告警。
-- 任务状态只支持阿里云函数计算。
+- 任务状态只支持阿里云函数计算和 AWS Glue。

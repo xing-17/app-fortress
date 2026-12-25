@@ -8,6 +8,7 @@ from .setting import (
     NodeSetting,
     PeerSetting,
     QuerySetting,
+    ScheduleSetting,
     TaskSetting,
     VaultSetting,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "NodeSetting",
     "PeerSetting",
     "QuerySetting",
+    "ScheduleSetting",
     "TaskSetting",
     "VaultSetting",
 ]
