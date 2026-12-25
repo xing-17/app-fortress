@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from alibabacloud_sls20201230.models import GetLogsResponseBody
 
 from fortress_app.catalog import NodeCatalog
 from fortress_app.conftest import VaultKit
@@ -213,7 +214,7 @@ class TestAliyunTaskProbe:
 
         def _get_logs(project, logstore, request):
             _asked.append((request.line, request.offset))
-            return SimpleNamespace(body=[{"__time__": "1", "message": "m"}] * request.line)
+            return SimpleNamespace(body=GetLogsResponseBody(data=[{"__time__": "1", "message": "m"}] * request.line))
 
         _probe: AliyunTaskProbe = AliyunTaskProbe(
             _SETTING.model_copy(update={"sls_project": "p", "sls_logstore": "s"}),

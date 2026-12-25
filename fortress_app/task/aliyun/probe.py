@@ -114,7 +114,7 @@ class AliyunTaskProbe(BaseTaskProbe):
                     reverse=True,
                 ),
             )
-            _page: list[dict[str, Any]] = _response.body or []
+            _page: list[dict[str, Any]] = _response.body.data or []
             _rows.extend(_page)
             if len(_page) < _line:
                 break
