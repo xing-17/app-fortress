@@ -425,7 +425,7 @@ provides-extras = ["mac", "dev"]
 [[package]]
 name = "app-fortress-region"
 version = "2.0.0"
-source = { git = "https://github.com/xing-17/app-fortress-region.git#bb767ded1711606ba085a928cbcfab2307ff8a8d" }
+source = { git = "https://github.com/xing-17/app-fortress-region.git#8a3b76cbe1f711f484bc6c8a57e9483e66a628b7" }
 dependencies = [
     { name = "mashumaro" },
     { name = "polars" },
