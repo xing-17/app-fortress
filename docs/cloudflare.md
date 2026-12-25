@@ -1,6 +1,6 @@
 # Cloudflare：把 service 安全地接入公网
 
-目的：让公网上的客户端（目前是 ChatGPT）通过 OAuth 访问本项目的 service（目前是 mcphost），同时不开放任何入站端口，也不暴露 node。
+目的：让公网上的客户端（目前是 ChatGPT）通过 OAuth 访问主节点的 MCP 和网页，同时不开放任何入站端口。认证细节见 [auth.md](auth.md)，配置字段见 [cluster.md](cluster.md) 和 [deploy.md](deploy.md)。
 
 文档分三部分：
 
@@ -20,7 +20,6 @@ flowchart TB
 
     subgraph Clients [客户端层]
         GPT[ChatGPT 服务器]
-        CDX[Codex / VS Code]
     end
 
     subgraph CF [Cloudflare 边缘层]
@@ -29,12 +28,13 @@ flowchart TB
         TUN[Cloudflare Tunnel<br/>主机名 -> 内部地址]
     end
 
-    subgraph HOST [本地服务机器]
+    subgraph HOST [主节点机器]
         CFD[cloudflared]
-        MCP[mcphost :8801]
-        NODE[node :8800]
-        DATA[(数据层)]
+        MCP[MCP :8801]
+        NODE[本机 node]
+        DATA[(vault)]
     end
+    PEER[其他节点 :8443]
 
     %% 外部流量链路
     GPT -->|1. HTTPS| DNS
@@ -43,14 +43,12 @@ flowchart TB
     CFD -->|3. 转发| MCP
     
     %% 内部服务链路
-    MCP -->|4. 服务令牌 + 调用者名| NODE --> DATA
+    MCP -->|4. 进程内调用| NODE --> DATA
+    MCP -->|HTTPS<br/>node secret + 调用者名| PEER
 
-    %% 本地直连链路
-    CDX -->|本机直连<br/>静态 Bearer| MCP
-
-    class GPT,CDX client;
+    class GPT client;
     class DNS,ACC,TUN cf;
-    class CFD,MCP,NODE,DATA host;
+    class CFD,MCP,NODE,DATA,PEER host;
 ```
 
 ### 1.2 各部分的角色
@@ -61,8 +59,8 @@ flowchart TB
 | DNS | 通讯录，不是路由器 | 只负责把名字解析成地址。`mcp` 这条记录指向 Cloudflare 自己（隧道），所以公网流量先到 Cloudflare，而不是到你的机器 |
 | Access | 门卫 | 在 Cloudflare 边缘检查：请求是否持有合法的 OAuth 凭证，登录人是否在策略里 |
 | Tunnel | 通向内部的专线 | 内部机器上的 `cloudflared` 主动向外连到 Cloudflare；Cloudflare 按"主机名 -> 内部地址"的规则把请求送回去 |
-| mcphost | 应用层入口 | 再次验证 Access 签发的断言，通过后转给 node |
-| node | 数据后端 | 只监听 127.0.0.1，只接受 mcphost 的服务令牌 |
+| MCP / 网页 | 应用层入口 | 再次验证 Access 签发的断言，通过后汇总本机和其他节点的数据 |
+| node | 数据后端 | `/internal/*` 只接受 node secret；主节点上默认只监听 127.0.0.1 |
 
 路由的职责在 Tunnel 的 Public Hostname 规则里，不在 DNS 里。
 
@@ -74,16 +72,16 @@ flowchart TB
    - 没有有效凭证：返回 401，并指明去哪里做 OAuth（见第 3 部分）。
    - 有有效凭证：在请求上加 `Cf-Access-Jwt-Assertion` 头（带签名的身份断言），放行。
 4. Tunnel 规则查到该主机名对应的内部地址 `http://127.0.0.1:8801`。
-5. 请求沿 `cloudflared` 事先建立的出站连接送到本机的 mcphost。
-6. mcphost 验证断言：RS256 签名、`iss`、`aud`、有效期、邮箱在白名单。不通过返回 401。
-7. mcphost 带着服务令牌和调用者名（`X-Fortress-Caller`）访问 node，取回数据，原路返回。
+5. 请求沿 `cloudflared` 事先建立的出站连接送到本机的 MCP。
+6. MCP 验证断言：RS256 签名、`iss`、`aud`、有效期、邮箱在白名单。不通过返回 401。
+7. 本机数据在进程内读取；其他节点的数据带着 node secret 和调用者名（`X-Fortress-Caller`）访问，取回后原路返回。
 
 要点：
 
 - 连接方向：`cloudflared` 主动向外连。所以不需要公网 IP，不需要开端口，也不受 NAT 影响。
-- 两层独立验证：Cloudflare 边缘验证一次，mcphost 用公钥再验证一次。mcphost 不信任"请求来自隧道"这件事本身，只信任带签名的断言。
-- node 不在隧道里，公网永远碰不到它。
-- 本机客户端（Codex、VS Code）不经过 Cloudflare，直接访问 `http://127.0.0.1:8801/`，用静态 Bearer。
+- 两层独立验证：Cloudflare 边缘验证一次，MCP 和网页用公钥再验证一次。它们不信任"请求来自隧道"这件事本身，只信任带签名的断言。
+- node 接口默认不进隧道。需要让另一个主节点访问时，单独开一个主机名，并用 Access service token 保护（见 [auth.md](auth.md) 第 2 节）。
+- MCP 只认 Access 断言，没有静态令牌直连。本机浏览器访问网页的回环地址可免登录。
 
 ### 1.4 为什么这样设计
 
@@ -97,15 +95,15 @@ flowchart TB
 |---|---|
 | 域名 | `fortressfront.app`（Active） |
 | Tunnel | 控制台托管，`cloudflared` 作为 macOS 服务运行 |
-| Public Hostname | `mcp.fortressfront.app` -> `http://127.0.0.1:8801`（mcphost）；`web.fortressfront.app` -> `http://127.0.0.1:8803`（WebHost 示例显式设置 `webhost.port: 8803`，默认端口为 8802。隧道目标须与配置一致） |
+| Public Hostname | `mcp.fortressfront.app` -> `http://127.0.0.1:8801`（MCP）；`web.fortressfront.app` -> `http://127.0.0.1:8802`（网页）。隧道目标须与 `hub.mcp.port`、`hub.web.port` 一致 |
 | Access 应用 | 每个主机名一个，Self-hosted，Destination 不填 Path（整个主机名），各有自己的 AUD |
-| Policy | Allow；Include 只放具体邮箱（与 `access.users` 一致）；One-time PIN 登录；Session 6 小时 |
+| Policy | Allow；Include 只放具体邮箱（与 `hub.access.users` 一致）；One-time PIN 登录；Session 6 小时 |
 | Managed OAuth | 已开启；Allowed redirect URIs 为 ChatGPT 的回调地址 |
 | 团队域名 | `fortressfront.cloudflareaccess.com` |
 
 ### 1.6 局限
 
-- 机器关机或休眠，隧道断开，公网无法访问。计划把 service 迁到阿里云常驻。
+- 机器关机或休眠，隧道断开，公网无法访问。需要常驻入口时部署到 EC2（见 [deploy.md](deploy.md) 第 3 节）。
 - Access 保护整个主机名：2026-12-14 对 `mcp.` 和 `web.` 的 `/`、`/health`、`/static/` 等路径不带凭证请求，边缘分别返回 401 和 302，伪造的 `Cf-Access-Jwt-Assertion` 也被拒绝。
 - 未配置：WAF 规则、限速、认证失败告警。
 
@@ -117,7 +115,7 @@ flowchart TB
 
 ## 2. How to：搭建步骤
 
-前置：有 Cloudflare 账号（免费版即可）；本机已能运行 node 和 mcphost，且都只监听 127.0.0.1。
+前置：有 Cloudflare 账号（免费版即可）；主节点已能运行 `fortress start`，MCP 和网页只监听 127.0.0.1（默认）。
 
 ### 步骤 1：域名接入 Cloudflare
 
@@ -135,7 +133,8 @@ flowchart TB
 3. 页面显示 connector 已连接即成功。
 4. 添加 Public Hostname：
    - Hostname：`mcp.fortressfront.app` (自定义)
-   - Service：`http://127.0.0.1:8801`（注意连接mcphost，不是 node）
+   - Service：`http://127.0.0.1:8801`（注意连接 MCP，不是 node 的 8800）
+5. 需要从外网打开网页时，再加一条指向 `http://127.0.0.1:8802` 的主机名，并单独建 Access 应用。
 
 添加 Public Hostname 时，Cloudflare 会自动创建对应的 DNS 记录。
 
@@ -168,16 +167,26 @@ Managed OAuth 下面打开OAuth，设置:
 
 留空会导致 ChatGPT 的动态注册被拒，表现为 "Some app settings were rejected"。
 
-### 步骤 6：配置 mcphost
+### 步骤 6：配置主节点
 
-在 `settings/services.yaml`：
+在 `settings/node.yaml` 的 `hub` 下：
 
-- `mcphost.public_hosts: [mcp.fortressfront.app]`，否则返回 421 或 403
-- 顶层 `access.team_domain`：团队域名 `fortressfront.cloudflareaccess.com`
-- 顶层 `access.users`：允许的人，`调用者名: 邮箱`
-- `mcphost.audience`：Access 应用的 AUD 标签，在应用概览页
+```yaml
+hub:
+  access:
+    team_domain: fortressfront.cloudflareaccess.com
+    users: {xingxing: me@example.com}      # 调用者名: 邮箱
+  web:
+    port: 8802
+    public_hosts: [web.fortressfront.app]
+    audience: <网页应用的 AUD>
+  mcp:
+    port: 8801
+    public_hosts: [mcp.fortressfront.app]  # 不配会返回 421
+    audience: <MCP 应用的 AUD>
+```
 
-AUD 和团队域名是公开标识，不是密钥。改完后重启 mcphost。
+AUD 在 Access 应用概览页，它和团队域名都是公开标识，不是密钥。改完后重启 `fortress`。
 
 ### 步骤 7：验证
 
@@ -189,16 +198,16 @@ curl -i https://mcp.fortressfront.app/
 curl -i https://fortressfront.cloudflareaccess.com/.well-known/oauth-authorization-server
 ```
 
-如果返回的是 mcphost 自己的 `{"error":"unauthorized"}`，说明 Access 没有挡在前面，检查 Destination 和路径。
+如果返回的是 MCP 自己的 `{"error":"unauthorized"}`，说明 Access 没有挡在前面，检查 Destination 和路径。
 
 ### 排错
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | "Some app settings were rejected" | Allowed redirect URIs 为空，动态注册被拒 | 添加 ChatGPT 回调地址 |
-| "Authentication succeeded, action discovery failed" | OAuth 成功，但 mcphost 不认 Access 断言，工具列表请求被 401 | 确认 mcphost 已配置 `access` 并重启 |
-| 421 / 403 | Host 或 Origin 不在白名单 | 配置 `public_hosts` |
-| node rejected the token | mcphost 用了错误的 node 令牌 | 换成 node 的 `mcphost` 服务令牌 |
+| "Authentication succeeded, action discovery failed" | OAuth 成功，但 MCP 不认 Access 断言，工具列表请求被 401 | 看日志里的 `request rejected`，核对 `hub.access` 和 `hub.mcp.audience` 后重启 |
+| 421 / 403 | Host 或 Origin 不在白名单 | 配置对应的 `public_hosts` |
+| 某个节点不可达 | `hub.peers` 里的地址、secret 或证书不对，或节点没起 | 核对 `endpoint`、`secret`、`ca_file` |
 
 ## 3. 示例：ChatGPT 如何 OAuth 登录
 
@@ -209,7 +218,7 @@ curl -i https://fortressfront.cloudflareaccess.com/.well-known/oauth-authorizati
 3. 认证方式选 OAuth。
 4. 点击连接，浏览器跳到 Cloudflare 登录页。
 5. 输入自己的邮箱，到邮箱里收验证码（One-time PIN）并填入。
-6. 同意授权，页面返回 ChatGPT，连接器显示已连接，ChatGPT 列出 mcphost 提供的工具。
+6. 同意授权，页面返回 ChatGPT，连接器显示已连接，ChatGPT 列出 MCP 提供的工具。
 
 邮箱不在 Policy 里的人收不到验证码，也就拿不到令牌。
 
@@ -220,7 +229,7 @@ sequenceDiagram
     participant G as ChatGPT
     participant A as Cloudflare Access
     participant U as 你 (浏览器)
-    participant M as mcphost
+    participant M as MCP
 
     G->>A: 1. GET / (无凭证)
     A-->>G: 2. 401 + 指向 OAuth 元数据
@@ -238,9 +247,9 @@ sequenceDiagram
 2. ChatGPT 读取授权服务器元数据，并动态注册自己为客户端。回调地址不在 Allowed redirect URIs 里就在这一步失败。
 3. ChatGPT 用授权码流程加 PKCE（S256）引导你登录。你完成邮箱验证后，ChatGPT 拿到令牌，并可用 refresh token 续期。
 4. 之后每次调用都带令牌。Access 在边缘验证令牌，通过后加上 `Cf-Access-Jwt-Assertion` 再放行。
-5. mcphost 验证这个断言（签名、`iss`、`aud`、邮箱），通过后把请求以你的调用者名转给 node。
+5. MCP 验证这个断言（签名、`iss`、`aud`、邮箱），通过后以你的调用者名处理请求。
 
 ### 3.3 如何确认成功
 
-- mcphost 日志里应有 `tool start` / `tool ok`，调用者名是自己配置的名字（如 `xingxing`），没有 `auth rejected`。
+- node 日志里应有 `tool ok: <工具名>`，调用者名是自己配置的名字（如 `xingxing`），没有 `request rejected`。
 - 在 ChatGPT 里让它列出数据集、查看 schema，做一次聚合查询。
