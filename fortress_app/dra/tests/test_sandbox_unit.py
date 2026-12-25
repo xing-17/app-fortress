@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import duckdb
 import pytest
 
-from fortress_app.dra import DRALimits, DRAQueryError, DRAQueryTimeoutError, DRARejectedError, DRASession
+from fortress_app.dra import (
+    DRABusyError,
+    DRALimits,
+    DRAPool,
+    DRAQueryError,
+    DRAQueryTimeoutError,
+    DRARejectedError,
+    DRASession,
+)
 from fortress_app.dra.guard import DRAGuard
 from fortress_app.mount._common import DRAMount
 
@@ -118,3 +127,60 @@ class TestDRASandbox:
     ):
         with pytest.raises(DRARejectedError):
             DRAGuard.check_mount(DRAMount(name=name, directory=directory, files=files))
+
+
+class TestDRAPoolLog:
+    def test_every_session_event_is_logged(
+        self,
+        data_dir: str,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        caplog.set_level(logging.INFO, logger="fortress.dra")
+        _now: list[float] = [0.0]
+        _pool: DRAPool = DRAPool(
+            factory=lambda: DRASession(directories=[data_dir]),
+            max_sessions=1,
+            max_idle_seconds=10,
+            clock=lambda: _now[0],
+        )
+        with _pool.lease("a"):
+            with pytest.raises(DRABusyError):
+                with _pool.lease("b"):
+                    pass
+        with _pool.lease("b"):
+            pass
+        _now[0] = 100.0
+        with _pool.lease("c"):
+            pass
+        _pool.reset()
+
+        assert [(_r.getMessage(), _r.metadata.get("reason")) for _r in caplog.records] == [
+            ("dra session created: a", None),
+            ("dra busy: b", None),
+            ("dra session dropped: a", "evicted"),
+            ("dra session created: b", None),
+            ("dra session dropped: b", "expired"),
+            ("dra session created: c", None),
+            ("dra session dropped: c", "reset"),
+        ]
+        assert caplog.records[1].metadata["holders"] == ["a"]
+
+    def test_a_failed_build_logs_the_type_only(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        def _factory() -> DRASession:
+            raise RuntimeError("SECRET 'sk-live'")
+
+        _pool: DRAPool = DRAPool(
+            factory=_factory,
+            max_sessions=1,
+        )
+        with pytest.raises(RuntimeError):
+            with _pool.lease("a"):
+                pass
+
+        (_record,) = caplog.records
+        assert (_record.levelno, _record.metadata["error"]) == (logging.ERROR, "RuntimeError")
+        assert "sk-live" not in f"{_record.getMessage()} {_record.metadata}"
+        assert _record.exc_info is None

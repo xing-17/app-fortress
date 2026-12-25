@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -46,6 +47,7 @@ class NodeCatalog:
     A source is a folder under `sources/` of a vault, names must be unique across the vaults of a node.
     The manifest the engine writes after every run is used when present, else it is built from the files.
     Both are cached for `cache_seconds`.
+    A manifest built from the files is logged once per source, again when its unreadable datasets change.
 
     Args:
     ----------
@@ -53,6 +55,8 @@ class NodeCatalog:
             The vaults of the node.
         cache_seconds (float):
             How long a source list or a manifest is reused.
+        logger (logging.Logger | None):
+            Where the manifest events go, default is the `fortress.catalog` logger.
 
     Methods:
     ----------
@@ -93,13 +97,19 @@ class NodeCatalog:
     _vaults: list[_Vault]
     _cache: dict[str, tuple[float, Any]]
     _lock: threading.RLock
+    _logger: logging.Logger
+    _built: dict[str, dict[str, str]]
 
     def __init__(
         self,
         vaults: list[VaultSetting],
         cache_seconds: float = 60,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.cache_seconds = cache_seconds
+        self._logger = logger or logging.getLogger("fortress.catalog")
+        # Errors last logged of the sources whose manifest is built here
+        self._built = {}
         self._vaults = []
         for _setting in vaults:
             _mount: BaseMount = MountFactory.load(_setting)
@@ -395,18 +405,52 @@ class NodeCatalog:
         self,
         source: str,
     ) -> dict[str, Any]:
-        _storage = self._vault_of(source).fortress.storage
+        _vault: _Vault = self._vault_of(source)
 
         def _build() -> dict[str, Any]:
             try:
-                return yaml.safe_load(_storage.get(VaultManifest.location(source)))
-            except FileNotFoundError:
-                return VaultManifest.build(
-                    _storage,
-                    source,
+                try:
+                    _text: bytes = _vault.fortress.storage.get(VaultManifest.location(source))
+                except FileNotFoundError:
+                    return self._build_manifest(_vault, source)
+                self._built.pop(source, None)
+                return yaml.safe_load(_text)
+            except Exception:
+                self._logger.error(
+                    f"catalog manifest failed: {source}",
+                    extra={"metadata": {"vault": _vault.setting.name}},
+                    exc_info=True,
                 )
+                raise
 
         return self._cached(f"manifest:{source}", _build)
+
+    def _build_manifest(
+        self,
+        vault: _Vault,
+        source: str,
+    ) -> dict[str, Any]:
+        _started: float = time.perf_counter()
+        _manifest: dict[str, Any] = VaultManifest.build(
+            vault.fortress.storage,
+            source,
+        )
+        _errors: dict[str, str] = {_d: _e["error"] for _d, _e in _manifest["datasets"].items() if "error" in _e}
+        if self._built.get(source) != _errors:
+            self._built[source] = _errors
+            self._logger.log(
+                logging.WARNING if _errors else logging.INFO,
+                f"catalog manifest built from files: {source}",
+                extra={
+                    "metadata": {
+                        "vault": vault.setting.name,
+                        "datasets": len(_manifest["datasets"]),
+                        "errors": _errors,
+                        "duration_ms": round((time.perf_counter() - _started) * 1000, 2),
+                    }
+                },
+            )
+        return _manifest
 
     def _entry(
         self,

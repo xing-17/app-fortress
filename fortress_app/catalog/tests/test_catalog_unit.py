@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fortress_region.protocol import AssetLayout, Tier
 
 from fortress_app.catalog import NodeCatalog
 from fortress_app.conftest import VaultKit
@@ -69,6 +71,25 @@ class TestNodeCatalog:
         assert [_mount.directory] == catalog.directories()
         assert _mount.files
         assert catalog.mounts("select 1") == []
+
+    def test_building_the_manifest_is_logged_once_until_it_changes(
+        self,
+        catalog: NodeCatalog,
+        vault_root: Path,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        caplog.set_level(logging.INFO, logger="fortress.catalog")
+        # The fixture writes no manifest
+        catalog.sources()
+        catalog.sources()
+        (_record,) = caplog.records
+        assert (_record.levelname, _record.metadata["datasets"], _record.metadata["errors"]) == ("INFO", 1, {})
+
+        _layout: AssetLayout = AssetLayout(source="demo", dataset="sample_daily", tier=Tier.COMPACT)
+        (vault_root / _layout.snapshot_location()).write_text("broken")
+        catalog.sources()
+        _record = caplog.records[-1]
+        assert (_record.levelname, list(_record.metadata["errors"])) == ("WARNING", ["sample_daily"])
 
     def test_rejects_unknown_names_and_bad_arguments(
         self,

@@ -185,7 +185,11 @@ class DRASession:
             if _bundles:
                 _con.execute(f"SET allowed_paths=[{_bundles}]")
             for _name, _secret in secrets.items():
-                _con.execute(self._secret_sql(_name, _secret))
+                try:
+                    _con.execute(self._secret_sql(_name, _secret))
+                except duckdb.Error as e:
+                    # As in `refresh`, the engine message may quote the statement
+                    raise DRARefreshError(f"cannot create credentials: {type(e).__name__}") from None
         # No spilling: with external access off the engine aborts the process when it cleans its temp dir
         _con.execute("SET temp_directory=''")
         _dirs: str = ", ".join(DRAGuard.stringify_sql(_d) for _d in sorted(self._directories))
