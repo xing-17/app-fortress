@@ -26,5 +26,5 @@ as_fortress() {
 }
 
 has_settings() {
-  [ -f "$HOME_DIR/settings/system.yaml" ] && [ -f "$HOME_DIR/settings/services.yaml" ]
+  [ -f "$HOME_DIR/settings/node.yaml" ]
 }

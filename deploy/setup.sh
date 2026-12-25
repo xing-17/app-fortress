@@ -1,25 +1,17 @@
 #!/bin/bash
 # Install Fortress on this machine so it runs as a service; safe to run again. Needs root.
-# Usage: [EXTRAS="uv extras, all but dev when unset"] [CLOUDFLARED_TOKEN=<tunnel token>] deploy/setup.sh
+# Usage: [CLOUDFLARED_TOKEN=<tunnel token>] deploy/setup.sh
 #
-# The code (and settings/) must already be in place. This makes the dependencies, the systemd
-# unit and, when a token is given, the cloudflared tunnel connector right; it does not
-# restart anything, `make restart` does.
+# The code (and settings/) must already be in place, and the service user needs git credentials that
+# can read the private engine repository. This makes the dependencies, the systemd unit and, when a token
+# is given, the cloudflared tunnel connector right; it does not restart anything, `make restart` does.
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 require_linux
 require_root setup
-
-EXTRA_FLAGS=()
-if [ -n "${EXTRAS:-}" ]; then
-  for _extra in $EXTRAS; do
-    EXTRA_FLAGS+=(--extra "$_extra")
-  done
-else
-  # Everything the app can run with; dev (tests, mocks) never belongs on a node
-  EXTRA_FLAGS=(--all-extras --no-extra dev)
-fi
+# zstd (of the SLS client) has no wheel for aarch64
+[ "$(uname -m)" != "aarch64" ] || command -v gcc >/dev/null 2>&1 || die "install gcc first, zstd is compiled on aarch64"
 
 id "$RUN_AS" &>/dev/null || useradd --system --create-home --home-dir "$HOME_DIR" --shell /bin/bash "$RUN_AS"
 install -d -o "$RUN_AS" -g "$RUN_AS" -m 755 "$HOME_DIR"
@@ -27,7 +19,7 @@ install -d -o "$RUN_AS" -g "$RUN_AS" -m 755 "$HOME_DIR"
 [ -x "$HOME_DIR/.local/bin/uv" ] || as_fortress bash -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
 
 cd "$HOME_DIR"
-as_fortress uv sync --frozen --python "$PYTHON" "${EXTRA_FLAGS[@]}"
+as_fortress uv sync --frozen --python "$PYTHON"
 
 cat > "/etc/systemd/system/$SERVICE.service" <<EOF
 [Unit]
@@ -38,7 +30,7 @@ Wants=network-online.target
 [Service]
 User=$RUN_AS
 WorkingDirectory=$HOME_DIR
-ExecStart=$HOME_DIR/.venv/bin/fortress start --setting-path $HOME_DIR/settings
+ExecStart=$HOME_DIR/.venv/bin/fortress start --setting $HOME_DIR/settings/node.yaml
 Restart=always
 RestartSec=5
 NoNewPrivileges=true

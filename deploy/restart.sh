@@ -6,7 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 require_linux
 require_root restart
 
-has_settings || die "$HOME_DIR/settings needs system.yaml and services.yaml before the service can start"
+has_settings || die "$HOME_DIR/settings/node.yaml is needed before the service can start"
 
 systemctl restart "$SERVICE"
 sleep 5

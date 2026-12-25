@@ -20,23 +20,24 @@ else
   warn "cloudflared is not installed"
 fi
 
-# `<name> <host> <port>` for every enabled service and `public <name>` for each public host name
+# `<name> <host> <port>` for node, web and mcp and `public <name>` for each public host name
 ENDPOINTS=""
 if has_settings && [ -x "$HOME_DIR/.venv/bin/python" ]; then
-  ENDPOINTS="$(cd "$HOME_DIR" && .venv/bin/python - "$HOME_DIR/settings" <<'PY'
+  ENDPOINTS="$(cd "$HOME_DIR" && .venv/bin/python - "$HOME_DIR/settings/node.yaml" <<'PY'
 import sys
 
-from app.service._common._settings import ServiceSettings
+from fortress_app.setting import NodeSetting
 
-_services = ServiceSettings.load(sys.argv[1]).services
-for _name in ("node", "mcphost", "webhost"):
-    _s = getattr(_services, _name)
-    if _s.enabled:
-        print(_name, _s.host, _s.port)
-        for _h in getattr(_s, "public_hosts", []):
-            print("public", _h)
+_setting = NodeSetting.load(sys.argv[1])
+print("node", "127.0.0.1" if _setting.host == "0.0.0.0" else _setting.host, _setting.port)
+if _setting.hub:
+    for _name, _face in (("web", _setting.hub.web), ("mcp", _setting.hub.mcp)):
+        if _face:
+            print(_name, _face.host, _face.port)
+            for _h in _face.public_hosts:
+                print("public", _h)
 PY
-  )" || { bad "cannot read the settings in $HOME_DIR/settings"; ENDPOINTS=""; }
+  )" || { bad "cannot read $HOME_DIR/settings/node.yaml"; ENDPOINTS=""; }
 else
   bad "settings or .venv is missing, run make setup"
 fi
