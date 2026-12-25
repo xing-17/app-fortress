@@ -4,6 +4,7 @@
 /local/*
 !/local/.gitkeep
 !/local/.workspace.md
+plan.md
 .env
 .envrc
 
