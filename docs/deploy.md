@@ -4,11 +4,9 @@
 |---|---|---|---|
 | [本机 Mac](#2-本机-mac) | `fnt` | 前台或菜单栏 | 回环；可选 Cloudflare Tunnel |
 | [AWS EC2](#3-aws-ec2主节点) | `snt` | 容器（`app-snt-cloud` 模块） | Cloudflare Tunnel，无入站端口 |
-| [中国大陆阿里云 ECS](#4-中国大陆阿里云-ecs只读-node) | `ynt` | systemd | HTTPS 8443，只放行 `snt` |
+| [中国大陆阿里云 ECS](#4-中国大陆阿里云-ecs只读-node) | `ynt` | systemd（`app-ynt-cloud` 模块） | HTTPS 8443，只放行 `snt` |
 
 节点之间的关系见 [cluster.md](cluster.md)。建议先部署 `ynt`，再部署 `snt`，最后配置 `fnt`。
-
-`app-ynt-cloud` 里现有的 fortress 模块仍按旧实现编写（`system.yaml`、`services.yaml`、`--setting-path`、旧的 extras），不能直接部署当前代码，第 4 节写的是手动步骤。
 
 ## 1. 配置文件
 
@@ -100,6 +98,7 @@ RuntimeETL.run(
 
 - 让公网访问本机：按 [cloudflare.md](cloudflare.md) 建隧道和 Access，并补上 `hub.access`、`web`、`mcp`。
 - 汇总 `snt`：在 `hub.peers` 里加 `endpoint: https://<snt-node 主机名>`、node secret 和 Access service token，见 [auth.md](auth.md) 第 2 节。
+- 让 `snt` 汇总本机：在 `app-snt-cloud` 的 `module.yml` 里给 `fnt` 节点配 `api` 和 `secret_env`，部署模块会生成 `fnt-node` 入口、service token 和 `snt` 上的 peer。本机配置不用改。
 
 ## 3. AWS EC2（主节点）
 
@@ -108,7 +107,7 @@ RuntimeETL.run(
 前置：
 
 - 本机有 Docker、uv，git 凭据能读 `app-fortress` 和 `app-fortress-region`。
-- SSM 里已有 SecureString `/fortress/snt/env`，内容是 `NAME=value` 行，至少有 `FORTRESS_YNT_NODE_SECRET`。
+- SSM 里已有 SecureString `/fortress/snt/env`，内容是 `NAME=value` 行，至少有 `FORTRESS_YNT_NODE_SECRET` 和 `FORTRESS_FNT_NODE_SECRET`（`fnt` 的 `FORTRESS_NODE_SECRET`）。缺任何一个，`snt` 都会启动失败。
 - 环境变量 `CLOUDFLARE_API_TOKEN`。
 
 在 `app-snt-cloud` 根目录：
@@ -118,7 +117,7 @@ make preview P=snt A=prod M=fortress
 make deploy P=snt A=prod M=fortress
 ```
 
-手写的配置只有 `components/setting/instances/snt/node.yaml`，模块补上 `name`、`secret`、bucket、`hub.access`、`web`、`mcp` 和 `peers`。
+手写的配置只有 `components/setting/instances/snt/node.yaml`，模块补上 `name`、`secret`、bucket、`hub.access`、`web`、`mcp` 和 `peers`（`module.yml` 里的 `remotes` 和带 `secret_env` 的节点）。
 
 镜像和 Glue 用的引擎版本都是 `uv.lock` 锁定的那一个。升级引擎：`uv lock --upgrade-package app-fortress-region`，推送后再部署。
 
@@ -134,148 +133,72 @@ sudo systemctl status cloudflared
 
 ## 4. 中国大陆阿里云 ECS（只读 node）
 
-大陆访问 GitHub 和 PyPI 不稳定，所以在本机打好 wheel 再传上去，ECS 只从阿里云 PyPI 镜像装依赖，不需要 git 凭据。
+由 `app-ynt-cloud` 的 fortress 模块部署：`pulumi up` 在本机拉取 app 和它 `uv.lock` 锁定的引擎，传到 OSS，再经云助手在 ECS 上安装。大陆访问 GitHub 和 PyPI 不稳定，ECS 只从 OSS 取代码、从阿里云 PyPI 镜像装依赖，不需要 git 凭据。
 
-### 4.1 阿里云资源
+前置：
+
+- 本机有 uv，git 凭据能读 `app-fortress` 和 `app-fortress-region`。
+- `platforms/ynt-cloud/modules/fortress/module.env` 里有 `FORTRESS_TUSHARE_KEY`（不进 git）。
+
+在 `app-ynt-cloud` 根目录：
+
+```bash
+make preview P=ynt A=prod M=fortress
+make deploy P=ynt A=prod M=fortress
+```
+
+手写的配置只有 `components/setting/instances/ynt/node.yaml`，模块补上 `name`、`secret`、`port`、bucket 和 `tasks`。
+
+### 4.1 模块管理的内容
 
 | 项目 | 值 |
 |---|---|
-| 系统 | Alibaba Cloud Linux 3，x86_64 |
-| 规格 | 2 核 8 GB（`ecs.e-c1m4.large`），磁盘 30 GB |
-| 公网 | 固定 EIP |
-| 安全组入站 | 8443，来源只填 `snt` 的出口 IP |
-| RAM 角色 | vault bucket 的 OSS 只读；需要任务状态时加 `fc:ListTriggers`、`fc:ListAsyncTasks` 和 SLS 读 |
+| ECS | Alibaba Cloud Linux 3，2 核 8 GB，固定 EIP，4 GB swap |
+| 服务 | systemd，`MemoryMax=3G`；节点配置在 `/opt/fortress/settings/node.yaml`，工作目录 `/var/lib/fortress` |
+| 安全组入站 | 8443，只放行 `snt`；3128 只放行函数 |
+| 节点 RAM 角色 | vault bucket 只读，`fc:ListTriggers`、`fc:ListAsyncTasks`，函数日志读 |
+| TLS | 自签证书（EIP 和 `127.0.0.1`） |
+| 函数计算 | 引擎打成 layer 和代码包；定时器的参数就是引擎事件；全部开启异步任务 |
+| squid | `module.yml` 的 `proxy_port`，`null` 则不装，函数直接访问公网 |
 
-建议加 4 GB swap。查询不溢写磁盘，swap 只用来避免进程被系统杀掉。
-
-### 4.2 本机打包
-
-在仓库根目录：
+### 4.2 `snt` 需要的值
 
 ```bash
-make build                                      # dist/app_fortress-*.whl（会先清空 dist/ 和 build/）
-
-grep 'app-fortress-region.git' uv.lock          # 记下 # 后面的 commit
-git clone https://github.com/xing-17/app-fortress-region.git /tmp/fortress-region
-git -C /tmp/fortress-region checkout <commit>
-uv build --wheel --out-dir dist /tmp/fortress-region
-
-uv export --frozen --no-hashes --no-emit-project --no-emit-package app-fortress-region \
-  -o dist/requirements.txt
-
-ssh root@<EIP> 'mkdir -p /tmp/fortress-release'
-scp dist/*.whl dist/requirements.txt root@<EIP>:/tmp/fortress-release/
+make outputs P=ynt A=prod M=fortress SECRETS=1
 ```
 
-安全组没有开 22 时，改用 OSS 传文件，用云助手执行命令。
+`node/ynt/secret` 写到 `snt` 的 `FORTRESS_YNT_NODE_SECRET`，`node/ynt/tls/cert_pem` 写到 `app-snt-cloud` 里 `remotes.ynt.ca_pem`。两者只在新建节点或换 EIP 时变化。
 
-### 4.3 ECS 安装
+### 4.3 backfill
 
-以 root 执行：
+`fortress-run-tushare-backfill-datasets` 没有定时器，手动异步调用，事件：
 
-```bash
-dnf install -y python3.12 python3.12-pip        # 装不到时用 3.11
-useradd --system --create-home --home-dir /opt/fortress --shell /bin/bash fortress
-runuser -u fortress -- python3.12 -m venv /opt/fortress/.venv
-
-INDEX=https://mirrors.aliyun.com/pypi/simple/
-cd /tmp/fortress-release
-runuser -u fortress -- /opt/fortress/.venv/bin/pip install -i "$INDEX" -r requirements.txt
-runuser -u fortress -- /opt/fortress/.venv/bin/pip install -i "$INDEX" --no-deps --force-reinstall ./*.whl
-
-install -d -o fortress -g fortress -m 700 /opt/fortress/settings /var/lib/fortress
+```json
+{"start_date": "20240101", "end_date": "20240131", "datasets": "delta_stock_dayline"}
 ```
 
-自签证书（SAN 写公网 IP 和 `127.0.0.1`；换 IP 时重做）：
+三个字段都可省略（默认 20150101 到今天，全部 `delta_*`）。按月执行，遇分钟或小时限频会等待重试；停在某月时从该月重新调用。
 
-```bash
-install -d -m 755 /etc/fortress
-openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-  -keyout /etc/fortress/tls.key -out /etc/fortress/tls.crt -subj "/CN=<EIP>" \
-  -addext "subjectAltName=IP:<EIP>,IP:127.0.0.1"
-chown root:fortress /etc/fortress/tls.key
-chmod 640 /etc/fortress/tls.key
-```
-
-### 4.4 配置
-
-`/opt/fortress/settings/.env`：
-
-```bash
-FORTRESS_NODE_SECRET=<fortress secret 生成，同时写到 snt 的 FORTRESS_YNT_NODE_SECRET>
-```
-
-`/opt/fortress/settings/node.yaml`：
-
-```yaml
-name: ynt
-host: 0.0.0.0
-port: 8443
-secret: ${FORTRESS_NODE_SECRET}
-tls_certfile: /etc/fortress/tls.crt
-tls_keyfile: /etc/fortress/tls.key
-work_dir: /var/lib/fortress
-vaults:
-  - name: ynt_cloud
-    filesystem: oss
-    bucket: <bucket>
-    region: cn-shanghai
-    in_vpc: true
-# tasks:  见 architecture.md 第 5 节；函数要开启异步任务
-```
-
-两个文件设为 `600`，属主 `fortress`。
-
-### 4.5 systemd
-
-`/etc/systemd/system/fortress.service`：
-
-```ini
-[Unit]
-Description=Fortress
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=fortress
-WorkingDirectory=/opt/fortress
-ExecStart=/opt/fortress/.venv/bin/fortress start --setting /opt/fortress/settings/node.yaml
-Restart=always
-RestartSec=5
-NoNewPrivileges=true
-PrivateTmp=true
-MemoryMax=3G
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-systemctl daemon-reload
-systemctl enable --now fortress
-journalctl -u fortress -f
-```
-
-### 4.6 验证
+### 4.4 验证
 
 ```bash
 # ynt 上
-curl --cacert /etc/fortress/tls.crt https://127.0.0.1:8443/health
+curl --cacert /opt/fortress/tls/node.crt https://127.0.0.1:8443/health
+journalctl -u fortress -n 50
 
 # snt 上（SECRET 是 ynt 的 node secret）
-curl --cacert /opt/fortress/settings/ynt.crt \
-  -H "Authorization: Bearer $SECRET" https://<EIP>:8443/internal/status
+curl --cacert ynt.crt -H "Authorization: Bearer $SECRET" https://<EIP>:8443/internal/status
 ```
 
 然后在 `snt` 的「Nodes」页确认 `ynt` 可达，并做一次查询。
 
-### 4.7 升级
+### 4.5 升级
 
-重做 4.2，在 ECS 上重跑 4.3 里的两条 `pip install`，再 `systemctl restart fortress`。
+推送 `app-fortress` 后 `make deploy`。升级引擎：在 `app-fortress` 里 `uv lock --upgrade-package app-fortress-region`，推送后再部署，节点和函数用同一个 commit。
 
-### 4.8 固定出口 IP（可选）
+### 4.6 固定出口 IP
 
-数据源要求固定 IP 时（如 Tushare），函数计算可以经这台 ECS 上的 squid 出网。squid 与 node 进程无关；它要求 ECS 在线，ECS 故障期间经它的采集会中断。现有的 squid 配置在 `app-ynt-cloud` 的 fortress 模块 `components/deploy/deploy.sh` 里。
+数据源要求固定 IP 时（如 Tushare），函数计算经这台 ECS 上的 squid 出网。squid 与 node 进程无关；它要求 ECS 在线，ECS 故障期间经它的采集会中断。
 
 ## 5. 排错
 

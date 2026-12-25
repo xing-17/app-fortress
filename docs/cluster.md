@@ -20,12 +20,14 @@ flowchart LR
     U[浏览器 / ChatGPT / Claude] -->|Cloudflare Access| S
     L[本机浏览器] -->|回环| F[fnt<br/>网页 + MCP + node]
     F -->|Cloudflare Tunnel<br/>service token + node secret| S[snt<br/>网页 + MCP + node]
+    S -->|Cloudflare Tunnel<br/>service token + node secret| F
     S -->|HTTPS 8443<br/>自签证书 + node secret| Y[ynt<br/>node]
 ```
 
 - 大陆不能主动连海外，所以跨境连接都由悉尼发起，`ynt` 只接受连接。
 - `ynt` 的安全组只放行 `snt` 的出口 IP，`fnt` 不直连。
 - `fnt` 访问 `snt` 时只能看到 `snt` 自己的数据。`/internal` 不转发对方的 peers，所以经由 `snt` 看不到 `ynt`。
+- `snt` 经 `fnt-node` 访问 `fnt`。本机关机或断网时，`snt` 上显示 `fnt` 不可达。
 
 ## 3. 主节点配置
 
