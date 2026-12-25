@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chart, chips, log %}
+{% block title %}Fortress · {{ node }}{% endblock %}
+{% block body %}
+  <section class="hero">
+    <div class="row">
+      <span class="dot {{ 'running' if view.reachable else 'unreachable' }}"></span>
+      <h1>{{ node }}</h1>
+      <span class="state {{ 'running' if view.reachable else 'unreachable' }}">{{ 'up' if view.reachable else view.error }}</span>
+    </div>
+    <p class="muted small">{{ view.description }} <span class="mono">{{ view.endpoint }}</span></p>
+    <div class="actions"><a href="/data?node={{ node|urlencode }}">Datasets</a></div>
+  </section>
+
+  <nav class="tabs ranges">
+    {% for h in ranges %}<a class="{{ 'on' if h == hours else '' }}" href="/nodes/{{ node|urlencode }}?hours={{ h }}">{{ h }}h</a>{% endfor %}
+  </nav>
+  {% if note %}<p class="warn small">{{ note }}</p>{% endif %}
+
+  {% if machine %}
+    <div class="tiles">
+      {% for t in machine.tiles %}
+        <div class="tile">
+          <span class="k">{{ t.label }}</span>
+          <span class="v mono">{{ t.value }}</span>
+          <span class="d muted small mono">{{ t.detail or "\u00a0" }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    {{ chips(machine.info) }}
+    {% for c in machine.large %}{{ chart(c) }}{% endfor %}
+    <div class="chart-grid">{% for c in machine.small %}{{ chart(c) }}{% endfor %}</div>
+    <script type="application/json" id="machine-data">{{ machine.data|tojson }}</script>
+  {% else %}
+    <p class="muted">No machine snapshots in the last {{ hours }}h</p>
+  {% endif %}
+
+  <section class="panel">
+    <h2>Log</h2>
+    {{ log(events) }}
+  </section>
+{% endblock %}

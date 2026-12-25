@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chips %}
+{% block title %}Fortress · {{ run.run_id }}{% endblock %}
+{% block body %}
+  <section class="hero">
+    {% set source, name = dataset.split(".", 1) %}
+    <h1 class="mono">{{ run.run_id }}</h1>
+    <p><a href="/data/{{ node|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}">{{ dataset }}</a> · {{ node }}</p>
+    {{ chips([("status", run.status), ("owner", run.owner), ("mode", run.mode), ("started", run.started_at|local), ("finished", run.finished_at|local), ("rows", run.row_count|num), ("files", run.file_count|num)]) }}
+    {% if run.error %}<p class="err mono small">{{ run.error }}</p>{% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Events</h2>
+    <table class="list">
+      <tbody>
+        {% for e in run.events %}
+          <tr>{% for k, v in e.items() if k not in ("run_id",) and v not in (none, "") %}<td class="small mono"><span class="muted">{{ k }}</span> {{ v }}</td>{% endfor %}</tr>
+        {% else %}
+          <tr><td class="muted">No events</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>Files</h2>
+    <table class="list">
+      <thead><tr><th>Partition</th><th class="r">Rows</th><th class="r">Size</th></tr></thead>
+      <tbody>
+        {% for f in run.files %}
+          <tr><td class="mono">{{ f.partition }}</td><td class="r mono">{{ f.rows|num }}</td><td class="r mono">{{ f.bytes|size }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+{% endblock %}

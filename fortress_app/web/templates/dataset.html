@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chips %}
+{% block title %}Fortress · {{ info.dataset }}{% endblock %}
+{% block body %}
+  <section class="hero">
+    <h1 class="mono">{{ info.dataset }}</h1>
+    <p>{{ info.description }}</p>
+    {{ chips([
+      ("node", info.node),
+      ("frequency", info.frequency),
+      ("partitions", info.partitions|join(", ")),
+      ("rows", info.rows|num),
+      ("range", info.range.min ~ " … " ~ info.range.max),
+      ("last success", (info.last_success or {}).get("finished_at")|local),
+    ]) }}
+    {% if info.stale %}<p class="warn small">Node unreachable, showing cached data from {{ info.updated_at|local }}</p>{% endif %}
+    {% if info.last_run and info.last_run.status == "failed" %}<p class="err small">Last run failed: {{ info.last_run.error }}</p>{% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Columns</h2>
+    <table class="list cols">
+      <thead><tr><th>Column</th><th>Type</th><th>Description</th><th>Unit</th><th class="r">Null rate</th></tr></thead>
+      <tbody>
+        {% set nulls = (info.quality or {}).get("null_rates", {}) %}
+        {% for c in info.columns %}
+          <tr>
+            <td class="mono">{{ c.name }}</td>
+            <td class="mono muted">{{ c.dtype }}</td>
+            <td class="small">{{ c.description }}</td>
+            <td class="small">{{ c.unit }}</td>
+            <td class="r mono small">{% if c.name in nulls %}{{ '%.1f'|format(nulls[c.name] * 100) }}%{% else %}-{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if info.quality %}
+      {{ chips([("rows", info.quality.rows|num), ("complete rows", info.quality.complete_rows|num), ("duplicate rows", info.quality.duplicate_rows|num)]) }}
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Query</h2>
+    {% if info.queryable %}
+      <form id="query-form" data-node="{{ info.node }}">
+        <textarea id="sql" rows="4" spellcheck="false">{{ info.example }}</textarea>
+        <div class="row">
+          <button class="primary" id="query-run" type="submit">Run</button>
+          <span class="muted small" id="query-meta"></span>
+        </div>
+      </form>
+      <div id="query-error" class="err"></div>
+      <div class="scroll" id="query-result"></div>
+      <button class="link" id="query-more" hidden>Load more</button>
+    {% else %}
+      <p class="muted">No compacted layer yet, so this dataset cannot be queried</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Runs</h2>
+    {% if note %}<p class="warn small">{{ note }}</p>{% endif %}
+    <table class="list">
+      <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Owner</th><th class="r">Rows</th><th>Error</th></tr></thead>
+      <tbody>
+        {% for r in runs %}
+          {% set source, name = info.dataset.split(".", 1) %}
+          <tr>
+            <td class="mono"><a href="/data/{{ info.node|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}/runs/{{ r.run_id|urlencode }}">{{ r.run_id }}</a></td>
+            <td><span class="badge {{ r.status }}">{{ r.status }}</span></td>
+            <td class="small mono">{{ r.started_at|local }}</td>
+            <td class="small mono">{{ r.owner }}</td>
+            <td class="r mono">{{ r.row_count|num }}</td>
+            <td class="small err">{{ r.error }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+{% endblock %}

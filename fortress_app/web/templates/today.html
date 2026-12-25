@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Fortress · Today{% endblock %}
+{% block body %}
+  <section class="hero">
+    <h1>Today</h1>
+    <p class="muted small mono">{{ today.generated_at|local }}</p>
+    <div class="chips">
+      {% for n in today.nodes %}
+        <a class="chip" href="/nodes/{{ n.name|urlencode }}">
+          <span class="dot {{ 'running' if n.reachable else 'unreachable' }}"></span>{{ n.name }}
+          {% if not n.reachable %}<i>{{ n.error }}{% if n.updated_at %} · last seen {{ n.updated_at|local }}{% endif %}</i>{% endif %}
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Needs attention <span class="muted">{{ today.attention|length }}</span></h2>
+    {% if today.attention %}
+      <table class="list">
+        <tbody>
+          {% for a in today.attention %}
+            <tr>
+              <td class="mono">{{ a.node }}</td>
+              <td class="mono">{{ a.what }}</td>
+              <td class="warn">{% for r in a.reasons %}<div>{{ r }}</div>{% endfor %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted">Nothing needs attention</p>
+    {% endif %}
+  </section>
+
+  {% set tasks = today.tasks.failed + today.tasks.other + today.tasks.succeeded %}
+  <section class="panel">
+    <h2>Tasks</h2>
+    {% if tasks %}
+      <table class="list">
+        <thead><tr><th>Node</th><th>Task</th><th>State</th><th>This cycle</th><th>Next run</th><th></th></tr></thead>
+        <tbody>
+          {% for t in tasks %}
+            <tr>
+              <td class="mono">{{ t.node }}{% if t.stale %} <span class="muted">(cached)</span>{% endif %}</td>
+              <td class="mono">{{ t.function }}/{{ t.trigger }}</td>
+              <td><span class="badge {{ t.state }}">{{ t.state }}</span></td>
+              <td class="small mono">{{ t.fired_at|default("", true)|local }}</td>
+              <td class="small mono">{{ t.next_at|local }}</td>
+              <td><a href="/nodes/{{ t.node|urlencode }}/tasks/{{ t.function|urlencode }}">Log</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted">No scheduled tasks</p>
+    {% endif %}
+  </section>
+
+  {% if today.next_runs %}
+    <section class="panel">
+      <h2>Next runs</h2>
+      <table class="list">
+        <tbody>
+          {% for r in today.next_runs %}
+            <tr><td class="small mono">{{ r.next_at|local }}</td><td class="mono">{{ r.node }}</td><td class="mono">{{ r.function }}/{{ r.trigger }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  {% endif %}
+{% endblock %}

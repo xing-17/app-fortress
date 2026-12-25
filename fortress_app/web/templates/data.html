@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Fortress · Data{% endblock %}
+{% block body %}
+  <section class="hero">
+    <h1>Data</h1>
+    <form class="search" method="get" action="/data">
+      {% if node %}<input type="hidden" name="node" value="{{ node }}">{% endif %}
+      <input name="q" value="{{ q }}" placeholder="Keyword or wildcard, e.g. cpi, tushare.delta_*" autofocus>
+    </form>
+    <nav class="chips filter">
+      <a class="chip {{ '' if node else 'on' }}" href="/data{% if q %}?q={{ q|urlencode }}{% endif %}">All nodes</a>
+      {% for n in node_names %}
+        <a class="chip {{ 'on' if n == node else '' }}" href="/data?node={{ n|urlencode }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">{{ n }}</a>
+      {% endfor %}
+    </nav>
+    <p class="muted small">
+      {{ found.total }} dataset{{ '' if found.total == 1 else 's' }}{% if found.truncated %}, showing the first {{ found.datasets|length }}{% endif %}
+      {% if found.unreachable %}· <span class="warn">{{ found.unreachable|join(", ") }} unreachable, showing cached data</span>{% endif %}
+    </p>
+  </section>
+
+  <table class="list">
+    <thead><tr><th>Node</th><th>Dataset</th><th>Description</th><th>Frequency</th><th>Last success</th></tr></thead>
+    <tbody>
+      {% for d in found.datasets %}
+        {% set source, name = d.dataset.split(".", 1) %}
+        <tr>
+          <td class="mono">{{ d.node }}</td>
+          <td class="mono">
+            <a href="/data/{{ d.node|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}">{{ d.dataset }}</a>
+            {% if not d.queryable %}<span class="muted small">not compacted</span>{% endif %}
+          </td>
+          <td class="small">{{ d.description }}</td>
+          <td class="small mono">{{ d.frequency }}</td>
+          <td class="small mono">
+            {{ d.last_success|local }}
+            <span class="muted">{{ d.last_success|days_ago }}</span>
+            {% if d.last_status == "failed" %}<span class="badge failed">failed</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chips %}
+{% block title %}Fortress · Nodes{% endblock %}
+{% block body %}
+  <section class="hero"><h1>Nodes</h1></section>
+  <div class="grid">
+    {% for n in nodes %}
+      <article class="card {{ '' if n.reachable else 'down' }}">
+        <div class="row">
+          <span class="dot {{ 'running' if n.reachable else 'unreachable' }}"></span>
+          <h2><a href="/nodes/{{ n.name|urlencode }}">{{ n.name }}</a></h2>
+          <span class="state {{ 'running' if n.reachable else 'unreachable' }}">{{ 'up' if n.reachable else n.error }}</span>
+        </div>
+        <p class="muted small">{{ n.description }}</p>
+        {{ chips([("region", n.regions|join(", ")), ("sources", n.sources|join(", ")), ("datasets", n.dataset_count), ("updated", n.updated_at|local)]) }}
+      </article>
+    {% endfor %}
+  </div>
+{% endblock %}

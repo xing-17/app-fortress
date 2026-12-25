@@ -1,0 +1,49 @@
+{% macro chart(c) %}
+  <article class="panel chart-card {{ c.size }}">
+    <header>
+      <h3>{{ c.title }}</h3>
+      <span class="muted small mono">{{ c.unit }}</span>
+      <div class="legend">
+        {% for s in c.series %}
+          <span class="lg {{ s.cls }}"><b></b>{{ s.label }}
+            <span class="mono small">now {{ s.last }} · min {{ s.min }} · avg {{ s.avg }} · max {{ s.max }}</span>
+          </span>
+        {% endfor %}
+      </div>
+    </header>
+    <div class="plot-wrap">
+      <div class="yaxis small mono">
+        {% for t in c.ticks %}<span data-top="{{ '%.2f'|format(t.top) }}">{{ t.text }}</span>{% endfor %}
+      </div>
+      <div class="plot" data-chart="{{ c.id }}">
+        <svg viewBox="0 0 1000 240" preserveAspectRatio="none" aria-hidden="true">
+          {% for t in c.ticks %}<line class="ln" x1="0" x2="1000" y1="{{ '%.1f'|format(t.y) }}" y2="{{ '%.1f'|format(t.y) }}"/>{% endfor %}
+          {% for s in c.series %}
+            {% for a in s.areas %}<polygon class="area {{ s.cls }}" points="{{ a }}"/>{% endfor %}
+          {% endfor %}
+          {% for s in c.series %}
+            {% for l in s.lines %}<polyline class="{{ s.cls }}" points="{{ l }}"/>{% endfor %}
+          {% endfor %}
+        </svg>
+        <div class="cursor" hidden></div>
+        <div class="tip small mono" hidden></div>
+      </div>
+    </div>
+    <div class="xaxis small mono muted">
+      {% for t in c.times %}<span data-left="{{ '%.1f'|format(t.left) }}">{{ t.text }}</span>{% endfor %}
+    </div>
+  </article>
+{% endmacro %}
+
+{% macro chips(pairs) %}
+  <div class="chips">
+    {% for k, v in pairs %}<span class="chip"><i>{{ k }}</i>{{ v }}</span>{% endfor %}
+  </div>
+{% endmacro %}
+
+{% macro log(events) %}
+  <pre class="term tall">{% for e in events %}<span class="lv-{{ e.level }}"><span class="ts">{{ e.ts|local }} </span>{% if e.level %}{{ '%-7s'|format(e.level) }} {% endif %}{{ e.message }}{% if e.metadata %} {{ e.metadata|tojson }}{% endif %}
+{% if e.exception %}{{ e.exception }}
+{% endif %}</span>{% else %}No log entries
+{% endfor %}</pre>
+{% endmacro %}

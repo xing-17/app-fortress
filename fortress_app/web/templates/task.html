@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "_macros.html" import log %}
+{% block title %}Fortress · {{ function }}{% endblock %}
+{% block body %}
+  <section class="hero">
+    <h1 class="mono">{{ function }}</h1>
+    <p><a href="/nodes/{{ node|urlencode }}">{{ node }}</a> · function log for the last day</p>
+  </section>
+  {{ log(events) }}
+{% endblock %}

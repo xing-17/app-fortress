@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>{% block title %}Fortress{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body data-refresh="{{ refresh }}">
+  <div class="shell">
+    <aside class="side">
+      <a class="brand" href="/">FORTRESS</a>
+      <nav class="tree">
+        <a class="item {{ 'on' if page == 'today' else '' }}" href="/">Today</a>
+        <a class="item {{ 'on' if page == 'data' else '' }}" href="/data">Data</a>
+        <a class="item {{ 'on' if page == 'nodes' and not node else '' }}" href="/nodes">Nodes</a>
+        <div class="sub">
+          {% for n in node_names %}
+            <a class="item leaf {{ 'on' if n == node and page == 'nodes' else '' }}" href="/nodes/{{ n|urlencode }}">{{ n }}</a>
+          {% endfor %}
+        </div>
+      </nav>
+      <div class="who">{% if user %}<span class="muted">{{ user }}</span>{% endif %}</div>
+      <a class="logo" href="/"><img src="/static/logo.png" alt="Fortress"></a>
+    </aside>
+    <main>{% block body %}{% endblock %}</main>
+  </div>
+</body>
+</html>
