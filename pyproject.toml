@@ -1,6 +1,6 @@
 [project]
 name = "app-fortress"
-version = "0.9.0"
+version = "2.0.0"
 description = "Fortress station for global data assets."
 readme = "README.md"
 authors = [
@@ -10,87 +10,40 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11,<3.13"
 
-# Core: needed by every deployment (compute engine or service)
+# Collection lives in the engine (app-fortress-region), this is the control plane only
 dependencies = [
-    "pydantic",
-    "pydantic-settings",
-    "pyyaml",
-    "polars",
-    "requests",
-    "mashumaro>=3.23",
+    "alibabacloud-fc20230330>=4.8.5",
+    "alibabacloud-sls20201230>=5.16.1",
+    "alibabacloud-tea-openapi>=0.4.9",
+    "app-fortress-region[aliyun,aws]",
+    "croniter>=8.0.1",
+    "duckdb>=2.0.1",
+    "httpx",
+    "jinja2",
+    "mcp>=2",
+    "psutil>=7.2.2",
+    "pyarrow>=26.0.1",
+    "pydantic>=2.14.4",
+    "pyjwt[crypto]",
+    "python-dotenv",
+    "pyyaml>=6.0.5",
+    "starlette>=1.10.0",
+    "uvicorn>=0.58.0",
 ]
 
 [project.optional-dependencies]
-# Naming: s_<name> = source, p_<name> = platform. 
-# Unprefixed names are legacy aliases kept during migration.
-
-# ---------- Sources (s_) ----------
-# tushare imports `six` without declaring it; polars needs pyarrow to read the nullable dtypes (Int64) of its pandas frames
-s_tushare = ["tushare", "six", "pyarrow"]
-s_akshare = [
-    "pyarrow",
-    "akshare==1.20.82 ; python_full_version >= '3.11.5'",
-]
-s_rba = ["rbadata"]
-s_abs = []    # no extra dependencies
-
-# ---------- Platforms (p_) ----------
-p_aliyun = [
-    "alibabacloud-oss-v2",
-    "alibabacloud-fc20230330",
-    "alibabacloud-tea-openapi",
-    "alibabacloud-credentials>=1.0,<2",
-]
-p_aws = ["boto3"]
-
-# ---------- Legacy aliases (old fortress names) ----------
-tushare = ["app-fortress[s_tushare]"]
-rba = ["app-fortress[s_rba]"]
-abs = ["app-fortress[s_abs]"]
-aliyun = ["app-fortress[p_aliyun]"]
-aws = ["app-fortress[p_aws]"]
-
-# ---------- Modules ----------
-machine = ["psutil"]
 mac = [
     "rumps; sys_platform == 'darwin'",
 ]
-node = [
-    "app-fortress[machine]",
-    "duckdb", 
-    "pyarrow",
-    "starlette", 
-    "uvicorn",
-]
-mcphost = [
-    "app-fortress[node]",
-    "httpx",
-    "mcp",
-    "pyjwt[crypto]",
-]
-webhost = [
-    "app-fortress[node]",
-    "httpx",
-    "jinja2",
-    "pyjwt[crypto]",
-]
-
-# ---------- Development: everything + tooling ----------
 dev = [
-    "app-fortress[s_tushare,s_akshare,s_rba,s_abs]",
-    "app-fortress[p_aliyun,p_aws]",
-    "app-fortress[node,mcphost,webhost,mac]",
-    "httpx",
+    "app-fortress[mac]",
     "moto[server]",
-    "pandas",
     "pytest",
-    "pytest-benchmark",
     "ruff",
 ]
 
 [project.scripts]
-# Fortress CLI entry point
-fortress = "app.cline:main"
+fortress = "fortress_app.cline:main"
 
 [build-system]
 requires = [
@@ -100,11 +53,11 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["app*"]
-exclude = ["logs*", "tests*", "*.tests", "*.tests.*"]
+include = ["fortress_app*"]
+exclude = ["*.tests", "*.tests.*"]
 
 [tool.setuptools.package-data]
-"app.service.webhost.service" = ["templates/*.html", "static/*", "logo/*"]
+"fortress_app.web" = ["templates/*.html", "static/*"]
 
 [tool.ruff]
 line-length = 120
@@ -120,7 +73,10 @@ force-single-line = false
 
 [tool.pytest.ini_options]
 pythonpath = "."
-testpaths = ["app"]
+testpaths = ["fortress_app"]
 python_files = "test_*.py"
 python_classes = "Test*"
 python_functions = "test_*"
+
+[tool.uv.sources]
+app-fortress-region = { git = "https://github.com/xing-17/app-fortress-region.git" }

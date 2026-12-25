@@ -6,25 +6,16 @@ APP_PATH := $(abspath .)
 TAG := [$(APP_NAME)@$(APP_ALIAS)]
 
 # ==== Packaging ====
-# ARCH: x86_64 | aarch64, the target runtime (not this machine)
+# Python image of the Dockerfile, ARCH: x86_64 | aarch64 (not this machine)
 ARCH ?= x86_64
-# glibc floor of the target: numpy/pyarrow wheels need 2_28, older runtimes (AL2, glibc 2.26) can't load them
-MANYLINUX ?= manylinux_2_28
-# Python of the target runtime (FC python3.12, Lambda, Glue 5.0 is 3.11)
-PYTHON_VERSION ?= 3.12
-# Compute bundle: the datasets of one source to one cloud, no node or hosts
-BUNDLE_EXTRAS ?= p_aliyun s_tushare
-IMAGE_EXTRAS ?= p_aliyun p_aws s_tushare s_rba s_abs node mcphost webhost
 IMAGE ?= $(APP_NAME)
 DOCKER_PLATFORM := linux/$(if $(filter aarch64,$(ARCH)),arm64,amd64)
 
-.PHONY: build bundle bundle-deps bundle-code image up setup restart status logs mac-install mac-uninstall mac-status
+# The engine is private and the image build has no git credentials, 
+# its locked commit is built here
+ENGINE_SOURCE := $(shell sed -n 's|^source = { git = "\(https://github.com/xing-17/app-fortress-region.git\)\#\([0-9a-f]*\)" }|\1 \2|p' uv.lock)
 
-# $(call export_requirements,<extras>,<out>)
-define export_requirements
-@mkdir -p build
-@uv export --frozen --no-hashes --no-emit-project $(foreach e,$(1),--extra $(e)) -o $(2) >/dev/null
-endef
+.PHONY: env install upgrade clean lint test build image up setup restart status logs mac-install mac-uninstall mac-status
 
 # ==== Python environment ====
 env:
@@ -58,7 +49,7 @@ clean:
 	@echo "$(TAG) 'ruff/benchmarks caches' cleaned ✅ "
 
 	@find . -type d -name "__pycache__" -exec rm -rf {} +
-	@find . -type d -name ".DS_Store" -exec rm -rf {} +
+	@find . -type f -name ".DS_Store" -delete
 	@find . -type f -name "*.pyc" -delete
 	@find . -type f -name "*.pyo" -delete
 	@echo "$(TAG) 'python caches' cleaned ✅ "
@@ -69,6 +60,9 @@ lint:
 	@uv run ruff check .
 	@echo "$(TAG) 'library' lint checked ✅"
 
+test:
+	@uv run pytest -q
+
 # ==== Run ====
 # up runs in the foreground as yourself; the always-on service is setup / restart / status / logs
 up:
@@ -77,7 +71,7 @@ up:
 	@uv run fortress start
 
 # ==== Service on a Linux machine (systemd); setup and restart need root ====
-# Env for setup: EXTRAS (uv extras, default all but dev), CLOUDFLARED_TOKEN (skips cloudflared when unset)
+# Env for setup: CLOUDFLARED_TOKEN (skips cloudflared when unset)
 setup:
 	@bash deploy/setup.sh
 
@@ -106,34 +100,11 @@ build:
 	@uv build --wheel --out-dir dist
 	@echo "$(TAG) wheel built: $$(ls dist/*.whl) ✅ "
 
-# Two zips for FC / Lambda: the locked deps as a layer (big, changes with uv.lock) and the app (small, changes with
-# every commit), so only the part that changed is uploaded again; the code first, `build` wipes build/
-bundle: bundle-code bundle-deps
-
-# Layer of the locked deps resolved for the target platform, under python/ where the layers of FC and Lambda are read
-bundle-deps:
-	@rm -rf build/bundle/deps
-	$(call export_requirements,$(BUNDLE_EXTRAS),build/requirements.bundle.txt)
-	@uv pip install --quiet --target build/bundle/deps/python --python-version $(PYTHON_VERSION) \
-		--python-platform $(ARCH)-$(MANYLINUX) --no-deps -r build/requirements.bundle.txt
-	@# sdist-only packages (alibabacloud-tea) are built here, so refuse anything compiled for this machine
-	@if find build/bundle/deps \( -name "*darwin*" -o -name "*.dylib" \) | grep -q .; then \
-		echo "$(TAG) bundle has native code built for macOS, pin a wheel for it" >&2; exit 1; fi
-	@find build/bundle/deps -type d -name "__pycache__" -exec rm -rf {} +
-	@rm -f build/$(APP_NAME)-deps-$(ARCH).zip
-	@cd build/bundle/deps && zip -qr ../../$(APP_NAME)-deps-$(ARCH).zip python
-	@echo "$(TAG) deps layer: build/$(APP_NAME)-deps-$(ARCH).zip, $$(du -sh build/bundle/deps | cut -f1) unpacked (extras: $(BUNDLE_EXTRAS), python $(PYTHON_VERSION)) ✅ "
-
-# The app alone, at the root of the zip
-bundle-code: build
-	@rm -rf build/bundle/code
-	@mkdir -p build/bundle/code
-	@unzip -q dist/*.whl -x '*.dist-info/*' -d build/bundle/code
-	@rm -f build/$(APP_NAME)-code-$(APP_VERS).zip
-	@cd build/bundle/code && zip -qr ../../$(APP_NAME)-code-$(APP_VERS).zip .
-	@echo "$(TAG) code: build/$(APP_NAME)-code-$(APP_VERS).zip, $$(du -sh build/bundle/code | cut -f1) unpacked ✅ "
-
 image: build
-	$(call export_requirements,$(IMAGE_EXTRAS),build/requirements.image.txt)
+	@mkdir -p build
+	@uv export --frozen --no-hashes --no-emit-project --no-emit-package app-fortress-region \
+		-o build/requirements.image.txt >/dev/null
+	@git clone -q $(word 1,$(ENGINE_SOURCE)) build/engine && git -C build/engine checkout -q $(word 2,$(ENGINE_SOURCE))
+	@uv build --wheel --out-dir dist build/engine
 	@docker build --platform $(DOCKER_PLATFORM) -t $(IMAGE):$(APP_VERS) -t $(IMAGE):latest .
-	@echo "$(TAG) image: $(IMAGE):$(APP_VERS) $(DOCKER_PLATFORM) (extras: $(IMAGE_EXTRAS)) ✅ "
+	@echo "$(TAG) image: $(IMAGE):$(APP_VERS) $(DOCKER_PLATFORM) ✅ "

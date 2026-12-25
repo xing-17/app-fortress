@@ -1,6 +1,9 @@
 # Built by `make image`, which writes dist/*.whl and build/requirements.image.txt first
 FROM python:3.12-slim AS build
 WORKDIR /build
+
+# zstd (of the SLS client) has no wheel for aarch64, it is compiled here
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY build/requirements.image.txt requirements.txt
 RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
 COPY dist/*.whl .
@@ -12,6 +15,7 @@ COPY --from=build /opt/venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1
 USER fortress
 WORKDIR /opt/fortress
+
 # settings/ holds secrets: mount it at runtime, never bake it in
 ENTRYPOINT ["fortress"]
-CMD ["start", "--setting-path", "/opt/fortress/settings"]
+CMD ["start", "--setting", "/opt/fortress/settings/node.yaml"]
