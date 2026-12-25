@@ -208,6 +208,21 @@ class TestAliyunTaskProbe:
         (_task,) = _probe.invocations("fn-demo", _NOW)
         assert (_task.trigger, _task.state, _task.retries, _task.error) == ("daily", "failed", 1, "boom")
 
+    def test_pages_logs_within_the_sls_limit(self):
+        _asked: list[tuple[int, int]] = []
+
+        def _get_logs(project, logstore, request):
+            _asked.append((request.line, request.offset))
+            return SimpleNamespace(body=[{"__time__": "1", "message": "m"}] * request.line)
+
+        _probe: AliyunTaskProbe = AliyunTaskProbe(
+            _SETTING.model_copy(update={"sls_project": "p", "sls_logstore": "s"}),
+            sls=SimpleNamespace(get_logs=_get_logs),
+        )
+
+        assert len(_probe.logs("fn-demo", _NOW - timedelta(days=1), _NOW, 250)) == 250
+        assert _asked == [(100, 0), (100, 100), (50, 200)]
+
 
 class TestAwsTaskProbe:
     _setting: TaskSetting = TaskSetting(

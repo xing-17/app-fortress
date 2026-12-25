@@ -43,6 +43,8 @@ class AliyunTaskProbe(BaseTaskProbe):
     }
     _page_size: ClassVar[int] = 50
     _max_pages: ClassVar[int] = 4
+    # The most `GetLogs` returns at once
+    _log_page: ClassVar[int] = 100
 
     # ---------- Instance variables ----------
     setting: TaskSetting
@@ -97,24 +99,32 @@ class AliyunTaskProbe(BaseTaskProbe):
     ) -> list[dict[str, Any]]:
         if self.setting.sls_project is None:
             return []
-        _response: Any = self._sls_client().get_logs(
-            self.setting.sls_project,
-            self.setting.sls_logstore,
-            sls_models.GetLogsRequest(
-                from_=int(since.timestamp()),
-                to=int(until.timestamp()),
-                query=f'functionName: "{function}"',
-                line=limit,
-                reverse=True,
-            ),
-        )
+        _rows: list[dict[str, Any]] = []
+        while len(_rows) < limit:
+            _line: int = min(self._log_page, limit - len(_rows))
+            _response: Any = self._sls_client().get_logs(
+                self.setting.sls_project,
+                self.setting.sls_logstore,
+                sls_models.GetLogsRequest(
+                    from_=int(since.timestamp()),
+                    to=int(until.timestamp()),
+                    query=f'functionName: "{function}"',
+                    line=_line,
+                    offset=len(_rows),
+                    reverse=True,
+                ),
+            )
+            _page: list[dict[str, Any]] = _response.body or []
+            _rows.extend(_page)
+            if len(_page) < _line:
+                break
         return [
             {
                 "ts": datetime.fromtimestamp(int(_row.get("__time__", 0)), timezone.utc).isoformat(),
                 "message": _row.get("message", ""),
                 "instance_id": _row.get("instanceID", ""),
             }
-            for _row in _response.body or []
+            for _row in _rows
         ]
 
     # ---------- Private methods ----------
