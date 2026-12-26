@@ -1,6 +1,6 @@
 [project]
 name = "app-fortress"
-version = "2.0.0"
+version = "2.0.1"
 description = "Fortress station for global data assets."
 readme = "README.md"
 authors = [

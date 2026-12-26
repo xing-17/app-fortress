@@ -12,13 +12,27 @@
     <div class="actions"><a href="/data?node={{ node|urlencode }}">Datasets</a></div>
   </section>
 
-  {% if mirrors %}
+  {% if vault %}
+    <nav class="vaults">
+      {% for v in vaults %}
+        <a class="vault {{ 'on' if v.name == vault.name else '' }}" href="/nodes/{{ node|urlencode }}?vault={{ v.name|urlencode }}&amp;hours={{ hours }}">
+          <strong class="mono">{{ v.name }}</strong>
+          <span class="muted small mono">{{ [v.kind, v.filesystem, v.region]|select|join(" · ") }}</span>
+          <span class="small">{{ v.sources|length }} source{{ '' if v.sources|length == 1 else 's' }}{% if v.failed %} · <span class="err">{{ v.failed }} failed</span>{% endif %}</span>
+          {% if v.sync %}<span class="state {{ 'running' if v.sync.status == 'succeeded' else 'failed' if v.sync.status == 'failed' else '' }}">{{ v.sync.status }}</span>{% endif %}
+        </a>
+      {% endfor %}
+    </nav>
+
     <section class="panel">
-      <h2>Mirrors</h2>
-      {% for m in mirrors %}
+      <div class="row">
+        <h2 class="mono">{{ vault.name }}</h2>
+        <a class="small" href="/data?node={{ node|urlencode }}&amp;q={{ (vault.name ~ '.*')|urlencode }}">Datasets</a>
+      </div>
+      {% set m = vault.sync %}
+      {% if m %}
         <div class="mirror">
           <div class="row">
-            <strong class="mono">{{ m.vault }}</strong>
             <span class="muted small mono">{{ m.upstream }}</span>
             <span class="state {{ 'running' if m.status == 'succeeded' else 'failed' if m.status == 'failed' else '' }}">{{ m.status }}{% if m.source %} {{ m.source }}{% endif %}</span>
           </div>
@@ -38,12 +52,30 @@
           </form>
           {% for e in m.errors %}<p class="warn small mono">{{ e }}</p>{% endfor %}
         </div>
-      {% endfor %}
+      {% endif %}
+      {% if vault.sources %}
+        <table class="list">
+          <thead><tr><th>Source</th><th>Datasets</th><th>Last run failed</th></tr></thead>
+          <tbody>
+            {% for s in vault.sources %}
+              <tr>
+                <td class="mono"><a href="/data?node={{ node|urlencode }}&amp;q={{ (vault.name ~ '.' ~ s.name ~ '.*')|urlencode }}">{{ s.name }}</a></td>
+                <td class="mono">{{ s.dataset_count }}</td>
+                <td class="small mono">
+                  {% for d in s.failed %}<a class="err" href="/data/{{ node|urlencode }}/{{ vault.name|urlencode }}/{{ s.name|urlencode }}/{{ d|urlencode }}">{{ d }}</a> {% endfor %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="muted">No sources yet</p>
+      {% endif %}
     </section>
   {% endif %}
 
   <nav class="tabs ranges">
-    {% for h in ranges %}<a class="{{ 'on' if h == hours else '' }}" href="/nodes/{{ node|urlencode }}?hours={{ h }}">{{ h }}h</a>{% endfor %}
+    {% for h in ranges %}<a class="{{ 'on' if h == hours else '' }}" href="/nodes/{{ node|urlencode }}?hours={{ h }}{% if vault %}&amp;vault={{ vault.name|urlencode }}{% endif %}">{{ h }}h</a>{% endfor %}
   </nav>
   {% if note %}<p class="warn small">{{ note }}</p>{% endif %}
 

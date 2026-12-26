@@ -60,6 +60,14 @@ class NodeView:
         return self.status.get("regions", [])
 
     @property
+    def vaults(self) -> list[dict[str, Any]]:
+        # A node that does not list its vaults yet still names them on its sources
+        return self.status.get("vaults") or [
+            {"name": _name, "kind": "", "filesystem": "", "region": ""}
+            for _name in dict.fromkeys(_s["vault"] for _s in self.sources)
+        ]
+
+    @property
     def sources(self) -> list[dict[str, Any]]:
         return self.status.get("sources", [])
 

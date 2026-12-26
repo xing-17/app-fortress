@@ -17,6 +17,7 @@ from fortress_app.setting import FortressSetting, MirrorSetting, NodeSetting
 def _setting(
     tmp_path: Path,
     vault_root: Path,
+    others: tuple[dict, ...] = (),
     **vault,
 ) -> NodeSetting:
     _vault: dict = {
@@ -33,7 +34,7 @@ def _setting(
             "name": "main",
             "secret": "s" * 32,
             "work_dir": tmp_path / "work",
-            "vaults": [_vault],
+            "vaults": [*others, _vault],
             "hub": {"web": {"port": 8802}},
         }
     )
@@ -58,6 +59,42 @@ def _client(
 ) -> TestClient:
     _listener: Listener = next(_l for _l in stack.listeners() if _l.name == "web")
     return TestClient(_listener.app, base_url="http://127.0.0.1:8802", client=("127.0.0.1", 5000))
+
+
+class TestNodePage:
+    def test_the_selected_vault_is_the_one_shown(
+        self,
+        tmp_path: Path,
+        vault_root: Path,
+        kit: VaultKit,
+    ):
+        kit.write()
+        kit.fortress.write_manifest("demo")
+        _own: dict = {"name": "v", "kind": "fortress", "filesystem": "local", "bucket": str(vault_root)}
+        _stack: NodeStack = NodeStack(_setting(tmp_path, vault_root, others=(_own,)))
+        try:
+            _web: TestClient = _client(_stack)
+            _first: str = _web.get("/nodes/main").text
+            assert 'class="vault on" href="/nodes/main?vault=v&amp;' in _first
+            assert 'data-vault="copy"' not in _first
+            assert 'class="vault on" href="/nodes/main?vault=v&amp;' in _web.get("/nodes/main?vault=nope").text
+
+            _copy: str = _web.get("/nodes/main?vault=copy&hours=1").text
+            assert 'class="vault on" href="/nodes/main?vault=copy&amp;' in _copy
+            assert 'data-vault="copy"' in _copy and "No sources yet" in _copy
+            assert "&amp;vault=copy" in _copy
+            assert 'href="/nodes/main?vault=copy"' in _web.get("/nodes").text
+
+            _stack.service.mirrors.sync("copy")
+            _stack.service.mirrors.wait("copy", 30)
+            _stack.fleet.refresh("main")
+            assert "q=copy.demo.%2A" in _web.get("/nodes/main?vault=copy").text
+            _data: str = _web.get("/data?q=copy.demo.*").text
+            assert ">mirror</span>" in _data
+            assert ">mirror</span>" not in _web.get("/data?q=v.demo.*").text
+        finally:
+            _stack.fleet.stop()
+            _stack.service.stop()
 
 
 class TestMirrorBoard:

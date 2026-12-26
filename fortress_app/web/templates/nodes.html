@@ -9,10 +9,26 @@
         <div class="row">
           <span class="dot {{ 'running' if n.reachable else 'unreachable' }}"></span>
           <h2><a href="/nodes/{{ n.name|urlencode }}">{{ n.name }}</a></h2>
-          <span class="state {{ 'running' if n.reachable else 'unreachable' }}">{{ 'up' if n.reachable else n.error }}</span>
+          <span class="state {{ 'running' if n.reachable else 'unreachable' }}">{{ 'up' if n.reachable else 'down' }}</span>
         </div>
         <p class="muted small">{{ n.description }}</p>
-        {{ chips([("region", n.regions|join(", ")), ("sources", n.sources|join(", ")), ("datasets", n.dataset_count), ("updated", n.updated_at|local)]) }}
+        {% if not n.reachable %}<p class="warn small">{{ n.error }}</p>{% endif %}
+        <ul class="vault-list">
+          {% for v in n.vaults %}
+            <li>
+              <div class="row">
+                <a class="mono" href="/nodes/{{ n.name|urlencode }}?vault={{ v.name|urlencode }}">{{ v.name }}</a>
+                <span class="muted small">{{ v.kind }}</span>
+              </div>
+              <div>
+                {% for s in n.sources if s.startswith(v.name ~ '.') %}<span class="chip small">{{ s.split('.', 1)[1] }}</span>{% endfor %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+        {% if n.updated_at %}
+          {{ chips([("region", n.regions|join(", ")), ("datasets", n.dataset_count), ("updated", n.updated_at|local)]) }}
+        {% endif %}
       </article>
     {% endfor %}
   </div>

@@ -91,6 +91,11 @@ mac-install:
 mac-uninstall:
 	@bash deploy/mac/launchagent.sh uninstall
 
+mac-reinstall:
+	@bash deploy/mac/launchagent.sh uninstall
+
+	@bash deploy/mac/launchagent.sh install
+
 mac-status:
 	@bash deploy/mac/launchagent.sh status
 

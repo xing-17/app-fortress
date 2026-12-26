@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -42,7 +43,7 @@ class WebConsole:
         GET  /data/{node}/{vault}/{source}/{dataset}           columns, quality, runs, query
         GET  /data/{node}/{vault}/{source}/{dataset}/runs/{id} one run with events and files
         GET  /nodes                                    every node
-        GET  /nodes/{node}[?hours=]                    machine curves and log
+        GET  /nodes/{node}[?vault=&hours=]             vaults, machine curves and log
         GET  /nodes/{node}/tasks/{function}            function log
         POST /api/query                                body {"sql", "node"?}
         GET  /api/query/{query_id}?node=&cursor=       next page
@@ -102,6 +103,10 @@ class WebConsole:
         self._logger = logger
         self._zone = ZoneInfo(display_timezone)
         self._templates = Jinja2Templates(directory=str(self._root / "templates"))
+        # Without a new URL a browser keeps using the stylesheet of the previous version
+        self._templates.env.globals["assets"] = hashlib.sha256(
+            b"".join((self._root / "static" / _name).read_bytes() for _name in ("app.css", "app.js"))
+        ).hexdigest()[:12]
         self._templates.env.filters.update(
             local=lambda _v: Shape.local_text(_v, self._zone),
             days_ago=lambda _v: Shape.days_ago(_v, self._zone),
@@ -168,6 +173,12 @@ class WebConsole:
             q=_query,
             node=_node,
             found=self._portal.search_datasets(_query, None, _node, limit=1000),
+            mirrored={
+                (_view.name, _vault["name"])
+                for _view in self._portal.fleet.views()
+                for _vault in _view.vaults
+                if _vault["kind"] == "mirror"
+            },
         )
 
     def dataset(
@@ -241,6 +252,12 @@ class WebConsole:
         _mirrors: list[dict[str, Any]] = []
         if self._mirrors is not None and self._mirrors.node == _view.name:
             _mirrors = self._mirrors.list()
+        _vaults: list[dict[str, Any]] = self._vault_cards(_view, _mirrors)
+        _selected: str = request.query_params.get("vault", "")
+        _vault: dict[str, Any] | None = next(
+            (_v for _v in _vaults if _v["name"] == _selected),
+            _vaults[0] if _vaults else None,
+        )
         return self._render(
             request,
             "node.html",
@@ -252,7 +269,8 @@ class WebConsole:
             hours=_hours,
             ranges=MachineChart.hours,
             note=_note,
-            mirrors=_mirrors,
+            vaults=_vaults,
+            vault=_vault,
             refresh=5 if any(_m["running"] for _m in _mirrors) else 60,
         )
 
@@ -327,6 +345,25 @@ class WebConsole:
         return JSONResponse({"status": "running"}, status_code=202)
 
     # ---------- Private methods ----------
+    @staticmethod
+    def _vault_cards(
+        view: NodeView,
+        mirrors: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        _syncs: dict[str, dict[str, Any]] = {_m["vault"]: _m for _m in mirrors}
+        _cards: list[dict[str, Any]] = []
+        for _vault in view.vaults:
+            _sources: list[dict[str, Any]] = [_s for _s in view.sources if _s["vault"] == _vault["name"]]
+            _cards.append(
+                {
+                    **_vault,
+                    "sources": _sources,
+                    "failed": sum(len(_s.get("failed", [])) for _s in _sources),
+                    "sync": _syncs.get(_vault["name"]),
+                }
+            )
+        return _cards
+
     @staticmethod
     def _dataset_name(request: Request) -> str:
         return ".".join(request.path_params[_k] for _k in ("vault", "source", "dataset"))

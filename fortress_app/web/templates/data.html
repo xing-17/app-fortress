@@ -28,6 +28,7 @@
           <td class="mono">{{ d.node }}</td>
           <td class="mono">
             <a href="/data/{{ d.node|urlencode }}/{{ vault|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}">{{ d.dataset }}</a>
+            {% if (d.node, vault) in mirrored %}<span class="badge unknown">mirror</span>{% endif %}
             {% if not d.queryable %}<span class="muted small">not compacted</span>{% endif %}
           </td>
           <td class="small">{{ d.description }}</td>

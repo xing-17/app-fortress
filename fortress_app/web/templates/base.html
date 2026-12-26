@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>{% block title %}Fortress{% endblock %}</title>
-  <link rel="stylesheet" href="/static/app.css">
-  <script src="/static/app.js" defer></script>
+  <link rel="stylesheet" href="/static/app.css?v={{ assets }}">
+  <script src="/static/app.js?v={{ assets }}" defer></script>
 </head>
 <body data-refresh="{{ refresh }}">
   <div class="shell">

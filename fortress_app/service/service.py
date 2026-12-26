@@ -168,6 +168,10 @@ class NodeService:
         return {
             "node": self.setting.name,
             "regions": sorted({_v.region or _v.filesystem for _v in self.setting.vaults}),
+            "vaults": [
+                {"name": _v.name, "kind": _v.kind, "filesystem": _v.filesystem, "region": _v.region or ""}
+                for _v in self.setting.vaults
+            ],
             "sources": _sources,
             "tasks": _tasks,
             "tasks_error": _tasks_error,

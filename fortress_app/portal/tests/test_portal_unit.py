@@ -95,6 +95,13 @@ def _portal(
 
 
 class TestPortal:
+    def test_a_node_that_does_not_list_its_vaults_has_those_of_its_sources(
+        self,
+        tmp_path: Path,
+    ):
+        (_node,) = _portal(tmp_path, StubPeer("a", ["x"])).list_nodes()
+        assert [(_v["name"], _v["kind"]) for _v in _node["vaults"]] == [("v", "")]
+
     def test_today_lists_what_needs_a_person_and_when_tasks_run_next(
         self,
         tmp_path: Path,

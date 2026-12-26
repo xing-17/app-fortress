@@ -171,7 +171,7 @@ main { width: 100%; max-width: 1320px; margin: 0 auto; padding: 44px 52px 64px; 
 
 /* Chips and tables */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.chip { display: inline-flex; gap: 6px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--raise); font: 12.5px var(--mono); white-space: nowrap; }
+.chip { display: inline-flex; gap: 6px; max-width: 100%; padding: 2px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--raise); font: 12.5px var(--mono); overflow-wrap: anywhere; }
 .chip i { font-style: normal; color: var(--muted); }
 .chip.small { font-size: 11.5px; padding: 1px 7px; margin: 1px 3px 1px 0; }
 .filter a.chip { color: var(--muted); }
@@ -202,8 +202,16 @@ button.primary:hover { filter: brightness(1.08); }
 button.primary:disabled { opacity: 0.5; cursor: progress; }
 .run-panel .row, #query-form .row { margin-top: 14px; }
 select { background: var(--raise); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font: 13px var(--mono); }
-.mirror { margin-top: 14px; }
-.mirror + .mirror { border-top: 1px solid var(--line); padding-top: 14px; }
+.mirror { margin: 14px 0 26px; }
+
+/* Vault switcher */
+.vault-list { list-style: none; margin: 18px 0; padding: 0; }
+.vault-list li { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+.vaults { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.vault { display: grid; align-content: start; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; color: var(--text); }
+.vault:hover { text-decoration: none; border-color: var(--muted); }
+.vault.on, .vault.on:hover { border-color: var(--orange); }
+.vault .state { margin: 0; }
 
 /* Pages and stats drawer */
 .toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }

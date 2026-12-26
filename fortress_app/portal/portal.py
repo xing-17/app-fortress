@@ -26,7 +26,7 @@ class Portal:
     Methods:
     ----------
         list_nodes() -> list[dict]:
-            Name, description, region, reachability and sources of every node.
+            Name, description, region, reachability, vaults and sources of every node.
         today() -> dict:
             What needs a person, how the scheduled tasks went and when they run next.
         search_datasets(pattern="", source=None, node=None, limit=30) -> dict:
@@ -73,6 +73,7 @@ class Portal:
                 "reachable": _v.reachable,
                 "error": _v.error,
                 "updated_at": _v.updated_at,
+                "vaults": _v.vaults,
                 "sources": [f"{_s['vault']}.{_s['name']}" for _s in _v.sources],
                 "dataset_count": len(_v.datasets),
             }
