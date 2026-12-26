@@ -25,6 +25,8 @@ class TaskDefinition:
             Whether the schedule fires.
         source (str):
             Source it runs.
+        vault (str):
+            Vault it writes.
         action (str):
             `run`, `compact` or `manifest`.
         datasets (list[str] | None):
@@ -39,6 +41,7 @@ class TaskDefinition:
     cron: str
     enabled: bool
     source: str = ""
+    vault: str = ""
     action: str = "run"
     datasets: list[str] | None = None
     timezone: str = "UTC"

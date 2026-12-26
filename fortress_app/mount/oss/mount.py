@@ -18,13 +18,18 @@ class OSSMount(BaseMount):
 
     # ---------- Public methods ----------
     def identity(self) -> AliyunIdentity:
-        if self.setting.access_key_id is None:
+        _setting = self.setting.identity
+        if _setting is None:
             return AliyunIdentity.default()
+        _key_id = _setting.access_key_id
+        _key_secret = _setting.access_key_secret
         return AliyunIdentity(
-            name=f"{self.setting.name}_ak",
-            type=AliyunIdentityType.AK,
-            access_key_id=self.setting.access_key_id.get_secret_value(),
-            access_key_secret=self.setting.access_key_secret.get_secret_value(),
+            name=f"{self.setting.bucket}_identity",
+            type=AliyunIdentityType.AK if _key_id else AliyunIdentityType.CHAIN,
+            access_key_id=_key_id.get_secret_value() if _key_id else None,
+            access_key_secret=_key_secret.get_secret_value() if _key_secret else None,
+            role_arn=_setting.role_arn,
+            external_id=_setting.external_id,
         )
 
     def secret(self) -> DRASecret:

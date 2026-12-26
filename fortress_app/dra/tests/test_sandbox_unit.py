@@ -87,11 +87,11 @@ class TestDRASandbox:
         data_dir: str,
     ):
         _mount: DRAMount = DRAMount(
-            name="demo.numbers",
+            name="v.demo.numbers",
             directory=data_dir,
             files=(f"{data_dir}a.parquet",),
         )
-        _result = session.query("SELECT v FROM demo.numbers ORDER BY v", [_mount])
+        _result = session.query("SELECT v FROM v.demo.numbers ORDER BY v", [_mount])
         assert _result.rows == [[0], [1], [2]]
         assert _result.truncated_by == "rows"
 
@@ -112,11 +112,13 @@ class TestDRASandbox:
     @pytest.mark.parametrize(
         "name,directory,files",
         [
-            ("main.numbers", "/data/", ()),
-            ("demo.bad-name", "/data/", ()),
-            ("demo.numbers", "relative/", ()),
-            ("demo.numbers", "/data/", ("/data/../etc/passwd",)),
-            ("demo.numbers", "/data/", ("/data/*.parquet",)),
+            ("demo.numbers", "/data/", ()),
+            ("main.demo.numbers", "/data/", ()),
+            ("v.main.numbers", "/data/", ()),
+            ("v.demo.bad-name", "/data/", ()),
+            ("v.demo.numbers", "relative/", ()),
+            ("v.demo.numbers", "/data/", ("/data/../etc/passwd",)),
+            ("v.demo.numbers", "/data/", ("/data/*.parquet",)),
         ],
     )
     def test_unsafe_mounts_are_refused(

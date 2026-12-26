@@ -29,7 +29,7 @@ def remote(
                 "name": "remote",
                 "secret": _SECRET,
                 "work_dir": tmp_path / "remote",
-                "vaults": [{"name": "v", "filesystem": "local", "bucket": str(vault_root)}],
+                "vaults": [{"name": "v", "kind": "fortress", "filesystem": "local", "bucket": str(vault_root)}],
             }
         )
     )
@@ -54,7 +54,7 @@ class TestHttpPeer:
     ):
         _node: HttpPeer = _peer(remote)
         assert [_d["dataset"] for _d in _node.datasets()] == ["sample_daily"]
-        _page: dict = _node.submit_query("alice", "select sum(v) from demo.sample_daily")
+        _page: dict = _node.submit_query("alice", "select sum(v) from v.demo.sample_daily")
         assert _page["rows"] == [[3]]
         with pytest.raises(NodeNotFoundError):
             _node.fetch_query("bob", _page["query_id"])
@@ -64,7 +64,7 @@ class TestHttpPeer:
         remote: TestClient,
     ):
         with pytest.raises(NodeNotFoundError, match="nope"):
-            _peer(remote).dataset("demo", "nope")
+            _peer(remote).dataset("v", "demo", "nope")
         with pytest.raises(PeerUnauthorizedError):
             _peer(remote, secret="q" * 32).status()
 

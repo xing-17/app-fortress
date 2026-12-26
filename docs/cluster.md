@@ -80,7 +80,7 @@ hub:
 
 1. 调用时指定了 `node`，就用它。
 2. 只有一个节点时用这个节点。
-3. 否则按 SQL 里的 `<source>.<dataset>` 查找，恰好只有一个节点持有时自动选中。
+3. 否则按 SQL 里的 `<vault>.<source>.<dataset>` 查找，恰好只有一个节点持有时自动选中。
 4. 其他情况报错，要求指定 `node`。
 
 一条 SQL 只在一个节点上执行，不支持跨节点 join。同一个数据集在多个节点上时，查看详情和运行记录也要指定 `node`。
@@ -96,7 +96,7 @@ hub:
 | `GET /health` | 存活，不需要认证 |
 | `GET /internal/status` | region、sources、任务状态、下次运行时间 |
 | `GET /internal/datasets[?source=]` | 数据集列表 |
-| `GET /internal/datasets/{source}/{dataset}` | 字段、定义历史、范围、质量 |
+| `GET /internal/datasets/{vault}/{source}/{dataset}` | 字段、定义历史、范围、质量 |
 | `GET .../runs[?status=&limit=]`、`GET .../runs/{run_id}` | 运行记录、事件和文件 |
 | `POST /internal/query` `{"sql", "page_rows"?}` | 执行一次，返回第一页 |
 | `GET /internal/query/{query_id}?cursor=&page_rows=` | 翻页；超过 40 秒的查询返回 `state: running`，稍后取 |

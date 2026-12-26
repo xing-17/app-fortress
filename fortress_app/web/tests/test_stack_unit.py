@@ -34,7 +34,7 @@ def stack(
                 "name": "main",
                 "secret": "s" * 32,
                 "work_dir": tmp_path / "work",
-                "vaults": [{"name": "v", "filesystem": "local", "bucket": str(vault_root)}],
+                "vaults": [{"name": "v", "kind": "fortress", "filesystem": "local", "bucket": str(vault_root)}],
                 "hub": {
                     "access": {"team_domain": TEAM, "users": {"alice": "alice@example.com"}},
                     "web": {"port": 8802, "public_hosts": ["web.example"], "audience": AUDIENCE},
@@ -85,17 +85,17 @@ class TestWebConsole:
         stack: NodeStack,
     ):
         _client: TestClient = _local(stack)
-        _run_id: str = stack.service.runs("demo", "sample_daily")[0]["run_id"]
+        _run_id: str = stack.service.runs("v", "demo", "sample_daily")[0]["run_id"]
         for _path in (
             "/data?q=sample",
-            "/data/main/demo/sample_daily",
-            f"/data/main/demo/sample_daily/runs/{_run_id}",
+            "/data/main/v/demo/sample_daily",
+            f"/data/main/v/demo/sample_daily/runs/{_run_id}",
             "/nodes",
             "/nodes/main",
         ):
             _response = _client.get(_path)
             assert _response.status_code == 200, (_path, _response.text)
-        assert _client.get("/data/main/demo/nope").status_code == 404
+        assert _client.get("/data/main/v/demo/nope").status_code == 404
 
         try:
             raise RuntimeError("<shown on the node page>")
@@ -103,7 +103,7 @@ class TestWebConsole:
             stack.service.log.logger.exception("boom")
         assert "RuntimeError: &lt;shown on the node page&gt;" in _client.get("/nodes/main").text
 
-        _page: dict = _client.post("/api/query", json={"sql": "select sum(v) from demo.sample_daily"}).json()
+        _page: dict = _client.post("/api/query", json={"sql": "select sum(v) from v.demo.sample_daily"}).json()
         assert (_page["node"], _page["rows"]) == ("main", [[3]])
         assert _client.get(f"/api/query/{_page['query_id']}").json()["rows"] == [[3]]
 
@@ -157,10 +157,10 @@ class TestMcp:
 
         with TestClient(_app(stack, "mcp"), base_url="http://localhost:8801") as _client:
             assert _client.post("/", json={}).status_code == 401
-            _result: dict = _call("query", {"sql": "select sum(v) from demo.sample_daily"})
+            _result: dict = _call("query", {"sql": "select sum(v) from v.demo.sample_daily"})
             assert json.loads(_result["content"][0]["text"])["rows"] == [[3]]
-            _failed: dict = _call("describe_dataset", {"dataset": "demo.nope"})
-            assert _failed["isError"] and "no dataset demo.nope" in _failed["content"][0]["text"]
+            _failed: dict = _call("describe_dataset", {"dataset": "v.demo.nope"})
+            assert _failed["isError"] and "no dataset v.demo.nope" in _failed["content"][0]["text"]
 
         _log: list = [_r for _r in stack.service.logs() if _r["message"] == "tool ok: query"]
         assert _log[0]["metadata"]["caller"] == "alice"

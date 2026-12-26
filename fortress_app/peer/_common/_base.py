@@ -20,9 +20,9 @@ class BasePeer(ABC):
 
     Methods:
     ----------
-        status() / datasets() / dataset(source, dataset):
+        status() / datasets() / dataset(vault, source, dataset):
             See `NodeService`.
-        runs(source, dataset, status=None, limit=20) / run(source, dataset, run_id):
+        runs(vault, source, dataset, status=None, limit=20) / run(vault, source, dataset, run_id):
             Run records.
         submit_query(caller, sql, page_rows) / fetch_query(caller, query_id, cursor, page_rows):
             Query as `caller`, who gets its own session and results.
@@ -58,6 +58,7 @@ class BasePeer(ABC):
     @abstractmethod
     def dataset(
         self,
+        vault: str,
         source: str,
         dataset: str,
     ) -> dict[str, Any]: ...
@@ -65,6 +66,7 @@ class BasePeer(ABC):
     @abstractmethod
     def runs(
         self,
+        vault: str,
         source: str,
         dataset: str,
         status: str | None = None,
@@ -74,6 +76,7 @@ class BasePeer(ABC):
     @abstractmethod
     def run(
         self,
+        vault: str,
         source: str,
         dataset: str,
         run_id: str,

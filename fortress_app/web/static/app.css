@@ -201,6 +201,9 @@ button.primary { background: var(--orange); color: #1a1208; border: 0; border-ra
 button.primary:hover { filter: brightness(1.08); }
 button.primary:disabled { opacity: 0.5; cursor: progress; }
 .run-panel .row, #query-form .row { margin-top: 14px; }
+select { background: var(--raise); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font: 13px var(--mono); }
+.mirror { margin-top: 14px; }
+.mirror + .mirror { border-top: 1px solid var(--line); padding-top: 14px; }
 
 /* Pages and stats drawer */
 .toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }

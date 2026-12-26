@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, ClassVar
 
-from fortress_app.errors import NodeBadRequestError, PeerUnauthorizedError
+from fortress_app.errors import NodeBadRequestError, PeerOutdatedError, PeerUnauthorizedError
 from fortress_app.peer import BasePeer
 
 
@@ -37,7 +37,7 @@ class NodeView:
         datasets (list[dict]):
             See `NodeService.datasets`.
         details (dict[str, dict]):
-            Dataset details read so far, by `source.dataset`.
+            Dataset details read so far, by `vault.source.dataset`.
 
     """
 
@@ -106,6 +106,7 @@ class Fleet:
     # ---------- Class variables ----------
     _reasons: ClassVar[dict[type[Exception], str]] = {
         PeerUnauthorizedError: "refused the credentials",
+        PeerOutdatedError: "runs an older version, upgrade it",
     }
 
     # ---------- Instance variables ----------
@@ -242,6 +243,8 @@ class Fleet:
         try:
             _status: dict[str, Any] = _peer.status()
             _datasets: list[dict[str, Any]] = _peer.datasets()
+            if not self._current(_datasets):
+                raise PeerOutdatedError(f"node {name} does not name the vaults of its datasets")
         except Exception as e:
             _reason: str = self._reasons.get(type(e), "did not answer")
             if _before.reachable or not _before.checked:
@@ -270,6 +273,12 @@ class Fleet:
                 self._look_later(_name)
             _delay = self.refresh_seconds
 
+    @staticmethod
+    def _current(
+        datasets: list[dict[str, Any]],
+    ) -> bool:
+        return all("vault" in _d for _d in datasets)
+
     def _path(
         self,
         name: str,
@@ -288,6 +297,8 @@ class Fleet:
         try:
             _kept: dict[str, Any] = json.loads(self._path(peer.name).read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            return _view
+        if not self._current(_kept.get("datasets", [])):
             return _view
         _view.updated_at = _kept.get("updated_at")
         _view.status = _kept.get("status", {})

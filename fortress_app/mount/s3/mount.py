@@ -18,13 +18,18 @@ class S3Mount(BaseMount):
 
     # ---------- Public methods ----------
     def identity(self) -> AWSIdentity:
-        if self.setting.access_key_id is None:
+        _setting = self.setting.identity
+        if _setting is None:
             return AWSIdentity.default()
+        _key_id = _setting.access_key_id
+        _key_secret = _setting.access_key_secret
         return AWSIdentity(
-            name=f"{self.setting.name}_ak",
-            type=AWSIdentityType.AK,
-            access_key_id=self.setting.access_key_id.get_secret_value(),
-            secret_access_key=self.setting.access_key_secret.get_secret_value(),
+            name=f"{self.setting.bucket}_identity",
+            type=AWSIdentityType.AK if _key_id else AWSIdentityType.CHAIN,
+            access_key_id=_key_id.get_secret_value() if _key_id else None,
+            secret_access_key=_key_secret.get_secret_value() if _key_secret else None,
+            role_arn=_setting.role_arn,
+            external_id=_setting.external_id,
         )
 
     def secret(self) -> DRASecret:

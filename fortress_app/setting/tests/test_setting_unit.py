@@ -16,7 +16,7 @@ def _write(
         "name: n\n"
         "secret: ${FORTRESS_TEST_SECRET}\n"
         f"{extra}"
-        "vaults:\n  - {name: v, filesystem: local, bucket: ./vault}\n"
+        "vaults:\n  - {name: v, kind: fortress, filesystem: local, bucket: ./vault}\n"
     )
     (tmp_path / ".env").write_text(f"FORTRESS_TEST_SECRET={'x' * 32}\n")
     return _path

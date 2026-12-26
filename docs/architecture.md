@@ -52,7 +52,7 @@ flowchart TB
 
 ## 3. 数据目录（catalog）
 
-- source 是 vault 里 `sources/` 下的一个目录，自动发现。同一个 node 上多个 vault 的 source 不能重名。
+- source 是 vault 里 `sources/` 下的一个目录，自动发现。不同 vault 可以有同名 source，数据集用 `<vault>.<source>.<dataset>` 区分。
 - 优先用引擎每次运行后写的 manifest；没有时从文件现场构建。
 - source 列表和 manifest 默认缓存 60 秒（`catalog_cache_seconds`）。
 - 只读，不执行任何数据集代码。
@@ -75,7 +75,7 @@ sequenceDiagram
     H-->>C: 下一页
 ```
 
-数据集挂载成视图 `<source>.<dataset>`，只读 compact 层，按 `compact/snapshot.json` 列出的文件读取。没有压缩过的数据集不能查询。
+数据集挂载成视图 `<vault>.<source>.<dataset>`，只读 compact 层，按 `compact/snapshot.json` 列出的文件读取。没有压缩过的数据集不能查询。
 
 限制：
 
@@ -145,6 +145,7 @@ tasks:
       cron: "0 45 0 * * *"     # AWS 写 cron(0 18 ? * FRI *)
       timezone: UTC
       source: tushare
+      # vault: ynt_cn          # 写哪个 fortress vault，只有一个时不用写
       datasets: ["full_*"]     # 不写是全部
   sls_project: my-project      # 仅 aliyun，两项一起配；不配则看不到函数日志
   sls_logstore: fc-log

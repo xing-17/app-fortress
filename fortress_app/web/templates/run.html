@@ -3,9 +3,9 @@
 {% block title %}Fortress · {{ run.run_id }}{% endblock %}
 {% block body %}
   <section class="hero">
-    {% set source, name = dataset.split(".", 1) %}
+    {% set vault, source, name = dataset.split(".") %}
     <h1 class="mono">{{ run.run_id }}</h1>
-    <p><a href="/data/{{ node|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}">{{ dataset }}</a> · {{ node }}</p>
+    <p><a href="/data/{{ node|urlencode }}/{{ vault|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}">{{ dataset }}</a> · {{ node }}</p>
     {{ chips([("status", run.status), ("owner", run.owner), ("mode", run.mode), ("started", run.started_at|local), ("finished", run.finished_at|local), ("rows", run.row_count|num), ("files", run.file_count|num)]) }}
     {% if run.error %}<p class="err mono small">{{ run.error }}</p>{% endif %}
   </section>

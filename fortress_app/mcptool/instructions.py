@@ -5,7 +5,8 @@ from __future__ import annotations
 INSTRUCTIONS: str = """\
 Read-only access to the data of one or more Fortress nodes.
 
-Datasets are "<source>.<dataset>" and are SQL tables under that exact name.
+Datasets are "<vault>.<source>.<dataset>" and are SQL tables under that exact name. Vaults are separate
+copies or stores, the same source can be in several: pick one by its vault.
 Start with `today` to see what failed or needs a person, `search_datasets` to find data,
 `describe_dataset` before writing SQL, then `query`. `list_runs` and `get_run` explain how a dataset
 was collected and why a run failed. A query runs on ONE node, datasets of different nodes can not be
@@ -30,7 +31,7 @@ wildcard such as "tushare.delta_*", empty lists all. Optional `source` and `node
 """,
     "describe_dataset": """\
 Columns with meaning and unit, rows, partition range, last successful run, quality and an example query
-of "<source>.<dataset>". Partition keys are VARCHAR columns, CAST them for numbers or dates. Pass `node`
+of "<vault>.<source>.<dataset>". Partition keys are VARCHAR columns, CAST them for numbers or dates. Pass `node`
 only when the dataset is on several nodes.
 """,
     "query": """\
@@ -41,7 +42,7 @@ names, pass it when they are on several nodes. `truncated_by` set means rows wer
 filter more. Results are kept for a few minutes.
 """,
     "list_runs": """\
-Run records of "<source>.<dataset>", newest first: status (running, success, failed), owner, mode,
+Run records of "<vault>.<source>.<dataset>", newest first: status (running, success, failed), owner, mode,
 times, rows, files and error. `status` filters, `limit` defaults to 20 (max 100).
 """,
     "get_run": """\

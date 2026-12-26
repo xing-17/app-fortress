@@ -2,17 +2,37 @@ from __future__ import annotations
 
 import os
 import re
+from functools import cache
+from itertools import combinations
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import duckdb
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 _NAME_PATTERN: str = r"^[A-Za-z0-9_-]{1,32}$"
+# A vault name is written unquoted in SQL
+_VAULT_PATTERN: str = r"^[a-z_][a-z0-9_]{0,31}$"
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+@cache
+def _reserved_names() -> frozenset[str]:
+    with duckdb.connect() as _con:
+        _rows = _con.execute("select keyword_name from duckdb_keywords() where keyword_category = 'reserved'")
+        _keywords: set[str] = {_r[0] for _r in _rows.fetchall()}
+    return frozenset(_keywords | {"main", "memory", "temp", "system", "information_schema", "pg_catalog"})
 
 
 class _Setting(BaseModel):
@@ -22,14 +42,43 @@ class _Setting(BaseModel):
     )
 
 
-class VaultSetting(_Setting):
+class IdentitySetting(_Setting):
     """
-    Where one vault is, the node only reads it.
+    Who reads a vault, on the cloud of its filesystem.
 
     Attributes:
     ----------
-        name (str):
-            Vault name, unique on the node.
+        access_key_id (SecretStr | None):
+            Static key, default is the credential chain of the platform (the ECS or instance role).
+        access_key_secret (SecretStr | None):
+            Set together with `access_key_id`.
+        role_arn (str | None):
+            Role assumed on top of the key or the chain.
+        external_id (str | None):
+            External id of the role.
+
+    """
+
+    access_key_id: SecretStr | None = None
+    access_key_secret: SecretStr | None = None
+    role_arn: str | None = Field(None, min_length=1)
+    external_id: str | None = Field(None, min_length=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> IdentitySetting:
+        if (self.access_key_id is None) != (self.access_key_secret is None):
+            raise ValueError("identity: access_key_id and access_key_secret go together")
+        if self.external_id is not None and self.role_arn is None:
+            raise ValueError("identity: external_id needs role_arn")
+        return self
+
+
+class LocationSetting(_Setting):
+    """
+    Where a vault is and who reads it.
+
+    Attributes:
+    ----------
         filesystem (Literal["local", "oss", "s3"]):
             Storage of the vault.
         bucket (str):
@@ -42,35 +91,89 @@ class VaultSetting(_Setting):
             URL of an S3 compatible service, `s3` only, default AWS.
         in_vpc (bool):
             Use the OSS VPC endpoint, default is False.
-        access_key_id (SecretStr | None):
-            Static key, default is the credential chain of the platform (the ECS or instance role).
-        access_key_secret (SecretStr | None):
-            Set together with `access_key_id`.
-        sources (list[str] | None):
-            Only serve these sources, default is every folder under `sources/`.
+        identity (IdentitySetting | None):
+            Default is the credential chain of the platform, not for `local`.
 
     """
 
-    name: str = Field(..., pattern=_NAME_PATTERN)
     filesystem: Literal["local", "oss", "s3"]
     bucket: str = Field(..., min_length=1)
     prefix: str = ""
     region: str | None = None
     endpoint: str | None = None
     in_vpc: bool = False
-    access_key_id: SecretStr | None = None
-    access_key_secret: SecretStr | None = None
-    sources: list[str] | None = None
+    identity: IdentitySetting | None = None
 
     @model_validator(mode="after")
-    def _check(self) -> VaultSetting:
+    def _check_location(self) -> LocationSetting:
         if self.filesystem != "local" and not self.region:
-            raise ValueError(f"vault {self.name}: region is required for {self.filesystem}")
-        if (self.access_key_id is None) != (self.access_key_secret is None):
-            raise ValueError(f"vault {self.name}: access_key_id and access_key_secret go together")
+            raise ValueError(f"{self.bucket}: region is required for {self.filesystem}")
+        if self.filesystem == "local" and self.identity is not None:
+            raise ValueError(f"{self.bucket}: identity is not for local")
         if self.endpoint is not None and self.filesystem != "s3":
-            raise ValueError(f"vault {self.name}: endpoint is only for s3")
+            raise ValueError(f"{self.bucket}: endpoint is only for s3")
         return self
+
+    @property
+    def folder(self) -> tuple[str, ...]:
+        """The vault root as path segments, to tell whether two vaults overlap."""
+        if self.filesystem == "local":
+            return ("local", *(Path(self.bucket).expanduser().resolve() / self.prefix.strip("/")).parts)
+        return (self.filesystem, self.endpoint or "", self.bucket, *filter(None, self.prefix.split("/")))
+
+
+class VaultSetting(LocationSetting):
+    """
+    What every vault of a node has, a node holds `FortressSetting` and `MirrorSetting` vaults.
+
+    Attributes:
+    ----------
+        name (str):
+            Vault name, unique on the node, the first part of `<vault>.<source>.<dataset>`.
+        sources (list[str] | None):
+            Only serve these sources, default is every folder under `sources/`.
+
+    """
+
+    name: str = Field(..., pattern=_VAULT_PATTERN)
+    sources: list[str] | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        if value in _reserved_names():
+            raise ValueError(f"vault name {value!r} is reserved in SQL")
+        return value
+
+
+class FortressSetting(VaultSetting):
+    """A vault the engine writes and the node only reads, `kind: fortress`."""
+
+    kind: Literal["fortress"]
+
+
+class MirrorSetting(VaultSetting):
+    """
+    A copy of an upstream vault that the node syncs, `kind: mirror`. `sources` also limits what is copied.
+
+    Attributes:
+    ----------
+        upstream (LocationSetting):
+            The vault it is copied from.
+        tier (Literal["compact", "all"]):
+            `compact` copies what queries read, `all` adds the origin files and the runs. Fixed by the first sync.
+        every_hours (float | None):
+            Sync on this interval, the first one included. Default is by hand only.
+
+    """
+
+    kind: Literal["mirror"]
+    upstream: LocationSetting
+    tier: Literal["compact", "all"] = "compact"
+    every_hours: float | None = Field(None, gt=0)
+
+
+_AnyVault = Annotated[FortressSetting | MirrorSetting, Field(discriminator="kind")]
 
 
 class QuerySetting(_Setting):
@@ -156,6 +259,8 @@ class ScheduleSetting(_Setting):
             Whether it fires.
         source (str):
             Source it runs.
+        vault (str | None):
+            The fortress vault it writes, only needed when the node has several.
         action (Literal["run", "compact", "manifest"]):
             Action of the engine.
         datasets (list[str] | None):
@@ -169,6 +274,7 @@ class ScheduleSetting(_Setting):
     timezone: str = "UTC"
     enabled: bool = True
     source: str = Field(..., min_length=1)
+    vault: str | None = None
     action: Literal["run", "compact", "manifest"] = "run"
     datasets: list[str] | None = None
 
@@ -423,8 +529,8 @@ class NodeSetting(_Setting):
             Level of the node log.
         catalog_cache_seconds (float):
             How long the catalog of a source is reused.
-        vaults (list[VaultSetting]):
-            Vaults the node reads.
+        vaults (list[FortressSetting | MirrorSetting]):
+            Vaults of the node, each states its `kind` and has a folder of its own.
         query (QuerySetting):
             Query limits.
         machine (MachineSetting):
@@ -453,7 +559,7 @@ class NodeSetting(_Setting):
     work_dir: Path = Path("./local/node")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     catalog_cache_seconds: float = Field(60, ge=0)
-    vaults: list[VaultSetting] = Field(..., min_length=1)
+    vaults: list[_AnyVault] = Field(..., min_length=1)
     query: QuerySetting = QuerySetting()
     machine: MachineSetting = MachineSetting()
     tasks: TaskSetting | None = None
@@ -478,6 +584,17 @@ class NodeSetting(_Setting):
         _names: list[str] = [_v.name for _v in self.vaults]
         if len(set(_names)) != len(_names):
             raise ValueError(f"duplicate vault names: {_names}")
+        for _a, _b in combinations(self.vaults, 2):
+            _short, _long = sorted((_a.folder, _b.folder), key=len)
+            if _long[: len(_short)] == _short:
+                raise ValueError(f"vaults {_a.name!r} and {_b.name!r} share a folder, each needs its own")
+        if self.tasks is not None:
+            _fortresses: list[str] = [_v.name for _v in self.vaults if isinstance(_v, FortressSetting)]
+            for _s in self.tasks.schedules:
+                if _s.vault is None and len(_fortresses) != 1:
+                    raise ValueError(f"tasks: {_s.name} needs `vault`, one of the fortress vaults {_fortresses}")
+                if _s.vault is not None and _s.vault not in _fortresses:
+                    raise ValueError(f"tasks: {_s.name} writes {_s.vault!r}, not one of {_fortresses}")
         return self
 
     # ---------- Class methods ----------

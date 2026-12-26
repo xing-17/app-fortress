@@ -46,27 +46,30 @@ class LocalPeer(BasePeer):
 
     def dataset(
         self,
+        vault: str,
         source: str,
         dataset: str,
     ) -> dict[str, Any]:
-        return self._plain(self._service.dataset(source, dataset))
+        return self._plain(self._service.dataset(vault, source, dataset))
 
     def runs(
         self,
+        vault: str,
         source: str,
         dataset: str,
         status: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        return self._plain(self._service.runs(source, dataset, status, limit))
+        return self._plain(self._service.runs(vault, source, dataset, status, limit))
 
     def run(
         self,
+        vault: str,
         source: str,
         dataset: str,
         run_id: str,
     ) -> dict[str, Any]:
-        return self._plain(self._service.run(source, dataset, run_id))
+        return self._plain(self._service.run(vault, source, dataset, run_id))
 
     def submit_query(
         self,

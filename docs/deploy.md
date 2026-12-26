@@ -24,17 +24,49 @@ log_level: INFO
 
 vaults:                        # 至少一个
   - name: ynt_cn
+    kind: fortress             # fortress | mirror，必填
     filesystem: oss            # local | oss | s3
     bucket: my-bucket          # local 时是目录
     prefix: fortress
     region: cn-shanghai        # oss、s3 必填
     in_vpc: true               # OSS 内网 endpoint
-    # access_key_id / access_key_secret：不配则用实例角色
+    # identity:                 # 不配则用默认凭据链（如实例角色）；local 不能配
+    #   access_key_id: ${VAULT_AK_ID}
+    #   access_key_secret: ${VAULT_AK_SECRET}
+    #   role_arn: ...           # 可选，在上面的凭据之上扮演角色；external_id 同理
     # endpoint：只用于 S3 兼容服务
     # sources: [tushare]       # 只提供这些 source，默认全部
 ```
 
 其他可选段：`query`（见 [architecture.md](architecture.md) 第 4 节）、`tasks`（第 5 节）、`machine`、`hub`（见 [cluster.md](cluster.md) 第 3 节）。
+
+**两种 vault**，平级，都要写 `kind`：`fortress` 由引擎写入，node 只读；`mirror` 是上游 vault 的副本，由 node 同步，网页（「Nodes」→ 本节点）上可以看状态和手动 Sync。
+
+- 数据集按 `<vault>.<source>.<dataset>` 访问，多个 vault 可以有同名 source。
+- vault 名只能用小写字母、数字、`_`（它直接写在 SQL 里），不能是 SQL 保留字或 `main`、`memory`、`temp`、`system`。
+- 每个 vault 要有自己的目录（或 bucket 前缀），不能相同或嵌套。
+
+```yaml
+  - name: ynt_mirror
+    kind: mirror
+    filesystem: local
+    bucket: ./local/mirror/ynt   # 首次同步前必须是空的
+    tier: compact                # 默认；all 再加上 origin 和运行记录
+    sources: [tushare, akshare]  # 可选，只同步和提供这些 source
+    every_hours: 24              # 写了就自动同步（含首次），不写只手动
+    upstream:
+      filesystem: oss
+      bucket: ynt-cloud-prod-fortress-ynt
+      region: cn-shanghai
+      identity:                  # 不配则用默认凭据链
+        access_key_id: ${YNT_READER_AK_ID}
+        access_key_secret: ${YNT_READER_AK_SECRET}
+```
+
+- 上游凭据只需要读权限，建议单独建一个 RAM 用户。
+- 自动同步失败后 5 分钟重试，之后间隔翻倍，最长 `every_hours`。
+- `kind`、`tier`、`upstream` 和存储里已有的镜像标记不一致时，node 启动失败；改回配置，或删掉镜像目录重新同步。
+- 跨公网同步会产生上游的流出流量费用。
 
 ## 2. 本机 Mac
 
@@ -58,6 +90,7 @@ name: fnt
 secret: ${FORTRESS_NODE_SECRET}
 vaults:
   - name: fnt_local
+    kind: fortress
     filesystem: local
     bucket: ./local/vault
 hub: {}                        # 网页在 8802，只限本机

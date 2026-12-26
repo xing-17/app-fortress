@@ -7,7 +7,7 @@ from fortress_region.identity import BaseIdentity
 from fortress_region.protocol import AssetLayout, Kind, Tier
 
 from fortress_app.mount._common._model import DRAMount, DRASecret
-from fortress_app.setting import VaultSetting
+from fortress_app.setting import LocationSetting
 
 
 class BaseMount(ABC):
@@ -16,7 +16,7 @@ class BaseMount(ABC):
 
     Args:
     ----------
-        setting (VaultSetting):
+        setting (LocationSetting):
             The vault.
 
     Attributes:
@@ -29,12 +29,12 @@ class BaseMount(ABC):
     Methods:
     ----------
         identity() -> BaseIdentity | None:
-            Who reads the vault, the static key of the setting or the credential chain.
+            Who reads the vault, the identity of the setting or the credential chain.
         secret() -> DRASecret | None:
             Current credentials of the vault, may reach the network, None when none are needed.
         directory(source: str, dataset: str) -> str:
             Folder of the compact files of a dataset.
-        mount(source: str, dataset: str, locations: list[str]) -> DRAMount:
+        mount(vault: str, source: str, dataset: str, locations: list[str]) -> DRAMount:
             The dataset as exactly these files, locations relative to the vault root.
 
     """
@@ -43,12 +43,12 @@ class BaseMount(ABC):
     filesystem: ClassVar[str]
 
     # ---------- Instance variables ----------
-    setting: VaultSetting
+    setting: LocationSetting
     root: str
 
     def __init__(
         self,
-        setting: VaultSetting,
+        setting: LocationSetting,
     ) -> None:
         self.setting = setting
         self.root = self._build_root()
@@ -75,12 +75,13 @@ class BaseMount(ABC):
 
     def mount(
         self,
+        vault: str,
         source: str,
         dataset: str,
         locations: list[str],
     ) -> DRAMount:
         return DRAMount(
-            name=f"{source}.{dataset}",
+            name=f"{vault}.{source}.{dataset}",
             directory=self.directory(source, dataset),
             files=tuple(f"{self.root}{_l}" for _l in locations),
         )

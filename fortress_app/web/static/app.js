@@ -81,19 +81,6 @@
     });
   }
 
-  // ---- Query ----
-  const form = $("#query-form");
-  if (!form) return;
-
-  const sql = $("#sql");
-  const meta = $("#query-meta");
-  const error = $("#query-error");
-  const out = $("#query-result");
-  const run = $("#query-run");
-  const more = $("#query-more");
-  let page = null;
-  let shown = 0;
-
   async function call(url, options = {}) {
     const headers = { Accept: "application/json" };
     if (options.body) headers["Content-Type"] = "application/json";
@@ -107,6 +94,35 @@
     if (!response.ok) throw new Error((body && body.message) || `HTTP ${response.status}`);
     return body;
   }
+
+  // ---- Mirrors ----
+  document.querySelectorAll(".mirror-form").forEach((mirror) => {
+    const button = $("button", mirror);
+    mirror.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      try {
+        await call(`/api/mirrors/${encodeURIComponent(mirror.dataset.vault)}`, { method: "POST" });
+        location.reload();
+      } catch (e) {
+        $(".mirror-error", mirror).textContent = e.message;
+        button.disabled = false;
+      }
+    });
+  });
+
+  // ---- Query ----
+  const form = $("#query-form");
+  if (!form) return;
+
+  const sql = $("#sql");
+  const meta = $("#query-meta");
+  const error = $("#query-error");
+  const out = $("#query-result");
+  const run = $("#query-run");
+  const more = $("#query-more");
+  let page = null;
+  let shown = 0;
 
   const fetchPage = (node, id, cursor) =>
     call(`/api/query/${encodeURIComponent(id)}?node=${encodeURIComponent(node)}&cursor=${cursor}`);

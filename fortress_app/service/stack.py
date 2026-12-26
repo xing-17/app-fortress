@@ -108,6 +108,7 @@ class NodeStack:
             _portal,
             self.service.log.logger,
             _hub.display_timezone,
+            mirrors=self.service.mirrors,
         )
         _listeners.append(
             Listener(

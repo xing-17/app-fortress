@@ -87,9 +87,9 @@ class NodeHttp:
         GET  /health
         GET  /internal/status
         GET  /internal/datasets[?source=]
-        GET  /internal/datasets/{source}/{dataset}
-        GET  /internal/datasets/{source}/{dataset}/runs[?status=&limit=]
-        GET  /internal/datasets/{source}/{dataset}/runs/{run_id}
+        GET  /internal/datasets/{vault}/{source}/{dataset}
+        GET  /internal/datasets/{vault}/{source}/{dataset}/runs[?status=&limit=]
+        GET  /internal/datasets/{vault}/{source}/{dataset}/runs/{run_id}
         POST /internal/query                  body {"sql": "SELECT ...", "page_rows": 500}
         GET  /internal/query/{query_id}[?cursor=&page_rows=]
         GET  /internal/tasks/{function}/logs[?since=&until=&limit=]
@@ -138,7 +138,7 @@ class NodeHttp:
 
     # ---------- Public methods ----------
     def build(self) -> ASGIApp:
-        _dataset: str = "/internal/datasets/{source}/{dataset}"
+        _dataset: str = "/internal/datasets/{vault}/{source}/{dataset}"
         _routes: list[Route] = [
             Route("/health", self._health),
             Route("/internal/status", self._status),
@@ -250,6 +250,7 @@ class NodeHttp:
     ) -> Response:
         return _JsonResponse(
             self._service.dataset(
+                request.path_params["vault"],
                 request.path_params["source"],
                 request.path_params["dataset"],
             )
@@ -261,6 +262,7 @@ class NodeHttp:
     ) -> Response:
         return _JsonResponse(
             self._service.runs(
+                request.path_params["vault"],
                 request.path_params["source"],
                 request.path_params["dataset"],
                 request.query_params.get("status") or None,
@@ -274,6 +276,7 @@ class NodeHttp:
     ) -> Response:
         return _JsonResponse(
             self._service.run(
+                request.path_params["vault"],
                 request.path_params["source"],
                 request.path_params["dataset"],
                 request.path_params["run_id"],

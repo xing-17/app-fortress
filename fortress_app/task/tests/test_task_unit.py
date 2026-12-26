@@ -12,7 +12,7 @@ from alibabacloud_sls20201230.models import GetLogsResponseBody
 
 from fortress_app.catalog import NodeCatalog
 from fortress_app.conftest import VaultKit
-from fortress_app.setting import ScheduleSetting, TaskSetting, VaultSetting
+from fortress_app.setting import FortressSetting, ScheduleSetting, TaskSetting
 from fortress_app.task import (
     BaseTaskProbe,
     TaskBoard,
@@ -153,7 +153,7 @@ class TestTaskBoard:
         invocations: list[TaskInvocation],
     ) -> dict[str, Any]:
         _catalog: NodeCatalog = NodeCatalog(
-            [VaultSetting(name="v", filesystem="local", bucket=str(vault_root))],
+            [FortressSetting(name="v", kind="fortress", filesystem="local", bucket=str(vault_root))],
             cache_seconds=0,
         )
         return TaskBoard(

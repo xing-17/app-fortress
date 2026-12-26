@@ -19,6 +19,7 @@ from fortress_app.dra import (
 from fortress_app.errors import NodeBadRequestError, NodeNotFoundError
 from fortress_app.log import NodeLog
 from fortress_app.machine import MachineMonitor
+from fortress_app.mirror import MirrorBoard
 from fortress_app.query import QueryHub, QuerySpool
 from fortress_app.setting import NodeSetting, QuerySetting
 from fortress_app.task import BaseTaskProbe, TaskBoard, TaskProbeFactory
@@ -28,8 +29,8 @@ class NodeService:
     """
     A read-only node: what its vaults hold, how the scheduled tasks went, SQL over the compact data.
 
-    It never triggers a task and never writes a vault, collection runs on the scheduled compute whether the
-    node is up or not. Only its own `work_dir` is written: logs, result pages, machine snapshots.
+    It never triggers a task, collection runs on the scheduled compute whether the node is up or not. The only
+    vaults it writes are its mirrors, besides its own `work_dir`: logs, result pages, machine snapshots.
 
     Args:
     ----------
@@ -44,6 +45,8 @@ class NodeService:
             The node log.
         catalog (NodeCatalog):
             The vaults.
+        mirrors (MirrorBoard):
+            The mirror vaults and their syncs.
 
     Methods:
     ----------
@@ -51,9 +54,9 @@ class NodeService:
             Start and stop sampling the machine, stop closes the query sessions.
         status() -> dict:
             Sources and tasks, what needs looking at.
-        datasets(source=None) / dataset(source, dataset) -> list[dict] / dict:
+        datasets(source=None) / dataset(vault, source, dataset) -> list[dict] / dict:
             See `NodeCatalog`.
-        runs(source, dataset, status=None, limit=20) / run(source, dataset, run_id):
+        runs(vault, source, dataset, status=None, limit=20) / run(vault, source, dataset, run_id):
             See `NodeCatalog`.
         submit_query(caller, sql, page_rows=None) / fetch_query(caller, query_id, cursor=0, page_rows=None) -> dict:
             See `QueryHub`, each caller has its own query session and results.
@@ -73,6 +76,7 @@ class NodeService:
     setting: NodeSetting
     log: NodeLog
     catalog: NodeCatalog
+    mirrors: MirrorBoard
     _machine: MachineMonitor
     _pool: DRAPool
     _hub: QueryHub
@@ -93,6 +97,14 @@ class NodeService:
             cache_seconds=setting.catalog_cache_seconds,
             logger=self.log.logger,
         )
+        self.mirrors = MirrorBoard(
+            node=setting.name,
+            vaults=setting.vaults,
+            work_dir=setting.work_dir / "mirror",
+            logger=self.log.logger,
+            on_synced=self.catalog.invalidate,
+        )
+        self.mirrors.check()
         self._machine = MachineMonitor(
             setting=setting.machine,
             path=setting.work_dir / "machine.jsonl",
@@ -126,10 +138,12 @@ class NodeService:
     # ---------- Public methods ----------
     def start(self) -> None:
         self._machine.start()
+        self.mirrors.start()
         self.log.logger.info(f"node {self.setting.name} started")
 
     def stop(self) -> None:
         self._pool.reset()
+        self.mirrors.stop()
         self._machine.stop()
         self.log.logger.info(f"node {self.setting.name} stopped")
 
@@ -168,19 +182,22 @@ class NodeService:
 
     def dataset(
         self,
+        vault: str,
         source: str,
         dataset: str,
     ) -> dict[str, Any]:
-        return self.catalog.dataset(source, dataset)
+        return self.catalog.dataset(vault, source, dataset)
 
     def runs(
         self,
+        vault: str,
         source: str,
         dataset: str,
         status: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
         return self.catalog.runs(
+            vault,
             source,
             dataset,
             status,
@@ -189,11 +206,13 @@ class NodeService:
 
     def run(
         self,
+        vault: str,
         source: str,
         dataset: str,
         run_id: str,
     ) -> dict[str, Any]:
         return self.catalog.run(
+            vault,
             source,
             dataset,
             run_id,

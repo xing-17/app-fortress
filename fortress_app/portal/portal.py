@@ -45,7 +45,9 @@ class Portal:
     _max_queries_kept: ClassVar[int] = 1000
     _failed_states: ClassVar[frozenset[str]] = frozenset({"missed", "function_failed", "dataset_failed", "interrupted"})
     _done_states: ClassVar[frozenset[str]] = frozenset({"success", "no_new_data"})
-    _qualified: ClassVar[re.Pattern[str]] = re.compile(r"\b([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\b")
+    _qualified: ClassVar[re.Pattern[str]] = re.compile(
+        r"\b([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\b"
+    )
 
     # ---------- Instance variables ----------
     fleet: Fleet
@@ -71,7 +73,7 @@ class Portal:
                 "reachable": _v.reachable,
                 "error": _v.error,
                 "updated_at": _v.updated_at,
-                "sources": [_s["name"] for _s in _v.sources],
+                "sources": [f"{_s['vault']}.{_s['name']}" for _s in _v.sources],
                 "dataset_count": len(_v.datasets),
             }
             for _v in self.fleet.views()
@@ -105,7 +107,9 @@ class Portal:
                     _reasons.insert(0, f"{_state}: {', '.join(_failed)}" if _failed else _state)
                 if _reasons:
                     _attention.append(self._item(_view.name, f"{_task['function']}/{_task['trigger']}", _reasons))
-                _covered.update(f"{_task.get('source')}.{_d}" for _d in _task.get("failed_datasets", []))
+                _covered.update(
+                    f"{_task.get('vault')}.{_task.get('source')}.{_d}" for _d in _task.get("failed_datasets", [])
+                )
                 if _task.get("next_at") and _view.reachable:
                     _upcoming.append(
                         {
@@ -117,7 +121,7 @@ class Portal:
                     )
             for _source in _view.sources:
                 for _dataset in _source.get("failed", []):
-                    _full: str = f"{_source['name']}.{_dataset}"
+                    _full: str = f"{_source['vault']}.{_source['name']}.{_dataset}"
                     if _full not in _covered:
                         _attention.append(self._item(_view.name, _full, ["last run failed"]))
         return {
@@ -152,7 +156,7 @@ class Portal:
                 _found.append(
                     {
                         "node": _view.name,
-                        "dataset": f"{_item['source']}.{_item['dataset']}",
+                        "dataset": self._name(_item),
                         "description": _item.get("description", ""),
                         "frequency": _item.get("frequency", ""),
                         "queryable": _item.get("queryable", False),
@@ -172,26 +176,25 @@ class Portal:
         dataset: str,
         node: str | None = None,
     ) -> dict[str, Any]:
-        _node, _source, _name = self.locate(dataset, node)
+        _node, _vault, _source, _name = self.locate(dataset, node)
+        _full: str = f"{_vault}.{_source}.{_name}"
         _view: NodeView = self.fleet.view(_node)
         _stale: bool = False
         try:
             # A node known to be away is not waited for
             if not _view.reachable:
                 raise PeerUnavailableError(f"node {_node} {_view.error}")
-            _detail: dict[str, Any] = self.fleet.peer(_node).dataset(_source, _name)
-            self.fleet.remember(_node, f"{_source}.{_name}", _detail)
+            _detail: dict[str, Any] = self.fleet.peer(_node).dataset(_vault, _source, _name)
+            self.fleet.remember(_node, _full, _detail)
         except (PeerUnavailableError, PeerUnauthorizedError):
             _stale = True
-            _detail = _view.details.get(f"{_source}.{_name}") or next(
-                _d for _d in _view.datasets if _d["source"] == _source and _d["dataset"] == _name
-            )
+            _detail = _view.details.get(_full) or next(_d for _d in _view.datasets if self._name(_d) == _full)
         _compact: dict[str, Any] = _detail.get("compact") or {}
         _origin: dict[str, Any] = _detail.get("origin") or {}
         _range: dict[str, Any] = _compact or _origin
         return {
             "node": _node,
-            "dataset": f"{_source}.{_name}",
+            "dataset": _full,
             "description": _detail.get("description", ""),
             "frequency": _detail.get("frequency", ""),
             "partitions": _detail.get("partitions", []),
@@ -204,7 +207,7 @@ class Portal:
             "definition_count": len(_detail.get("definitions", [])),
             "quality": _detail.get("quality"),
             "example": self._example(
-                f"{_source}.{_name}",
+                _full,
                 _detail.get("partitions", []),
                 _range.get("partition_max", ""),
             )
@@ -244,11 +247,11 @@ class Portal:
         status: str | None = None,
         limit: int = 20,
     ) -> dict[str, Any]:
-        _node, _source, _name = self.locate(dataset, node)
+        _node, _vault, _source, _name = self.locate(dataset, node)
         return {
             "node": _node,
-            "dataset": f"{_source}.{_name}",
-            "runs": self.fleet.peer(_node).runs(_source, _name, status, limit),
+            "dataset": f"{_vault}.{_source}.{_name}",
+            "runs": self.fleet.peer(_node).runs(_vault, _source, _name, status, limit),
         }
 
     def get_run(
@@ -257,27 +260,27 @@ class Portal:
         run_id: str,
         node: str | None = None,
     ) -> dict[str, Any]:
-        _node, _source, _name = self.locate(dataset, node)
+        _node, _vault, _source, _name = self.locate(dataset, node)
         return {
             "node": _node,
-            "dataset": f"{_source}.{_name}",
-            "run": self.fleet.peer(_node).run(_source, _name, run_id),
+            "dataset": f"{_vault}.{_source}.{_name}",
+            "run": self.fleet.peer(_node).run(_vault, _source, _name, run_id),
         }
 
     def locate(
         self,
         dataset: str,
         node: str | None = None,
-    ) -> tuple[str, str, str]:
-        _source, _dot, _name = dataset.strip().partition(".")
-        if not _dot or not _source or not _name or "." in _name:
-            raise NodeBadRequestError(f"dataset must be '<source>.<dataset>', got {dataset!r}")
+    ) -> tuple[str, str, str, str]:
+        _parts: list[str] = dataset.strip().split(".")
+        if len(_parts) != 3 or not all(_parts):
+            raise NodeBadRequestError(f"dataset must be '<vault>.<source>.<dataset>', got {dataset!r}")
+        _vault, _source, _name = _parts
+        _full: str = f"{_vault}.{_source}.{_name}"
         _views: list[NodeView] = [self.fleet.view(node)] if node else self.fleet.views()
-        _holding: list[str] = [
-            _v.name for _v in _views if any(_d["source"] == _source and _d["dataset"] == _name for _d in _v.datasets)
-        ]
+        _holding: list[str] = [_v.name for _v in _views if any(self._name(_d) == _full for _d in _v.datasets)]
         if len(_holding) == 1:
-            return _holding[0], _source, _name
+            return _holding[0], _vault, _source, _name
         if _holding:
             raise NodeBadRequestError(f"{dataset} is on nodes {', '.join(_holding)}, pass node")
         _away: list[str] = [_v.name for _v in _views if not _v.reachable]
@@ -285,6 +288,10 @@ class Portal:
         raise NodeNotFoundError(f"no dataset {dataset}{_hint}")
 
     # ---------- Private methods ----------
+    @staticmethod
+    def _name(item: dict[str, Any]) -> str:
+        return f"{item['vault']}.{item['source']}.{item['dataset']}"
+
     @staticmethod
     def _item(
         node: str,
@@ -299,9 +306,10 @@ class Portal:
         pattern: str,
     ) -> bool:
         # A wildcard matches the name, plain words must all be in the name or description
-        _full: str = f"{item['source']}.{item['dataset']}".lower()
+        _short: str = f"{item['source']}.{item['dataset']}".lower()
+        _full: str = f"{item['vault']}.{_short}".lower()
         if any(_c in pattern for _c in "*?["):
-            return fnmatch.fnmatchcase(_full, pattern) or fnmatch.fnmatchcase(item["dataset"].lower(), pattern)
+            return any(fnmatch.fnmatchcase(_n, pattern) for _n in (_full, _short, item["dataset"].lower()))
         _text: str = f"{_full} {item.get('description', '')}".lower()
         return all(_w in _text for _w in pattern.split())
 
@@ -325,11 +333,9 @@ class Portal:
     ) -> str:
         if len(self.fleet.names) == 1:
             return self.fleet.names[0]
-        _named: set[str] = {f"{_s}.{_d}" for _s, _d in self._qualified.findall(sql.lower())}
+        _named: set[str] = {".".join(_m) for _m in self._qualified.findall(sql.lower())}
         _holding: list[str] = [
-            _v.name
-            for _v in self.fleet.views()
-            if any(f"{_d['source']}.{_d['dataset']}" in _named for _d in _v.datasets)
+            _v.name for _v in self.fleet.views() if any(self._name(_d) in _named for _d in _v.datasets)
         ]
         if len(_holding) != 1:
             raise NodeBadRequestError(f"pass node, one of {', '.join(self.fleet.names)}")

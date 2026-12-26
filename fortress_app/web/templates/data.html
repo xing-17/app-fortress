@@ -23,11 +23,11 @@
     <thead><tr><th>Node</th><th>Dataset</th><th>Description</th><th>Frequency</th><th>Last success</th></tr></thead>
     <tbody>
       {% for d in found.datasets %}
-        {% set source, name = d.dataset.split(".", 1) %}
+        {% set vault, source, name = d.dataset.split(".") %}
         <tr>
           <td class="mono">{{ d.node }}</td>
           <td class="mono">
-            <a href="/data/{{ d.node|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}">{{ d.dataset }}</a>
+            <a href="/data/{{ d.node|urlencode }}/{{ vault|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}">{{ d.dataset }}</a>
             {% if not d.queryable %}<span class="muted small">not compacted</span>{% endif %}
           </td>
           <td class="small">{{ d.description }}</td>

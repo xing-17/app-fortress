@@ -15,7 +15,7 @@ class DRAMount:
     Attributes:
     ----------
         name (str):
-            `<source>.<dataset>`.
+            `<vault>.<source>.<dataset>`.
         directory (str):
             Folder the files are in, ends with "/", the only place of the dataset the engine may read.
         files (tuple[str, ...]):

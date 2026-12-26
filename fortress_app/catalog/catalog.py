@@ -26,7 +26,7 @@ from fortress_region.vault.vault_manifest import VaultManifest
 
 from fortress_app.errors import NodeBadRequestError, NodeNotFoundError
 from fortress_app.mount._common import BaseMount, DRAMount, MountFactory
-from fortress_app.setting import VaultSetting
+from fortress_app.setting import FortressSetting, VaultSetting
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,8 @@ class NodeCatalog:
     """
     What the vaults of a node hold, read from the files alone, no dataset code and no writes.
 
-    A source is a folder under `sources/` of a vault, names must be unique across the vaults of a node.
+    A source is a folder under `sources/` of a vault, several vaults may hold a source of the same name, so a
+    dataset is addressed by vault, source and name.
     The manifest the engine writes after every run is used when present, else it is built from the files.
     Both are cached for `cache_seconds`.
     A manifest built from the files is logged once per source, again when its unreadable datasets change.
@@ -61,22 +62,22 @@ class NodeCatalog:
     Methods:
     ----------
         sources() -> list[dict]:
-            Every source with its vault, region, dataset count and the datasets whose last run failed.
+            Every source of every vault with its region, dataset count and the datasets whose last run failed.
         datasets(source=None) -> list[dict]:
-            Summary of the datasets.
-        dataset(source, dataset) -> dict:
+            Summary of the datasets, of the sources of this name when given.
+        dataset(vault, source, dataset) -> dict:
             Columns, definition versions, ranges and quality of one dataset.
-        runs(source, dataset, status=None, limit=20) -> list[dict]:
+        runs(vault, source, dataset, status=None, limit=20) -> list[dict]:
             Run records, newest first.
-        run(source, dataset, run_id) -> dict:
+        run(vault, source, dataset, run_id) -> dict:
             One record with its events and files.
-        records(source, dataset, since) -> list[RunRecord]:
+        records(vault, source, dataset, since) -> list[RunRecord]:
             Records of the runs started since, newest first.
-        latest_success(source, dataset, before) -> RunRecord | None:
+        latest_success(vault, source, dataset, before) -> RunRecord | None:
             The newest successful run started before the run `before`.
-        partitions_of(source, dataset, run_id) -> list[str]:
+        partitions_of(vault, source, dataset, run_id) -> list[str]:
             Partitions of the files a run wrote.
-        dataset_names(source) -> list[str]:
+        dataset_names(vault, source) -> list[str]:
             Datasets of a source, empty when there is no such source.
         directories() -> list[str]:
             Compact folders of every dataset, what a query session may read.
@@ -98,7 +99,7 @@ class NodeCatalog:
     _cache: dict[str, tuple[float, Any]]
     _lock: threading.RLock
     _logger: logging.Logger
-    _built: dict[str, dict[str, str]]
+    _built: dict[tuple[str, str], dict[str, str]]
 
     def __init__(
         self,
@@ -132,15 +133,26 @@ class NodeCatalog:
         self._cache = {}
         self._lock = threading.RLock()
 
+    # ---------- Properties ----------
+    @property
+    def default_vault(self) -> str:
+        """The first fortress vault, what a schedule without `vault` writes."""
+        return next(_v.setting.name for _v in self._vaults if isinstance(_v.setting, FortressSetting))
+
     # ---------- Public methods ----------
+    def invalidate(self) -> None:
+        """Read the vaults again on the next call."""
+        with self._lock:
+            self._cache.clear()
+
     def sources(self) -> list[dict[str, Any]]:
         _result: list[dict[str, Any]] = []
-        for _name, _vault in sorted(self._source_map().items()):
-            _entries: dict[str, dict] = self._manifest(_name)["datasets"]
+        for (_vault_name, _name), _vault in sorted(self._source_map().items()):
+            _entries: dict[str, dict] = self._manifest(_vault_name, _name)["datasets"]
             _result.append(
                 {
                     "name": _name,
-                    "vault": _vault.setting.name,
+                    "vault": _vault_name,
                     "region": _vault.region,
                     "dataset_count": len(_entries),
                     "failed": sorted(
@@ -154,14 +166,15 @@ class NodeCatalog:
         self,
         source: str | None = None,
     ) -> list[dict[str, Any]]:
-        if source is not None:
-            self._vault_of(source)
-        _names: list[str] = [source] if source else sorted(self._source_map())
+        _keys: list[tuple[str, str]] = sorted(_k for _k in self._source_map() if source is None or _k[1] == source)
+        if source is not None and not _keys:
+            raise NodeNotFoundError(f"no source {source!r}")
         _result: list[dict[str, Any]] = []
-        for _source in _names:
-            for _dataset, _entry in sorted(self._manifest(_source)["datasets"].items()):
+        for _vault, _source in _keys:
+            for _dataset, _entry in sorted(self._manifest(_vault, _source)["datasets"].items()):
                 _result.append(
                     self._summary(
+                        _vault,
                         _source,
                         _dataset,
                         _entry,
@@ -171,11 +184,12 @@ class NodeCatalog:
 
     def dataset(
         self,
+        vault: str,
         source: str,
         dataset: str,
     ) -> dict[str, Any]:
-        _entry: dict[str, Any] = self._entry(source, dataset)
-        _vault: _Vault = self._vault_of(source)
+        _entry: dict[str, Any] = self._entry(vault, source, dataset)
+        _vault: _Vault = self._vault_of(vault, source)
         _layout: AssetLayout = self._layout(source, dataset)
         _history: AssetDefinitionHistory = AssetDefinitionHistory(
             _vault.fortress.storage,
@@ -193,26 +207,27 @@ class NodeCatalog:
                 }
             )
         return {
-            **self._summary(source, dataset, _entry),
+            **self._summary(vault, source, dataset, _entry),
             "columns": _entry.get("columns", []),
             "definitions": _definitions,
-            "quality": self._quality(source, dataset),
+            "quality": self._quality(vault, source, dataset),
         }
 
     def runs(
         self,
+        vault: str,
         source: str,
         dataset: str,
         status: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        self._entry(source, dataset)
+        self._entry(vault, source, dataset)
         if status is not None and status not in {_s.value for _s in RunStatus}:
             raise NodeBadRequestError(f"status must be one of {', '.join(RunStatus)}")
         if not 1 <= limit <= self._max_runs:
             raise NodeBadRequestError(f"limit must be between 1 and {self._max_runs}")
 
-        _vault: _Vault = self._vault_of(source)
+        _vault: _Vault = self._vault_of(vault, source)
         _layout: AssetLayout = self._layout(source, dataset)
         _result: list[dict[str, Any]] = []
         _read: AssetRead = self._read(_vault, source, dataset)
@@ -231,19 +246,21 @@ class NodeCatalog:
 
     def run(
         self,
+        vault: str,
         source: str,
         dataset: str,
         run_id: str,
     ) -> dict[str, Any]:
-        self._entry(source, dataset)
+        self._entry(vault, source, dataset)
+        _missing: str = f"no run {run_id!r} of {vault}.{source}.{dataset}"
         try:
             Run(run_id=run_id)
         except ValueError:
-            raise NodeNotFoundError(f"no run {run_id!r} of {source}.{dataset}") from None
-        _read: AssetRead = self._read(self._vault_of(source), source, dataset)
+            raise NodeNotFoundError(_missing) from None
+        _read: AssetRead = self._read(self._vault_of(vault, source), source, dataset)
         _record: RunRecord | None = _read.read_run(run_id)
         if _record is None:
-            raise NodeNotFoundError(f"no run {run_id!r} of {source}.{dataset}")
+            raise NodeNotFoundError(_missing)
         return {
             **_record.to_rows()[0],
             "events": [_e.to_row(run_id) for _e in _read.read_events(run_id)],
@@ -254,13 +271,14 @@ class NodeCatalog:
 
     def records(
         self,
+        vault: str,
         source: str,
         dataset: str,
         since: datetime,
     ) -> list[RunRecord]:
-        if source not in self._source_map():
+        if (vault, source) not in self._source_map():
             return []
-        _vault: _Vault = self._vault_of(source)
+        _vault: _Vault = self._vault_of(vault, source)
         _layout: AssetLayout = self._layout(source, dataset)
         _floor: str = since.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         _read: AssetRead = self._read(_vault, source, dataset)
@@ -285,11 +303,12 @@ class NodeCatalog:
 
     def latest_success(
         self,
+        vault: str,
         source: str,
         dataset: str,
         before: RunRecord,
     ) -> RunRecord | None:
-        _vault: _Vault = self._vault_of(source)
+        _vault: _Vault = self._vault_of(vault, source)
         _layout: AssetLayout = self._layout(source, dataset)
         _read: AssetRead = self._read(_vault, source, dataset)
         for _run_id in self._record_locations(
@@ -307,26 +326,28 @@ class NodeCatalog:
 
     def partitions_of(
         self,
+        vault: str,
         source: str,
         dataset: str,
         run_id: str,
     ) -> list[str]:
-        _read: AssetRead = self._read(self._vault_of(source), source, dataset)
+        _read: AssetRead = self._read(self._vault_of(vault, source), source, dataset)
         return [_f.partition for _f in _read.read_files(run_id) if _f.partition]
 
     def dataset_names(
         self,
+        vault: str,
         source: str,
     ) -> list[str]:
-        if source not in self._source_map():
+        if (vault, source) not in self._source_map():
             return []
-        return sorted(self._manifest(source)["datasets"])
+        return sorted(self._manifest(vault, source)["datasets"])
 
     def directories(self) -> list[str]:
         return [
             _vault.mount.directory(_source, _dataset)
-            for _source, _vault in self._source_map().items()
-            for _dataset in self._manifest(_source)["datasets"]
+            for (_name, _source), _vault in self._source_map().items()
+            for _dataset in self._manifest(_name, _source)["datasets"]
         ]
 
     def mounts(
@@ -335,10 +356,10 @@ class NodeCatalog:
     ) -> list[DRAMount]:
         _words: set[str] = set(self._word.findall(sql.lower()))
         _mounts: list[DRAMount] = []
-        for _source, _vault in self._source_map().items():
-            if _source not in _words:
+        for (_name, _source), _vault in self._source_map().items():
+            if _name not in _words or _source not in _words:
                 continue
-            for _dataset in self._manifest(_source)["datasets"]:
+            for _dataset in self._manifest(_name, _source)["datasets"]:
                 if _dataset not in _words:
                     continue
                 # The snapshot is read on every query, compaction replaces files while sessions live
@@ -349,7 +370,7 @@ class NodeCatalog:
                         self._layout(_source, _dataset, Tier.COMPACT),
                     ).read_snapshot()
                 ]
-                _mounts.append(_vault.mount.mount(_source, _dataset, _files))
+                _mounts.append(_vault.mount.mount(_name, _source, _dataset, _files))
         return _mounts
 
     def secrets(self) -> dict[str, Any]:
@@ -375,37 +396,35 @@ class NodeCatalog:
             self._cache[key] = (time.monotonic(), _value)
         return _value
 
-    def _source_map(self) -> dict[str, _Vault]:
-        def _build() -> dict[str, _Vault]:
-            _map: dict[str, _Vault] = {}
+    def _source_map(self) -> dict[tuple[str, str], _Vault]:
+        def _build() -> dict[tuple[str, str], _Vault]:
+            _map: dict[tuple[str, str], _Vault] = {}
             for _vault in self._vaults:
                 _allowed: list[str] | None = _vault.setting.sources
                 for _name in _vault.fortress.storage.list_folders("sources"):
                     if _allowed is not None and _name not in _allowed:
                         continue
-                    if _name in _map:
-                        raise ValueError(
-                            f"source {_name!r} is in vaults {_map[_name].setting.name!r} and {_vault.setting.name!r}"
-                        )
-                    _map[_name] = _vault
+                    _map[(_vault.setting.name, _name)] = _vault
             return _map
 
         return self._cached("sources", _build)
 
     def _vault_of(
         self,
+        vault: str,
         source: str,
     ) -> _Vault:
-        _vault: _Vault | None = self._source_map().get(source)
+        _vault: _Vault | None = self._source_map().get((vault, source))
         if _vault is None:
-            raise NodeNotFoundError(f"no source {source!r}")
+            raise NodeNotFoundError(f"no source {vault}.{source}")
         return _vault
 
     def _manifest(
         self,
+        vault: str,
         source: str,
     ) -> dict[str, Any]:
-        _vault: _Vault = self._vault_of(source)
+        _vault: _Vault = self._vault_of(vault, source)
 
         def _build() -> dict[str, Any]:
             try:
@@ -413,7 +432,7 @@ class NodeCatalog:
                     _text: bytes = _vault.fortress.storage.get(VaultManifest.location(source))
                 except FileNotFoundError:
                     return self._build_manifest(_vault, source)
-                self._built.pop(source, None)
+                self._built.pop((vault, source), None)
                 return yaml.safe_load(_text)
             except Exception:
                 self._logger.error(
@@ -423,7 +442,7 @@ class NodeCatalog:
                 )
                 raise
 
-        return self._cached(f"manifest:{source}", _build)
+        return self._cached(f"manifest:{vault}/{source}", _build)
 
     def _build_manifest(
         self,
@@ -436,8 +455,9 @@ class NodeCatalog:
             source,
         )
         _errors: dict[str, str] = {_d: _e["error"] for _d, _e in _manifest["datasets"].items() if "error" in _e}
-        if self._built.get(source) != _errors:
-            self._built[source] = _errors
+        _key: tuple[str, str] = (vault.setting.name, source)
+        if self._built.get(_key) != _errors:
+            self._built[_key] = _errors
             self._logger.log(
                 logging.WARNING if _errors else logging.INFO,
                 f"catalog manifest built from files: {source}",
@@ -454,24 +474,27 @@ class NodeCatalog:
 
     def _entry(
         self,
+        vault: str,
         source: str,
         dataset: str,
     ) -> dict[str, Any]:
-        _entry: dict[str, Any] | None = self._manifest(source)["datasets"].get(dataset)
+        _entry: dict[str, Any] | None = self._manifest(vault, source)["datasets"].get(dataset)
         if _entry is None:
-            raise NodeNotFoundError(f"no dataset {source}.{dataset}")
+            raise NodeNotFoundError(f"no dataset {vault}.{source}.{dataset}")
         return _entry
 
     def _summary(
         self,
+        vault: str,
         source: str,
         dataset: str,
         entry: dict[str, Any],
     ) -> dict[str, Any]:
         return {
+            "vault": vault,
             "source": source,
             "dataset": dataset,
-            "region": self._vault_of(source).region,
+            "region": self._vault_of(vault, source).region,
             "description": entry.get("description", ""),
             "frequency": entry.get("frequency", ""),
             "partitions": entry.get("partitions", []),
@@ -485,11 +508,12 @@ class NodeCatalog:
 
     def _quality(
         self,
+        vault: str,
         source: str,
         dataset: str,
     ) -> dict[str, Any] | None:
         _read: AssetRead = AssetRead(
-            self._vault_of(source).fortress.storage,
+            self._vault_of(vault, source).fortress.storage,
             self._layout(source, dataset, Tier.COMPACT),
         )
         _healths: list[PartitionHealth] = [

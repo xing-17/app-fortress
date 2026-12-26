@@ -64,9 +64,9 @@
       <thead><tr><th>Run</th><th>Status</th><th>Started</th><th>Owner</th><th class="r">Rows</th><th>Error</th></tr></thead>
       <tbody>
         {% for r in runs %}
-          {% set source, name = info.dataset.split(".", 1) %}
+          {% set vault, source, name = info.dataset.split(".") %}
           <tr>
-            <td class="mono"><a href="/data/{{ info.node|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}/runs/{{ r.run_id|urlencode }}">{{ r.run_id }}</a></td>
+            <td class="mono"><a href="/data/{{ info.node|urlencode }}/{{ vault|urlencode }}/{{ source|urlencode }}/{{ name|urlencode }}/runs/{{ r.run_id|urlencode }}">{{ r.run_id }}</a></td>
             <td><span class="badge {{ r.status }}">{{ r.status }}</span></td>
             <td class="small mono">{{ r.started_at|local }}</td>
             <td class="small mono">{{ r.owner }}</td>

@@ -18,7 +18,7 @@ class DRAGuard:
         check_statement(conn, sql) -> None:
             Exactly one SELECT, else DRARejectedError.
         check_mount(mount) -> tuple[str, str]:
-            (source, dataset) of a mount whose names and paths are safe.
+            (vault, source, dataset) of a mount whose names and paths are safe.
         check_directory(directory) -> str:
             The directory when it is safe to allow.
         stringify_sql(value) -> str:
@@ -30,10 +30,11 @@ class DRAGuard:
     _identifier: ClassVar[re.Pattern[str]] = re.compile(r"^[a-z_][a-z0-9_]{0,62}\Z")
     _bad_path: ClassVar[re.Pattern[str]] = re.compile(r"[\x00-\x1f'\"\\*?\[]")
 
-    # Schemas the engine owns, a source of one of these names would collide with them
+    # Schemas and catalogs the engine owns, a vault or source of one of these names would collide with them
     _reserved: ClassVar[frozenset[str]] = frozenset(
         {
             "main",
+            "memory",
             "temp",
             "system",
             "information_schema",
@@ -63,18 +64,20 @@ class DRAGuard:
     def check_mount(
         cls,
         mount: DRAMount,
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str]:
         _parts: list[str] = mount.name.split(".")
-        if len(_parts) != 2 or not all(cls._identifier.match(_p) for _p in _parts):
-            raise DRARejectedError(f"dataset name must be '<source>.<dataset>', got {mount.name!r}")
+        if len(_parts) != 3 or not all(cls._identifier.match(_p) for _p in _parts):
+            raise DRARejectedError(f"dataset name must be '<vault>.<source>.<dataset>', got {mount.name!r}")
         if _parts[0] in cls._reserved:
-            raise DRARejectedError(f"source name {_parts[0]!r} is reserved")
+            raise DRARejectedError(f"vault name {_parts[0]!r} is reserved")
+        if _parts[1] in cls._reserved:
+            raise DRARejectedError(f"source name {_parts[1]!r} is reserved")
         cls.check_directory(mount.directory)
         for _file in mount.files:
             cls._check_path(_file)
             if not _file.startswith(mount.directory):
                 raise DRARejectedError("file is outside the directory of the dataset")
-        return _parts[0], _parts[1]
+        return _parts[0], _parts[1], _parts[2]
 
     @classmethod
     def check_directory(

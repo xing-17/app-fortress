@@ -19,3 +19,7 @@ class PeerUnavailableError(NodeError):
 
 class PeerUnauthorizedError(NodeError):
     """Another node, or the gateway in front of it, refused the credentials of this one."""
+
+
+class PeerOutdatedError(PeerUnavailableError):
+    """Another node answers in the format of an older version."""

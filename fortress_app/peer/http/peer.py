@@ -85,13 +85,15 @@ class HttpPeer(BasePeer):
 
     def dataset(
         self,
+        vault: str,
         source: str,
         dataset: str,
     ) -> dict[str, Any]:
-        return self._send("GET", self._dataset_path(source, dataset))
+        return self._send("GET", self._dataset_path(vault, source, dataset))
 
     def runs(
         self,
+        vault: str,
         source: str,
         dataset: str,
         status: str | None = None,
@@ -99,17 +101,18 @@ class HttpPeer(BasePeer):
     ) -> list[dict[str, Any]]:
         return self._send(
             "GET",
-            f"{self._dataset_path(source, dataset)}/runs",
+            f"{self._dataset_path(vault, source, dataset)}/runs",
             params={"status": status, "limit": limit},
         )
 
     def run(
         self,
+        vault: str,
         source: str,
         dataset: str,
         run_id: str,
     ) -> dict[str, Any]:
-        return self._send("GET", f"{self._dataset_path(source, dataset)}/runs/{quote(run_id, safe='')}")
+        return self._send("GET", f"{self._dataset_path(vault, source, dataset)}/runs/{quote(run_id, safe='')}")
 
     def submit_query(
         self,
@@ -174,10 +177,11 @@ class HttpPeer(BasePeer):
     # ---------- Private methods ----------
     @staticmethod
     def _dataset_path(
+        vault: str,
         source: str,
         dataset: str,
     ) -> str:
-        return f"/internal/datasets/{quote(source, safe='')}/{quote(dataset, safe='')}"
+        return f"/internal/datasets/{quote(vault, safe='')}/{quote(source, safe='')}/{quote(dataset, safe='')}"
 
     def _send(
         self,

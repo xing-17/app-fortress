@@ -59,7 +59,7 @@ def service(
     kit.write()
     _built: NodeService = _service(
         tmp_path,
-        {"name": "v", "filesystem": "local", "bucket": str(vault_root)},
+        {"name": "v", "kind": "fortress", "filesystem": "local", "bucket": str(vault_root)},
     )
     yield _built
     _built.stop()
@@ -87,25 +87,25 @@ class TestNodeHttp:
             {"name": "demo", "vault": "v", "region": "local", "dataset_count": 1, "failed": []}
         ]
 
-        _detail: dict = _client_.get("/internal/datasets/demo/sample_daily").json()
+        _detail: dict = _client_.get("/internal/datasets/v/demo/sample_daily").json()
         assert _detail["queryable"] is True
         assert _detail["quality"]["rows"] == 2
         assert [_c["name"] for _c in _detail["columns"]] == ["date", "v"]
 
-        _runs: list = _client_.get("/internal/datasets/demo/sample_daily/runs").json()
-        _run: dict = _client_.get(f"/internal/datasets/demo/sample_daily/runs/{_runs[0]['run_id']}").json()
+        _runs: list = _client_.get("/internal/datasets/v/demo/sample_daily/runs").json()
+        _run: dict = _client_.get(f"/internal/datasets/v/demo/sample_daily/runs/{_runs[0]['run_id']}").json()
         assert _run["owner"] == "fn-demo"
         assert [_f["partition"] for _f in _run["files"]] == ["date=2026-01-01", "date=2026-01-02"]
 
-        assert _client_.get("/internal/datasets/demo/nope").status_code == 404
-        assert _client_.get("/internal/datasets/demo/sample_daily/runs/..%2F..").status_code == 404
+        assert _client_.get("/internal/datasets/v/demo/nope").status_code == 404
+        assert _client_.get("/internal/datasets/v/demo/sample_daily/runs/..%2F..").status_code == 404
 
     def test_result_is_paged_and_only_its_caller_reads_it(
         self,
         service: NodeService,
     ):
         _client_: TestClient = _client(service)
-        _first: dict = _query(_client_, "select v from demo.sample_daily order by v", page_rows=1)
+        _first: dict = _query(_client_, "select v from v.demo.sample_daily order by v", page_rows=1)
         assert (_first["rows"], _first["total_rows"], _first["next_cursor"]) == ([[1]], 2, 1)
 
         _path: str = f"/internal/query/{_first['query_id']}"
@@ -120,29 +120,29 @@ class TestNodeHttp:
         kit: VaultKit,
     ):
         _client_: TestClient = _client(service)
-        _sql: str = "select sum(v) from demo.sample_daily"
+        _sql: str = "select sum(v) from v.demo.sample_daily"
         assert _query(_client_, _sql)["rows"] == [[3]]
 
         kit.write(rows={"date": ["2026-01-02"], "v": [10]})
         assert _query(_client_, _sql)["rows"] == [[11]]
 
         kit.write(klass=OtherDataset, rows={"date": ["2026-01-01"], "v": [7]})
-        assert _query(_client_, "select v from demo.other_daily")["rows"] == [[7]]
+        assert _query(_client_, "select v from v.demo.other_daily")["rows"] == [[7]]
 
     def test_query_log_links_the_session_and_says_why_it_failed(
         self,
         service: NodeService,
     ):
         _client_: TestClient = _client(service)
-        _query(_client_, "select v from demo.sample_daily")
-        assert _client_.post("/internal/query", json={"sql": "select nope from demo.sample_daily"}).status_code == 400
+        _query(_client_, "select v from v.demo.sample_daily")
+        assert _client_.post("/internal/query", json={"sql": "select nope from v.demo.sample_daily"}).status_code == 400
 
         _rows: list = service.logs()
         (_created,) = [_r for _r in _rows if _r["message"] == "dra session created: alice"]
         (_ok,) = [_r for _r in _rows if _r["message"] == "query ok: alice"]
         (_failed,) = [_r for _r in _rows if _r["message"] == "query failed: alice"]
         assert _ok["metadata"]["session_id"] == _created["metadata"]["session_id"]
-        assert _ok["metadata"]["datasets"] == ["demo.sample_daily"]
+        assert _ok["metadata"]["datasets"] == ["v.demo.sample_daily"]
         assert (_failed["level"], _failed["metadata"]["error"]) == ("INFO", "DRAQueryError")
         assert "nope" in _failed["metadata"]["message"]
 
@@ -181,8 +181,8 @@ class TestNodeHttp:
         _origin: str = f"{vault_root.resolve()}/sources/demo/datasets/sample_daily/origin/partitions/*/*.parquet"
         for _sql, _message in (
             (f"select * from read_parquet('{_origin}')", "Permission"),
-            ("select * from demo.other_daily", "compact"),
-            ("drop view demo.sample_daily", "not supported"),
+            ("select * from v.demo.other_daily", "compact"),
+            ("drop view v.demo.sample_daily", "not supported"),
         ):
             _response = _client_.post("/internal/query", json={"sql": _sql})
             assert _response.status_code == 400, _sql
@@ -215,10 +215,17 @@ class TestNodeS3:
 
             _built: NodeService = _service(
                 tmp_path,
-                {"name": "v", "filesystem": "s3", "bucket": "lake", "region": "us-east-1", "endpoint": _endpoint},
+                {
+                    "name": "v",
+                    "kind": "fortress",
+                    "filesystem": "s3",
+                    "bucket": "lake",
+                    "region": "us-east-1",
+                    "endpoint": _endpoint,
+                },
             )
             try:
-                assert _query(_client(_built), "select sum(v) from demo.sample_daily")["rows"] == [[3]]
+                assert _query(_client(_built), "select sum(v) from v.demo.sample_daily")["rows"] == [[3]]
             finally:
                 _built.stop()
         finally:

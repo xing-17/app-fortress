@@ -4,7 +4,7 @@ from importlib import import_module
 from typing import ClassVar
 
 from fortress_app.mount._common._base import BaseMount
-from fortress_app.setting import VaultSetting
+from fortress_app.setting import LocationSetting
 
 
 class MountFactory:
@@ -13,7 +13,7 @@ class MountFactory:
 
     Methods:
     ----------
-        load(setting: VaultSetting) -> BaseMount:
+        load(setting: LocationSetting) -> BaseMount:
             The mount of a vault.
 
     """
@@ -29,7 +29,7 @@ class MountFactory:
     @classmethod
     def load(
         cls,
-        setting: VaultSetting,
+        setting: LocationSetting,
     ) -> BaseMount:
         _module: str
         _klass: str

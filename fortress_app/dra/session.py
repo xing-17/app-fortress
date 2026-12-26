@@ -28,7 +28,8 @@ class DRASession:
     """
     Read-only query session, confined to the directories it was built with.
 
-    A mount becomes the view `<source>.<dataset>` over exactly its files, and is rebuilt when the files change.
+    A mount becomes the view `<vault>.<source>.<dataset>` over exactly its files, and is rebuilt when the files
+    change. A vault is a catalog of its own.
     Only one SELECT is accepted and the engine configuration is locked at construction.
 
     Args:
@@ -257,9 +258,10 @@ class DRASession:
         cur: duckdb.DuckDBPyConnection,
         mount: DRAMount,
     ) -> None:
+        _vault: str
         _source: str
         _dataset: str
-        _source, _dataset = DRAGuard.check_mount(mount)
+        _vault, _source, _dataset = DRAGuard.check_mount(mount)
         if not self.covers([mount.directory]):
             raise DRARejectedError(f"{mount.name} is not readable by this session")
         if not mount.files:
@@ -270,10 +272,11 @@ class DRASession:
         with self._mount_lock:
             if self._mounted.get(mount.name) == _digest:
                 return
-            cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{_source}"')
+            cur.execute(f"ATTACH IF NOT EXISTS ':memory:' AS \"{_vault}\"")
+            cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{_vault}"."{_source}"')
             # Compact files hold the partition columns, so no hive partitioning
             cur.execute(
-                f'CREATE OR REPLACE VIEW "{_source}"."{_dataset}" AS '
+                f'CREATE OR REPLACE VIEW "{_vault}"."{_source}"."{_dataset}" AS '
                 f"SELECT * FROM read_parquet([{_files}], hive_partitioning=false, union_by_name=true)"
             )
             self._mounted[mount.name] = _digest

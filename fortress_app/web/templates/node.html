@@ -12,6 +12,36 @@
     <div class="actions"><a href="/data?node={{ node|urlencode }}">Datasets</a></div>
   </section>
 
+  {% if mirrors %}
+    <section class="panel">
+      <h2>Mirrors</h2>
+      {% for m in mirrors %}
+        <div class="mirror">
+          <div class="row">
+            <strong class="mono">{{ m.vault }}</strong>
+            <span class="muted small mono">{{ m.upstream }}</span>
+            <span class="state {{ 'running' if m.status == 'succeeded' else 'failed' if m.status == 'failed' else '' }}">{{ m.status }}{% if m.source %} {{ m.source }}{% endif %}</span>
+          </div>
+          <div class="chips">
+            <span class="chip"><i>tier</i>{{ m.tier }}</span>
+            <span class="chip"><i>auto</i>{{ "every %gh"|format(m.every_hours) if m.every_hours else "off" }}</span>
+            {% if m.started_at %}
+              <span class="chip"><i>started</i>{{ m.started_at|local }}</span>
+              <span class="chip"><i>datasets</i>{{ m.datasets }}</span>
+              <span class="chip"><i>copied</i>{{ m.copied }} files, {{ m.bytes|size }}</span>
+            {% endif %}
+            {% if m.finished_at %}<span class="chip"><i>finished</i>{{ m.finished_at|local }}</span>{% endif %}
+          </div>
+          <form class="row mirror-form" data-vault="{{ m.vault }}">
+            <button class="primary" type="submit" {{ 'disabled' if m.running }}>{{ "Syncing…" if m.running else "Sync" }}</button>
+            <span class="warn small mirror-error"></span>
+          </form>
+          {% for e in m.errors %}<p class="warn small mono">{{ e }}</p>{% endfor %}
+        </div>
+      {% endfor %}
+    </section>
+  {% endif %}
+
   <nav class="tabs ranges">
     {% for h in ranges %}<a class="{{ 'on' if h == hours else '' }}" href="/nodes/{{ node|urlencode }}?hours={{ h }}">{{ h }}h</a>{% endfor %}
   </nav>

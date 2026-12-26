@@ -111,6 +111,7 @@ class TaskBoard:
                 cron=_s.cron,
                 enabled=_s.enabled,
                 source=_s.source,
+                vault=_s.vault or self.catalog.default_vault,
                 action=_s.action,
                 datasets=_s.datasets,
                 timezone=_s.timezone,
@@ -130,6 +131,7 @@ class TaskBoard:
             "cron": definition.cron,
             "timezone": definition.timezone,
             "enabled": definition.enabled,
+            "vault": definition.vault,
             "source": definition.source,
             "action": definition.action,
         }
@@ -161,7 +163,7 @@ class TaskBoard:
                 if _latest.status == RunStatus.FAILED:
                     _failed.append(_name)
                 if _latest.status == RunStatus.SUCCESS:
-                    _moved: bool | None = self._advanced(definition.source, _name, _latest)
+                    _moved: bool | None = self._advanced(definition, _name, _latest)
                     if _moved is not None:
                         _advanced.append(_moved)
 
@@ -206,7 +208,7 @@ class TaskBoard:
         self,
         definition: TaskDefinition,
     ) -> list[str]:
-        _known: list[str] = self.catalog.dataset_names(definition.source)
+        _known: list[str] = self.catalog.dataset_names(definition.vault, definition.source)
         if definition.datasets is None:
             return _known
         _items: list[str] = [_s.strip() for _s in definition.datasets]
@@ -227,7 +229,7 @@ class TaskBoard:
         return next(
             (
                 _r
-                for _r in self.catalog.records(definition.source, dataset, fire_at - TaskJudge.slack)
+                for _r in self.catalog.records(definition.vault, definition.source, dataset, fire_at - TaskJudge.slack)
                 if _r.owner == definition.function
             ),
             None,
@@ -235,15 +237,16 @@ class TaskBoard:
 
     def _advanced(
         self,
-        source: str,
+        definition: TaskDefinition,
         dataset: str,
         record: RunRecord,
     ) -> bool | None:
-        _new: list[str] = self.catalog.partitions_of(source, dataset, record.run_id)
+        _key: tuple[str, str, str] = (definition.vault, definition.source, dataset)
+        _new: list[str] = self.catalog.partitions_of(*_key, record.run_id)
         if not _new:
             return None
-        _previous: RunRecord | None = self.catalog.latest_success(source, dataset, record)
+        _previous: RunRecord | None = self.catalog.latest_success(*_key, record)
         if _previous is None:
             return True
-        _old: list[str] = self.catalog.partitions_of(source, dataset, _previous.run_id)
+        _old: list[str] = self.catalog.partitions_of(*_key, _previous.run_id)
         return None if not _old else max(_new) > max(_old)
